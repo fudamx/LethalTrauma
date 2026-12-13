@@ -1,0 +1,640 @@
+using System;
+using BepInEx;
+using BepInEx.Configuration;
+using GameNetcodeStuff;
+using HarmonyLib;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace LethalTrauma;
+
+[BepInPlugin(Id, "Lethal Trauma", "0.17.3")]
+public sealed class Plugin : BaseUnityPlugin
+{
+    internal const string Id = "lt.survival.lethaltrauma";
+    internal static Plugin? Instance;
+    internal readonly TraumaState Body = new();
+    private readonly System.Random random = new();
+    private readonly TraumaHud panel = new();
+    private readonly Effects effects = new();
+    internal Cases Storage { get; private set; } = new();
+    private readonly CaseMenu grid = new();
+    private StartOfRound? lobby;
+    private ulong openWhenReady = Cases.NoId;
+    private float oldMass;
+    private bool inOrbit;
+    private int catalogCount = -1;
+    private FieldSession? field;
+    private Harmony? patches;
+    private ConfigEntry<int> legDamage = null!, armDamage = null!, woundDamage = null!, airSeconds = null!;
+    private ConfigEntry<Key> statusKey = null!, careKey = null!, otherKey = null!, breatheKey = null!, blinkKey = null!;
+    private ConfigEntry<Key> menuKey = null!, slotKey = null!, dropKey = null!, pickupKey = null!;
+    private ConfigEntry<bool> nativeHud=null!;
+    private ConfigEntry<bool> testMode = null!, autoBreathe = null!;
+    private PlayerControllerB? owner;
+    private bool bleedingTick, showPanel, showHud, releaseToContinue;
+    private float nextDrop, noticeUntil, nextHint;
+    private string message = "", prompt = "";
+    private ulong patientId;
+    private int useSlot;
+    private ConfigEntry<Key> liftKey = null!;
+    private ConfigEntry<int> lossDamage = null!;
+    private readonly Atmosphere atmosphere=new();
+    private ConfigEntry<float> headSeconds = null!;
+    private bool finishing, forcedCrouch;
+    private void Crawl(PlayerControllerB? p)
+    {
+        if (p != null && Body.Crawling && !Body.Carried && !Body.Terminal)
+        {
+            if (!p.isCrouching && !p.isClimbingLadder && !p.inSpecialInteractAnimation && !p.inVehicleAnimation)
+            {
+                p.Crouch(true);
+                forcedCrouch = p.isCrouching;
+            }
+        }
+        else if (forcedCrouch)
+        {
+            if (owner != null && !owner.isPlayerDead && owner.isCrouching) owner.Crouch(false);
+            forcedCrouch = false;
+        }
+    }
+    private Action? pendingDeath;
+    private readonly Rig rig = new();
+    private readonly SlotHud slotHud=new();
+
+    private void Awake()
+    {
+        nativeHud=Config.Bind("Interface","NativePanels",true,"Use the game HUD for inspection and the medical bag. Set false for the overlay.");
+        liftKey = Config.Bind("Controls", "Carry", Key.Y, "Lift or put down a casualty or separated part.");
+        Body.Life.BaseBlackout=Config.Bind("Trauma","BlackoutSeconds",18f,new ConfigDescription("Base blackout duration.",new AcceptableValueRange<float>(1f,90f))).Value;
+        Body.Life.ExtraBlackout=Config.Bind("Trauma","SecondsPerMissingLimb",3f,new ConfigDescription("Additional seconds per missing arm or leg.",new AcceptableValueRange<float>(0f,20f))).Value;
+        lossDamage = Threshold("SeverDamage", 50, "Minimum HP lost in a heavy cutting, crushing, mauling or blast injury.");
+        headSeconds = Config.Bind("Trauma", "HeadDelaySeconds", 6f,
+            new ConfigDescription("Time before death after head loss.", new AcceptableValueRange<float>(1f, 8f)));
+        legDamage = Threshold("LegDamage", 20, "Minimum HP lost in a fall for one broken leg.");
+        armDamage = Threshold("ArmDamage", 25, "Minimum HP lost to a physical hit for one broken arm.");
+        woundDamage = Config.Bind("Trauma", "WoundDamage", 15,
+            new ConfigDescription("Minimum HP lost to an open wound. Set to 0 to disable bleeding.",
+                new AcceptableValueRange<int>(0, 100)));
+        airSeconds = Config.Bind("Breathing", "AirSeconds", 18,
+            new ConfigDescription("Seconds to empty lungs at rest, before the 8 second grace period.", new AcceptableValueRange<int>(8,90)));
+        autoBreathe = Config.Bind("Breathing", "Automatic", false, "Breathe automatically at low air.");
+        statusKey = Config.Bind("Controls", "Status", Key.H, "Hold for the trauma panel.");
+        careKey = Config.Bind("Controls", "Treat", Key.J, "Stand still and hold to treat yourself.");
+        otherKey = Config.Bind("Controls", "Help", Key.U, "Aim at a nearby teammate and hold.");
+        breatheKey = Config.Bind("Controls", "BreathKey", Key.Q, "Tap once per breath.");
+        blinkKey = Config.Bind("Controls", "Blink", Key.V, "Blink early.");
+        Storage = new Cases(Config.Bind("Medical", "AdditionalNames", "",
+            "Additional exact display names, class names or id123 entries for a medkit, separated by semicolons. Use the same settings on the host.").Value);
+        menuKey = Config.Bind("Controls", "OpenMedicalCase", Key.M, "Open a held medkit or convert one empty Belt Bag.");
+        slotKey = Config.Bind("Controls", "CycleMedicalSlot", Key.Z, "Select next medical slot.");
+        dropKey = Config.Bind("Controls", "DropMedical", Key.X, "Place selected supply on the floor.");
+        pickupKey = Config.Bind("Controls", "TakeMedical", Key.C, "Pick up nearby medical supply.");
+        testMode = Config.Bind("Testing", "SoloKeys", false,
+            "While alone, F5 faints, F6 simulates a fall, F7 a blow, F8 a wound, F9 clears trauma. Left Alt + 1-4 remove legs then arms. Left Alt + 5 starts a fatal head injury.");
+        try
+        {
+            Instance = this;
+            patches = new Harmony(Id);
+            patches.PatchAll(typeof(Plugin).Assembly);
+            Logger.LogInfo("Lethal Trauma 0.17.3 loaded.");
+        }
+        catch (Exception ex)
+        {
+            Instance = null;
+            Logger.LogError($"Could not install Lethal Trauma. Check game version. {ex}");
+            patches?.UnpatchSelf();
+            enabled = false;
+        }
+    }
+
+    private ConfigEntry<int> Threshold(string name, int hp, string info) =>
+        Config.Bind("Trauma", name, hp, new ConfigDescription(info, new AcceptableValueRange<int>(1, 100)));
+
+    private void OnDestroy()
+    {
+        if (ReferenceEquals(Instance, this)) Instance = null;
+        grid.Close();
+        atmosphere.Clear();
+        slotHud.Clear();
+        rig.Close();
+        Crawl(null);
+        Native.Clear();
+        Visor.Close();
+        panel.Close();
+        effects.Close();
+        Storage.Clear();
+        field?.Close();
+        patches?.UnpatchSelf();
+    }
+
+    private static bool Landed()
+    {
+        var round = StartOfRound.Instance;
+        return round != null && !round.shipIsLeaving;
+    }
+
+    private static PlayerControllerB? ActivePlayer()
+    {
+        var network = GameNetworkManager.Instance;
+        if (network == null || StartOfRound.Instance == null || StartOfRound.Instance.shipIsLeaving ||
+            (!Landed() && !StartOfRound.Instance.inShipPhase)) return null;
+        var p = network.localPlayerController;
+        return p != null && p.isPlayerControlled && !p.isPlayerDead && p.health > 0 ? p : null;
+    }
+
+    private float Interval() => 5f + 3f * (float)random.NextDouble();
+    private void BindPlayer(PlayerControllerB? player)
+    {
+        if (ReferenceEquals(owner, player)) return;
+        grid.Close();
+        openWhenReady = Cases.NoId;
+        Crawl(null);
+        owner = player;
+        pendingDeath = null;
+        atmosphere.Clear();
+        slotHud.Clear();
+        rig.Close();
+        Body.Reset();
+        Body.Life.Reset(Interval());
+        effects.Sound(null, false);
+        showPanel = showHud = releaseToContinue = false;
+        nextDrop = nextHint = noticeUntil = 0;
+        message = prompt = "";
+    }
+
+    internal static TraumaState? StateFor(PlayerControllerB player)
+    {
+        var plugin = Instance;
+        return plugin != null && ReferenceEquals(plugin.owner, player) && !player.isPlayerDead
+            ? plugin.Body : null;
+    }
+
+    internal static bool Closed(PlayerControllerB? p)
+    {
+        if (p == null || Instance == null || p.isPlayerDead) return false;
+        if (ReferenceEquals(p, Instance.owner)) return Instance.Body.Life.EyesClosed || Instance.Body.Terminal;
+        var report = Instance.field?.Read(p.actualClientId) ?? Report.None;
+        return (report & (Report.Eyes | Report.Down | Report.Head)) != 0;
+    }
+
+    internal static int HandLoss(PlayerControllerB p)
+    {
+        if (StateFor(p) is TraumaState b) return b.LostArms;
+        var flags = Instance?.field?.Read(p.actualClientId) ?? Report.None;
+        return ((flags & Report.LostLeftArm) != 0 ? 1 : 0) + ((flags & Report.LostRightArm) != 0 ? 1 : 0);
+    }
+
+    internal bool DelayDeath(PlayerControllerB p, Vector3 velocity, bool spawn, CauseOfDeath cause,
+        int animation, Vector3 offset, bool overrideDrop)
+    {
+        if (finishing || !ReferenceEquals(p,owner) || p.isPlayerDead) return false;
+        if (Body.Terminal) return spawn && Landed();
+        bool spring = cause == CauseOfDeath.Strangulation && animation == 2;
+        if(spawn && Landed() && p.AllowPlayerDeath() && !spring && cause!=CauseOfDeath.Snipping &&
+           cause!=CauseOfDeath.Fan && field!=null && DamageContext.Current.Source!="" &&
+           InjuryRules.Pick(Body,cause,DamageContext.Current,100,lossDamage.Value,random) is Limb limb)
+            RemoveLimb(limb);
+        if (!spawn || !Landed() || (!spring && cause != CauseOfDeath.Snipping && cause != CauseOfDeath.Fan) ||
+            !p.AllowPlayerDeath() || field == null) return false;
+        p.health = Math.Max(1, p.health);
+        grid.Close();
+        if (Body.Carried || Body.Occupied) field.PutDown();
+        Body.Spring = spring;
+        Body.Sever(Limb.Head, headSeconds.Value);
+        effects.Sound(p,false);
+        pendingDeath = () => p.KillPlayer(velocity, spawn, cause, spring ? 2 : 0, offset, overrideDrop);
+        field.Publish(Body.State());
+        showHud = showPanel = false;
+        return true;
+    }
+
+    private void RemoveLimb(Limb limb)
+    {
+        if (!Body.Sever(limb)) return;
+        grid.Close();
+        if (Body.Occupied) field?.PutDown();
+        Notify("Limb lost / " + PanelLayout.Name(limb));
+        if (owner != null) SlotLoss.Update(owner, Body);
+        field?.Publish(Body.State());
+    }
+
+    private static Impact Classify(CauseOfDeath cause, bool fall) =>
+        fall || cause == CauseOfDeath.Gravity ? Impact.Fall : cause switch
+        {
+            CauseOfDeath.Bludgeoning or CauseOfDeath.Kicking or CauseOfDeath.Inertia => Impact.Blow,
+            CauseOfDeath.Crushing or CauseOfDeath.Blast or CauseOfDeath.Mauling or
+                CauseOfDeath.Gunshots or CauseOfDeath.Fan => Impact.Blow | Impact.Wound,
+            CauseOfDeath.Scratching or CauseOfDeath.Snipping or CauseOfDeath.Stabbing => Impact.Wound,
+            _ => Impact.None
+        };
+
+    private void PassOut(Blackout cause, int damage)
+    {
+        Body.Cancel();
+        Body.Life.KnockOut(cause, damage, Body.Legs + Body.Arms, Body.Bleeding);
+        releaseToContinue = true;
+    }
+
+    internal void OnDamage(PlayerControllerB player, int previousHp, CauseOfDeath cause, bool fall)
+    {
+        if (!Landed() || previousHp <= player.health || !ReferenceEquals(ActivePlayer(), player)) return;
+        BindPlayer(player);
+        if (Body.Terminal) return;
+        int loss = previousHp - player.health;
+        if (bleedingTick)
+        {
+            if (previousHp > 15 && player.health <= 15) PassOut(Blackout.Bleeding, loss);
+            return;
+        }
+        var impact = Classify(cause, fall);
+        var contact=DamageContext.Current;
+        var lossTarget=InjuryRules.Pick(Body,cause,contact,Body.Consecutive(contact.Source,loss,Time.time),lossDamage.Value,random);
+        if(lossTarget is Limb limb) RemoveLimb(limb);
+        else Apply(impact, loss);
+        if (loss >= 40 || (previousHp > 20 && player.health <= 20))
+        {
+            var reason = cause == CauseOfDeath.Blast ? Blackout.Blast : impact == Impact.Fall ? Blackout.Fall :
+                (impact & Impact.Blow) != 0 ? Blackout.Hit : Blackout.Shock;
+            PassOut(reason, loss);
+        }
+    }
+
+    private void Apply(Impact impact, int loss)
+    {
+        var previousBleed = Body.Bleeding;
+        var fracture = Body.Hit(impact, loss, random.Next(2) == 0,
+            legDamage.Value, armDamage.Value, woundDamage.Value);
+        if (fracture.HasValue)
+            Notify("Fracture / " + PanelLayout.Name(fracture.Value) + (Body.Bleeding > 0 ? " + bleeding" : ""));
+        else if (Body.Bleeding > previousBleed)
+            Notify(Body.Bleeding == 2 ? "Heavy bleeding" : "Bleeding");
+    }
+
+    private void Notify(string text, float duration = 3.2f)
+    {
+        message = text;
+        noticeUntil = Time.time + duration;
+    }
+
+    private void Hint(string text)
+    {
+        if (Time.time <= nextHint || Time.time <= noticeUntil) return;
+        nextHint = Time.time + 1.1f;
+        Notify(text, 1f);
+    }
+
+    private static bool Busy(PlayerControllerB p) =>
+        p.isTypingChat || p.inTerminalMenu || p.inSpecialMenu ||
+        (p.quickMenuManager != null && p.quickMenuManager.isMenuOpen);
+
+    private void SoloTest(Keyboard keys)
+    {
+        if(keys[Key.LeftAlt].isPressed && keys[Key.F3].wasPressedThisFrame) atmosphere.Diagnostic=!atmosphere.Diagnostic;
+        if (!testMode.Value || StartOfRound.Instance.connectedPlayersAmount != 0) return;
+        if (!keys[Key.LeftAlt].isPressed && keys[Key.F3].wasPressedThisFrame) Native.Toggle();
+        if (keys[Key.LeftAlt].isPressed && keys[Key.Digit1].wasPressedThisFrame) RemoveLimb(Limb.LeftLeg);
+        else if (keys[Key.LeftAlt].isPressed && keys[Key.Digit2].wasPressedThisFrame) RemoveLimb(Limb.RightLeg);
+        else if (keys[Key.LeftAlt].isPressed && keys[Key.Digit3].wasPressedThisFrame) RemoveLimb(Limb.LeftArm);
+        else if (keys[Key.LeftAlt].isPressed && keys[Key.Digit4].wasPressedThisFrame) RemoveLimb(Limb.RightArm);
+        else if (keys[Key.LeftAlt].isPressed && keys[Key.Digit5].wasPressedThisFrame && owner != null)
+            DelayDeath(owner, Vector3.zero,true,CauseOfDeath.Snipping,0,Vector3.zero,false);
+        else if (keys.f5Key.wasPressedThisFrame) PassOut(Blackout.Hit, 40);
+        else if (keys.f6Key.wasPressedThisFrame) Apply(Impact.Fall, legDamage.Value);
+        else if (keys.f7Key.wasPressedThisFrame) Apply(Impact.Blow, armDamage.Value);
+        else if (keys.f8Key.wasPressedThisFrame) Apply(Impact.Wound, Math.Max(1, woundDamage.Value));
+        else if (keys.f9Key.wasPressedThisFrame)
+        {
+            if (Body.Occupied || Body.Carried) field?.PutDown();
+            var equipped = Body.Kit;
+            Body.Reset();
+            Body.Equip(equipped);
+            Notify("Test / injuries reset");
+        }
+    }
+
+    private static bool KeyDown(Keyboard? keys, Key key, bool held = false) =>
+        keys != null && key != Key.None && keys[key] != null && (held ? keys[key].isPressed : keys[key].wasPressedThisFrame);
+
+    private void Update()
+    {
+        Visor.Hide();
+        Native.Restore();
+        rig.Restore();
+
+        var round = StartOfRound.Instance;
+        if (round == null || !Wire.Ready || !ReferenceEquals(round,lobby))
+        {
+            BindPlayer(null);
+            field?.Close();
+            field = null;
+            Storage.Clear();
+            lobby = round;
+            catalogCount = -1;
+            if (round == null || !Wire.Ready) return;
+        }
+        if (owner != null && !owner.isPlayerDead && Body.Terminal && pendingDeath != null)
+        {
+            if (Landed() && !Body.Countdown(Time.deltaTime)) { field?.Publish(Body.State()); return; }
+            finishing = true;
+            try { pendingDeath(); }
+            finally { finishing = false; pendingDeath = null; }
+            BindPlayer(null);
+        }
+        var p = ActivePlayer();
+        if (round.shipIsLeaving)
+        {
+            grid.Close();
+            BindPlayer(null);
+            inOrbit = false;
+        }
+        BindPlayer(p);
+        if (round.shipIsLeaving) return;
+        // Late-registered items can appear after the first frame in the ship.
+        if (p != null && round.allItemsList != null && round.allItemsList.itemsList != null &&
+            catalogCount != round.allItemsList.itemsList.Count)
+        {
+            catalogCount = round.allItemsList.itemsList.Count;
+            string? matches = Storage.Catalog(round);
+            if (matches != null)
+                Logger.LogInfo($"Medkit scan (game v{GameNetworkManager.Instance.gameVersionNum}, {catalogCount} items) — {matches}");
+        }
+        // A dead host still has to arbitrate first aid for the rest of the crew.
+        field ??= new FieldSession(Body, new Wire(), text => Notify(text), Storage);
+        if (p == null) { field.Publish(Report.None); return; }
+
+        var keys = Keyboard.current;
+        bool busy = Busy(p);
+        if (!busy && keys != null) SoloTest(keys);
+        if (Body.Terminal) return;
+        SlotLoss.Update(p,Body);
+
+        Crawl(p);
+        var life = Body.Life;
+        atmosphere.Update(p,Body);
+        var before = life.Cause;
+        bool submerged = Visor.Submerged(p);
+        if (submerged)
+        {
+            round.drowningTimer = Math.Min(round.drowningTimer, life.Air);
+            life.SyncWater(round.drowningTimer);
+        }
+        bool breath = life.Tick(Time.deltaTime, !busy && KeyDown(keys, breatheKey.Value),
+            !busy && KeyDown(keys, blinkKey.Value), p.isSprinting && Body.CanRun, submerged,
+            autoBreathe.Value || busy, airSeconds.Value, Interval, Body.Legs + Body.Arms, Body.Bleeding);
+        if(breath) { effects.Inhale(p); field.Breathe(); }
+        if (before != Blackout.None && !life.Down) Notify("Recovered / " + PanelLayout.Reason(before));
+        if (life.Down) Body.Cancel();
+        int bleed = Body.Bleed(Time.deltaTime, p.isSprinting, p.health);
+        if (bleed > 0)
+        {
+            try { bleedingTick = true; p.DamagePlayer(bleed, false, true, CauseOfDeath.Unknown); }
+            finally { bleedingTick = false; }
+        }
+        if (p.isPlayerDead) { BindPlayer(null); field.Publish(Report.None); return; }
+        effects.Sound(p, life.Down);
+        field.Publish(Body.State(p.isInHangarShipRoom && !p.isInsideFactory));
+        if (Body.Carried && field.Passenger(field.Id,out var carrier) && !TraumaWorld.Follow(p,carrier))
+            field.PutDown();
+        showHud = !busy && !life.Down;
+        showPanel = showHud && KeyDown(keys, statusKey.Value, true);
+        if (Body.Carried || Body.Occupied)
+        {
+            grid.Close();
+            Body.Cancel();
+            releaseToContinue = true;
+            prompt = "[" + liftKey.Value + "]  " + (Body.Carried ? "Get down" : Body.Carrying ? "Lower teammate" : "Drop item");
+            if (showHud && KeyDown(keys, liftKey.Value)) field.PutDown();
+            return;
+        }
+        if (Body.Arms > 0 && p.isHoldingObject && !Body.CanHold(p.twoHanded)
+            && p.currentlyHeldObjectServer != null && !p.isGrabbingObjectAnimation
+            && !p.inSpecialInteractAnimation && !p.activatingItem && Time.time >= nextDrop)
+        {
+            nextDrop = Time.time + .8f;
+            p.DiscardHeldObject();
+        }
+        if (HandleBag(p, keys, field)) return;
+        if (showHud && KeyDown(keys, liftKey.Value))
+        {
+            var patient = World.Aim(p,field,true);
+            int part = Native.LegacyAim(p);
+            if (p.isHoldingObject || Body.Capacity == 0) Notify("Free your hands first");
+            else if (part > 0) field.Lift(Cases.NoId, part);
+            else if (patient != null) field.Lift(patient.actualClientId);
+            else Notify("Aim at a casualty or limb");
+            Body.Cancel();
+            return;
+        }
+        HandlesCare(p, keys, field);
+    }
+
+    internal static bool GridOpen(PlayerControllerB p) =>
+        Instance != null && ReferenceEquals(Instance.owner, p) && Instance.grid.Open;
+
+    // Intercept the normal item action before use, battery consumption or healing.
+    internal bool TryActivate(PlayerControllerB p)
+    {
+        if (!ReferenceEquals(GameNetworkManager.Instance?.localPlayerController, p)) return false;
+        if (Body.Immobile || Body.Occupied || grid.Open) return true;
+        var item = Cases.Held(p);
+        if (!Busy(p) && Native.Use(p, Body)) return true;
+        if (!Storage.IsCase(item)) return false;
+        if (!ReferenceEquals(p, owner) || Busy(p) || p.isGrabbingObjectAnimation || field == null || field.Pending) return true;
+        field.EquipHeld();
+        if (!Body.Kit.Available) { openWhenReady = Cases.Id(item); return true; }
+        // Preserve the Belt Bag's distinct inspect and collect actions.
+        int number = item is BeltBagItem ? 0 : World.Nearest(p, true);
+        if (number != 0) Stow(field, number);
+        else grid.Show(Body.Kit);
+        return true;
+    }
+
+    internal void CollectFromBag(BeltBagItem bag)
+    {
+        var p = owner;
+        if (p == null || !ReferenceEquals(Cases.Held(p), bag) || !ReferenceEquals(bag.playerHeldBy, p) ||
+            !ReferenceEquals(ActivePlayer(), p) || Body.Life.Down || grid.Open || Busy(p) ||
+            p.isGrabbingObjectAnimation || p.inSpecialInteractAnimation || Body.Treatment != Care.None ||
+            field == null || field.Pending) return;
+        field.EquipHeld();
+        if (Body.Kit.Available && Body.Kit.Id == Cases.Id(bag)) Stow(field, World.Nearest(p, true));
+    }
+
+    private void Stow(FieldSession link, int number)
+    {
+        if (!Body.Kit.Available) { Notify("Hold a medic bag"); return; }
+        int slot = Body.Kit.Find(Supply.Empty);
+        if (slot < 0) Notify("Medic bag full");
+        else if (number == 0) Notify("No supplies nearby");
+        else { Body.Kit.Select(slot); link.Pickup(number, slot); }
+    }
+
+    private void SetDown(PlayerControllerB p, FieldSession link, int slot)
+    {
+        if (Body.Kit[slot] == Supply.Empty) Notify("Empty slot");
+        else if (World.Floor(p, out var where)) link.Drop(slot, where);
+        else Notify("No room to drop item");
+    }
+
+    private bool HandleBag(PlayerControllerB p, Keyboard? keys, FieldSession link)
+    {
+        link.EquipHeld();
+        float mass = Storage.Payload(p);
+        if (oldMass != mass)
+        {
+            oldMass = mass;
+            StartOfRound.Instance.SendChangedWeightEvent();
+        }
+        var item = Cases.Held(p);
+        var kit = Body.Kit;
+        if (!showHud || !grid.Same(kit)) grid.Close();
+        if (!showHud || openWhenReady != Cases.Id(item)) openWhenReady = Cases.NoId;
+        if (!showHud) { Body.Cancel(); releaseToContinue = true; return true; }
+        if (grid.Open && (KeyDown(keys, menuKey.Value) || KeyDown(keys, Key.Escape)))
+        {
+            grid.Close();
+            return true;
+        }
+        if (!grid.Open && !link.Pending && KeyDown(keys, menuKey.Value))
+        {
+            if (kit.Available) grid.Show(kit);
+            else if (Cases.Convertible(item) && Cases.Id(item) != Cases.NoId)
+            {
+                openWhenReady = Cases.Id(item);
+                link.Convert(openWhenReady);
+            }
+            else if (Storage.Native(item)) openWhenReady = Cases.Id(item);
+            else if (item is BeltBagItem) Notify("Empty belt bag required");
+            else if (item != null && item.itemProperties != null)
+                Notify("Not a medic bag / " + item.itemProperties.itemName + "  id" + item.itemProperties.itemId);
+            else Notify("Hold a medic bag or empty belt bag");
+        }
+        if (openWhenReady != Cases.NoId && Body.Kit.Id == openWhenReady)
+        {
+            grid.Show(Body.Kit);
+            openWhenReady = Cases.NoId;
+        }
+        if (grid.Open)
+        {
+            Body.Cancel();
+            releaseToContinue = true;
+            prompt = "";
+            if (link.Pending) return true;
+            var click = grid.Poll(Body.Kit, out int from, out int to);
+            if (click == ClickKind.Move)
+            {
+                Body.Kit.Select(to);
+                link.Move(from, to);
+                return true;
+            }
+            if (click == ClickKind.Drop) { SetDown(p, link, from); return true; }
+        }
+        if (Body.Kit.Available && !link.Pending && grid.Drag < 0 && Body.Treatment == Care.None)
+        {
+            if (KeyDown(keys, slotKey.Value))
+            {
+                Body.Kit.Cycle();
+                if (!grid.Open)
+                {
+                    var itemName = Body.Kit[Body.Kit.Selected] switch
+                    {
+                        Supply.Bandage => "bandage", Supply.Splint => "splint", _ => "empty"
+                    };
+                    Notify($"Slot {Body.Kit.Selected + 1} / {itemName}", 1.4f);
+                }
+            }
+            if (KeyDown(keys, dropKey.Value)) SetDown(p, link, Body.Kit.Selected);
+
+        }
+        return grid.Open;
+    }
+
+    private void HandlesCare(PlayerControllerB p, Keyboard? keys, FieldSession link)
+    {
+        bool help = KeyDown(keys, otherKey.Value, true);
+        bool self = KeyDown(keys, careKey.Value, true);
+        bool hold = help || self;
+        if (!hold) releaseToContinue = false;
+        if (!showHud && hold) releaseToContinue = true;
+        prompt = "";
+        if (!showHud || link.Pending) { Body.Cancel(); return; }
+        var kit = Body.Kit;
+        var target = World.Aim(p, link);
+        var report = target == null ? Report.None : link.Read(target.actualClientId);
+        var offer = kit.Choose(report, false, true);
+        if (target != null && offer != Care.None)
+            prompt = "[" + otherKey.Value + "]  " + PanelLayout.ActionName(offer) + " • " + target.playerUsername;
+        else if (kit.Available && World.Nearest(p) != 0) prompt = "[E] Grab   [LMB] Pack";
+        else if (kit.Available) prompt = "[LMB] Medic bag   " + (4-kit.Count(Supply.Empty)) + " / 4";
+        else if (Cases.Convertible(Cases.Held(p))) prompt = "["+ menuKey.Value +"] Convert to medic bag";
+        if (!p.isHoldingObject && Body.Capacity > 0)
+        {
+            if (TraumaWorld.AimedPart(p) > 0) prompt = "[E] Grab limb";
+            else if (target != null && (report & (Report.Loss | Report.Down)) != 0 && (report & Report.Head) == 0)
+                prompt = "["+liftKey.Value+"] Carry / " + target.playerUsername + (offer != Care.None ? "   ["+otherKey.Value+"] Treat" : "");
+        }
+        if (!hold || releaseToContinue) { Body.Cancel(); return; }
+        var motion = p.thisController != null ? p.thisController.velocity : Vector3.zero;
+        bool still = !p.inSpecialInteractAnimation && !p.isClimbingLadder && !p.isGrabbingObjectAnimation
+            && !p.activatingItem && p.thisController != null && p.thisController.isGrounded
+            && motion.x*motion.x + motion.z*motion.z < .09f;
+        bool ship = p.isInHangarShipRoom && !p.isInsideFactory;
+        var action = help ? offer : Body.NextCare(ship);
+        if (!still || action == Care.None)
+        {
+            Body.Cancel();
+            Hint(!still ? "Stand still to treat" : help ? "Move closer and check supplies" :
+                (Body.State() & Report.Injured) != 0 ? (kit.Available ? "Return to the ship for treatment" : "Hold a medic bag") : Body.Injured ? "Limbs restored in orbit" : "No injuries");
+            return;
+        }
+        ulong id = help ? target!.actualClientId : link.Id;
+        if (Body.Treatment != action || patientId != id)
+        {
+            Body.Cancel();
+            patientId = id;
+            Supply required = MedicalKit.Required(action);
+            useSlot = required == Supply.Empty ? -1 : kit.Find(required);
+            link.Aid(false, id, action, useSlot);
+        }
+        if (!Body.Advance(action, Time.deltaTime)) return;
+        releaseToContinue = true;
+        link.Aid(true, patientId, action, useSlot);
+    }
+
+    private void LateUpdate()
+    {
+        if(nativeHud.Value && field!=null && owner!=null && showHud && !Body.Terminal && !Body.Life.Down && (grid.Open || showPanel))
+            Visor.Menu(Body,owner,grid,careKey.Value.ToString());
+        else Visor.EndMenu();
+        slotHud.Refresh(Body,owner);
+        grid.FreeCursor();
+        if (field != null)
+        {
+
+            TraumaWorld.Animate(owner, Body);
+            rig.Apply(owner, Body, field);
+            Native.Tick(owner, Body, field);
+            atmosphere.After(owner,Body,field);
+            if(owner!=null && showHud && !Body.Terminal && !Body.Life.Down && !grid.Open && !showPanel)
+                Visor.Show(Body, Time.time<noticeUntil ? message : prompt, breatheKey.Value.ToString(),blinkKey.Value.ToString());
+        }
+    }
+
+    private void OnGUI()
+    {
+        if (owner == null || owner.isPlayerDead || Event.current.type != EventType.Repaint) return;
+        if (Body.Terminal) { panel.FinalSeconds(Body.HeadTime); return; }
+        if (Body.Life.Down) { panel.Unconscious(Body.Life); return; }
+        if (Body.Life.Hypoxia>0) panel.Dim(Body.Life.Hypoxia);
+        if(atmosphere.Diagnostic) GUI.Box(new Rect(8,50,Math.Min(620,Screen.width-16),32),atmosphere.Status);
+        if (!Visor.MenuVisible && showHud && (!inOrbit || showPanel || grid.Open || Time.time < noticeUntil))
+        {
+            panel.Draw(Body, owner.health, owner.isInHangarShipRoom && !owner.isInsideFactory,
+                showPanel, Time.time < noticeUntil ? message : prompt, statusKey.Value.ToString(),
+                careKey.Value.ToString(), breatheKey.Value.ToString(), blinkKey.Value.ToString(), slotKey.Value.ToString(),
+                grid, pickupKey.Value.ToString(), dropKey.Value.ToString(), menuKey.Value.ToString(), inOrbit);
+        }
+        if (Body.Life.EyesClosed) panel.Black(Body.Life.Lid);
+    }
+}

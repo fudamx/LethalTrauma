@@ -1,0 +1,307 @@
+using System.Collections.Generic;
+using GameNetcodeStuff;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace LethalTrauma;
+
+internal static class TraumaWorld
+{
+    private sealed class Piece
+    {
+        internal GameObject Model = null!;
+        internal ulong Owner, Holder = Cases.NoId;
+        internal Limb Limb;
+        internal Vector3 Start, End;
+        internal Quaternion Facing;
+        internal float Born;
+        internal bool Hidden;
+    }
+
+    private static readonly Dictionary<int,Piece> pieces = new();
+    private static int Mask => StartOfRound.Instance.collidersAndRoomMaskAndDefault;
+    private static float Radius(Limb part) => part == Limb.Head ? .18f : .092f;
+
+    internal static bool CanMove(ulong id)
+    {
+        var p = World.Player(id);
+        return p != null && !p.isClimbingLadder && !p.inSpecialInteractAnimation && !p.inVehicleAnimation;
+    }
+
+    internal static bool Together(ulong carrier, ulong passenger)
+    {
+        var a = World.Player(carrier);
+        var b = World.Player(passenger);
+        return a != null && b != null && a.isInsideFactory == b.isInsideFactory &&
+            (a.transform.position-b.transform.position).sqrMagnitude < 16f;
+    }
+
+    internal static bool Follow(PlayerControllerB rider, ulong carrier)
+    {
+        var a = World.Player(carrier);
+        var c = rider.thisController;
+        if (a == null || c == null || !c.enabled || !Together(carrier,rider.actualClientId)) return false;
+        // The owner continues to send the regular movement updates. Move the
+        // collider behind the rescuer using collision-aware controller motion.
+        var target = a.transform.position - a.transform.forward*.83f;
+        Vector3 delta = target - rider.transform.position;
+        c.Move(Vector3.ClampMagnitude(delta, 8.5f * Time.deltaTime));
+        return true;
+    }
+
+    internal static Vector3 Landing(ulong owner, Limb part)
+    {
+        var p = World.Player(owner)!;
+        float side = part == Limb.Head ? .1f : ((int)part % 2 == 0 ? -.66f : .66f);
+        var origin = p.transform.position + Vector3.up*.83f;
+        var offset = p.transform.right*side + p.transform.forward*(part == Limb.Head ? 1.05f :
+            (int)part < 2 ? .4f : -.32f);
+        if (Physics.SphereCast(origin,.15f,offset.normalized,out var wall,offset.magnitude,Mask, QueryTriggerInteraction.Ignore))
+            offset = offset.normalized * Mathf.Max(0,wall.distance-.06f);
+        if (p.isInElevator || p.isInHangarShipRoom)
+        {
+            // A missed cast at a threshold must not put a limb underneath the hull.
+            if(Physics.Raycast(origin+offset,Vector3.down,out var deckHit,1.15f,Mask,QueryTriggerInteraction.Ignore)
+                && deckHit.normal.y>.65f)
+                return deckHit.point+Vector3.up*Radius(part);
+            return p.transform.position+Vector3.up*Radius(part);
+        }
+        if (Physics.Raycast(origin+offset, Vector3.down, out var hit, 3f, Mask, QueryTriggerInteraction.Ignore))
+            return hit.point + Vector3.up*Radius(part);
+        return p.transform.position + Vector3.up*Radius(part);
+    }
+
+    // Snapshot the posed suit before hiding the lost bones. Keep the source UVs
+    // and submeshes. Some Unity builds strip CPU-readable skin weight buffers.
+    private static bool Snapshot(GameObject model,PlayerControllerB p,Limb limb)
+    {
+        foreach(bool geometric in new[]{false,true})
+        foreach(var skin in new[]{p.thisPlayerModel,p.thisPlayerModelLOD1,p.thisPlayerModelLOD2})
+        {
+            if(skin==null || !Extract(model,p,limb,skin,geometric)) continue;
+            Debug.Log($"[LT part] {limb} from {skin.name}, geometric={geometric || !skin.sharedMesh.isReadable}");
+            return true;
+        }
+        return false;
+    }
+
+    private static bool Extract(GameObject model,PlayerControllerB p,Limb limb,SkinnedMeshRenderer skin,bool geometric)
+    {
+        if(skin==null || skin.sharedMesh==null) return false;
+        var mesh=new Mesh();
+        try
+        {
+            Rig.Bake(skin,mesh);
+            var vertices=mesh.vertices;
+            var segments=Rig.Classify(skin,p.playerBodyAnimator,vertices,geometric);
+            var selected=new bool[vertices.Length];
+            var flag=TraumaState.Flag(limb);
+            Vector3 sum=Vector3.zero;
+            int count=0;
+            for(int i=0;i<vertices.Length;i++)
+            {
+                vertices[i]=skin.transform.TransformPoint(vertices[i]);
+                if(segments[i]!=flag) continue;
+                selected[i]=true;sum+=vertices[i];count++;
+            }
+            if(count<15) {Object.Destroy(mesh);return false;}
+            var centre=sum/count;
+            int total=0;
+            var cut=new List<int>();
+            for(int sub=0;sub<mesh.subMeshCount;sub++)
+            {
+                var tris=mesh.GetTriangles(sub);
+                var kept=new List<int>();
+                for(int i=0;i<tris.Length;i+=3)
+                    if(selected[tris[i]] && selected[tris[i+1]] && selected[tris[i+2]])
+                    {kept.Add(tris[i]);kept.Add(tris[i+1]);kept.Add(tris[i+2]);}
+                    else for(int j=0;j<3;j++)
+                    {
+                        int a=tris[i+j],b=tris[i+(j+1)%3];
+                        if(selected[a] && selected[b]) {cut.Add(a);cut.Add(b);}
+                    }
+                mesh.SetTriangles(kept,sub);
+                total+=kept.Count;
+            }
+            if(total<36) {Object.Destroy(mesh);return false;}
+            for(int i=0;i<vertices.Length;i++) vertices[i]=selected[i]?vertices[i]-centre:Vector3.zero;
+            // Flatten the edge ring along the limb axis so its cap is planar.
+            if(cut.Count>=6)
+            {
+
+                var origin=Vector3.zero;
+                foreach(int v in cut) origin+=vertices[v];
+                origin/=cut.Count;
+                var normal=origin.normalized;
+                foreach(int v in cut) vertices[v]-=normal*Vector3.Dot(vertices[v]-origin,normal);
+            }
+            var mats=new List<Material>(skin.sharedMaterials);
+            if(cut.Count>=6)
+            {
+                var mid=Vector3.zero;
+                foreach(int v in cut) mid+=vertices[v];
+                mid/=cut.Count;
+                int center=System.Array.IndexOf(selected,false);
+                vertices[center]=mid;
+                var cap=new List<int>();
+                for(int k=0;k<cut.Count;k+=2)
+                {
+                    int a=cut[k],b=cut[k+1];
+                    cap.AddRange(new[]{a,b,center,b,a,center});
+                }
+                mesh.vertices=vertices;
+                int sub=mesh.subMeshCount;
+                mesh.subMeshCount=sub+1;
+                mesh.SetTriangles(cap,sub);
+                while(mats.Count>sub)mats.RemoveAt(mats.Count-1);
+                while(mats.Count<sub)mats.Add(skin.sharedMaterial);
+                mats.Add(World.Surface(0x543126) ?? skin.sharedMaterial);
+            }
+            else mesh.vertices=vertices;
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            if(mesh.bounds.size.sqrMagnitude<.035f || mesh.bounds.size.sqrMagnitude>3.5f ||
+                (centre-p.transform.position).sqrMagnitude>6.25f)
+            {
+                Debug.LogWarning($"[LT part] {skin.name} {limb} rejected bounds={mesh.bounds.size} distance={(centre-p.transform.position).magnitude:F2}");
+                Object.Destroy(mesh);return false;
+            }
+            model.transform.position=centre;
+            model.AddComponent<MeshFilter>().sharedMesh=mesh;
+            model.AddComponent<MeshRenderer>().sharedMaterials=mats.ToArray();
+            return true;
+        }
+        catch(System.Exception ex){Object.Destroy(mesh);Debug.LogWarning("LT suit fallback: "+ex.Message);return false;}
+    }
+
+    internal static void Spawn(int number, ulong owner, Limb limb, Vector3 end, bool animate)
+    {
+        if (pieces.TryGetValue(number,out var prev) && prev.Model != null) Object.Destroy(prev.Model);
+        var p = World.Player(owner);
+        if(p==null && StartOfRound.Instance!=null)
+            foreach(var candidate in StartOfRound.Instance.allPlayerScripts)
+                if(candidate!=null && candidate.actualClientId==owner) {p=candidate;break;}
+        var start = p == null ? end : p.transform.position + Vector3.up *
+            (limb == Limb.Head ? 1.58f : (int)limb < 2 ? .67f : 1.22f);
+        var model = new GameObject("LT_" + limb);
+        model.transform.position = animate ? start : end;
+        var piece = new Piece { Owner=owner, Limb=limb, Model=model, Start=start, End=end,
+            Born=Time.time - (animate ? 0f : 5f), Facing=p == null ? Quaternion.identity : p.transform.rotation };
+        pieces[number] = piece;
+        if(p!=null && Snapshot(model,p,limb))
+        {
+            piece.Start=model.transform.position;
+            if(!animate) model.transform.position=end;
+            return;
+        }
+        Debug.LogWarning($"[LT part] {limb} fallback, model section unavailable");
+        // Original low-poly protective clothing and helmet, built from Unity primitives.
+        const int suit = 0xD7581F, boot = 0x221E20, rubber = 0x37302D;
+        void Add(PrimitiveType type,float x,float y,float z,float w,float h,float d,int color) =>
+            World.Part(model,type,new Vector3(x,y,z),new Vector3(w,h,d),color);
+        if (limb == Limb.Head)
+        {
+            Add(PrimitiveType.Sphere,0,0,0,.365f,.36f,.345f,rubber);
+            Add(PrimitiveType.Sphere,0,.025f,.066f,.347f,.304f,.33f,boot);
+            Add(PrimitiveType.Sphere,0,.038f,.137f,.307f,.163f,.20f,0x10202A);
+            Add(PrimitiveType.Cube,0,.099f,.204f,.154f,.012f,.02f,0x667F80);
+            foreach (float x in new[] { -.161f, .161f })
+            {
+                Add(PrimitiveType.Cube,x,0,.026f,.042f,.145f,.12f,boot);
+                for(int i=0;i<3;i++)
+                    Add(PrimitiveType.Cube,x,.025f+.014f*i,.026f,.047f,.006f,.078f,0x151A1B);
+                Add(PrimitiveType.Cube,x,-.01f,.041f,.051f,.042f,.068f,0xB58B39);
+            }
+            Add(PrimitiveType.Cylinder,0,-.128f,0,.246f,.027f,.25f,suit);
+        }
+        else
+        {
+            pieces.Remove(number);
+            Object.Destroy(model);
+        }
+    }
+
+    internal static Vector3 LastPoint(int id, Vector3 fallback)
+    {
+        if (!pieces.TryGetValue(id,out var piece) || piece.Model == null) return fallback;
+        var start = piece.Model.transform.position + Vector3.up*.2f;
+        return Physics.Raycast(start,Vector3.down,out var hit,4f,Mask,QueryTriggerInteraction.Ignore)
+            ? hit.point + Vector3.up*.065f : fallback;
+    }
+
+    internal static void SetHolder(int id, ulong holder, Vector3 point)
+    {
+        if (!pieces.TryGetValue(id,out var piece)) return;
+        piece.Holder = holder;
+        piece.Born = Time.time-5;
+        if (holder == Cases.NoId) piece.End = point + Vector3.up*(Radius(piece.Limb)-.065f);
+    }
+
+    internal static int AimedPart(PlayerControllerB p)
+    {
+        if (p.gameplayCamera == null) return 0;
+        var cam = p.gameplayCamera.transform;
+        int choice = 0;
+        float best = .94f;
+        foreach (var row in pieces)
+        {
+            var a = row.Value;
+            if (a.Holder != Cases.NoId || a.Model == null || Time.time-a.Born < .68f ||
+                !World.WithinReach(p.actualClientId,a.End)) continue;
+            var diff = a.End-cam.position;
+            float dot = Vector3.Dot(cam.forward,diff.normalized) - .009f*diff.magnitude;
+            if (dot <= best || Physics.Linecast(cam.position,a.End,Mask,QueryTriggerInteraction.Ignore)) continue;
+            best = dot;
+            choice = row.Key;
+        }
+        return choice;
+    }
+
+    internal static GameObject? Model(int id) => pieces.TryGetValue(id,out var piece) ? piece.Model : null;
+    internal static Transform? Helmet(ulong id)
+    {
+        Piece? last = null;
+        foreach (var item in pieces.Values)
+            if (item.Limb == Limb.Head && item.Owner == id && item.Model != null) last = item;
+        return last?.Model.transform;
+    }
+
+    internal static void Animate(PlayerControllerB? owner, TraumaState body)
+    {
+        foreach (var piece in pieces.Values)
+        {
+            if (piece.Model == null) continue;
+            var tr = piece.Model.transform;
+            bool head = piece.Limb == Limb.Head;
+            bool hide = head && body.Terminal && owner != null && owner.actualClientId == piece.Owner;
+            if (piece.Hidden != hide) { foreach (var mesh in piece.Model.GetComponentsInChildren<Renderer>(true)) mesh.forceRenderingOff=hide; piece.Hidden = hide; }
+            if (Native.Owns(piece.Model) || (piece.Model.transform.parent!=null && piece.Model.transform.parent==StartOfRound.Instance.elevatorTransform)) continue;
+            if (piece.Holder != Cases.NoId)
+            {
+                var p = World.Player(piece.Holder);
+                if (p == null) continue;
+                var origin = p == owner && p.gameplayCamera != null ? p.gameplayCamera.transform : p.transform;
+                var point = origin.TransformPoint(p == owner ? new Vector3(.26f,-.27f,.62f) : new Vector3(.26f,1.1f,.5f));
+                tr.SetPositionAndRotation(point,origin.rotation*Quaternion.Euler(0,head ? 145 : 8,head ? 0 : 78));
+                continue;
+            }
+            // One host-selected landing point for all clients; gravity arc, then a short bounce.
+            float t = Mathf.Max(0,Time.time-piece.Born);
+            float h = Mathf.Max(.1f,piece.Start.y-piece.End.y);
+            float duration = (.85f + Mathf.Sqrt(.85f*.85f + 19.62f*h))/9.81f;
+            float u = Mathf.Clamp01(t/duration);
+            float bounce = Mathf.Clamp01((t-duration)/.23f);
+            var position = Vector3.Lerp(piece.Start,piece.End,u) + Vector3.up *
+                (4.905f * duration*duration * u*(1-u) + .25f*bounce*(1-bounce));
+            var rotation = head ? Quaternion.Euler(8*u,24*u,65*u+12*bounce) :
+                Quaternion.Euler(180*u,33*u,90*u);
+            tr.SetPositionAndRotation(position,piece.Facing*rotation);
+        }
+    }
+
+    internal static void Clear()
+    {
+        foreach (var piece in pieces.Values) if (piece.Model != null) Object.Destroy(piece.Model);
+        pieces.Clear();
+    }
+}

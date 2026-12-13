@@ -1,0 +1,267 @@
+using System;
+
+namespace LethalTrauma;
+
+internal enum Blackout { None, Air, Bleeding, Fall, Hit, Blast, Shock }
+[Flags]
+internal enum Report { None=0, Blood=1, Leg=2, Arm=4, Down=8, Eyes=16, Active=32, Injured=64, Ship=128,
+    LostLeftLeg=256, LostRightLeg=512, LostLeftArm=1024, LostRightArm=2048, Head=4096,
+    LostLegs=LostLeftLeg | LostRightLeg, LostArms=LostLeftArm | LostRightArm, Loss=LostLegs | LostArms,
+    Spring=8192, All=16383 }
+
+internal sealed class Vitals
+{
+    internal float BaseBlackout=18f,ExtraBlackout=3f;
+    internal int Missing;
+    internal float Fear,Adrenaline,Light;
+    internal float Pulse=72;
+    internal float AirMultiplier=>1f+Math.Max(0,Pulse-90f)/95f;
+    internal void Stress(float seconds,float fear,float brightness,bool sprint,float effort=0,float injury=0)
+    {
+        float Step(float value,float target,float rate)=>value+(target-value)*(1f-(float)Math.Exp(-rate*seconds));
+        Fear=Math.Max(0,Math.Min(1,fear));
+        Light=Math.Max(0,Math.Min(1,brightness));
+        Adrenaline=Step(Adrenaline,Fear,Fear>Adrenaline?1.5f:.13f);
+        float target=Math.Min(195f,72f+88f*Adrenaline+(sprint?48:0)+effort+injury+Math.Max(0,.3f-Air)*80f);
+        Pulse=Step(Pulse,target,target>Pulse?.85f:.26f);
+    }
+    public float Air { get; private set; } = 1f;
+    public float TimeLeft { get; private set; }
+    public Blackout Cause { get; private set; }
+    public bool Down => TimeLeft > 0;
+    public float NextBlink { get; private set; } = 6f;
+    private float closed, breathCooldown, emptySeconds;
+    private float recoil,startTilt;
+    public float HeadTilt => Math.Max(Hypoxia,startTilt*recoil*recoil*(3f-2f*recoil));
+    public const float GraceSeconds=8f;
+    public float Hypoxia => Math.Min(1f,emptySeconds/GraceSeconds);
+    public bool EyesClosed => closed > 0 || Down;
+    public float Lid => Down ? 1f : Math.Min(1f, Math.Min(closed, BlinkSeconds - closed) / 0.018f);
+    public const float BlinkSeconds = .115f;
+
+    public void Reset(float next = 6f)
+    {
+        Fear=Adrenaline=Light=0; Pulse=72; Missing=0;
+        Air = 1f;
+        recoil=startTilt=emptySeconds = closed = TimeLeft = breathCooldown = 0;
+        Cause = Blackout.None;
+        NextBlink = next;
+    }
+
+    public void KnockOut(Blackout cause, int damage, int fractures, int bleeding)
+    {
+        float duration=BaseBlackout+ExtraBlackout*Math.Max(0,Math.Min(4,Missing));
+        if(Down && duration<TimeLeft) return;
+        TimeLeft=duration;
+        Cause = cause;
+        closed = 0;
+    }
+
+    public void SyncWater(float remaining) => Air = Math.Max(0,Math.Min(Air,remaining));
+
+    public void Wake()
+    {
+        recoil=startTilt=emptySeconds = TimeLeft = closed = 0;
+        NextBlink = Math.Max(2f, NextBlink);
+        Air = Math.Max(.7f, Air);
+        Cause = Blackout.None;
+    }
+
+    // One edge-triggered input per inhalation. Timers use scaled game seconds.
+    public bool Tick(float dt, bool inhale, bool blink, bool running, bool submerged, bool automatic,
+        float airSeconds, Func<float> interval, int fractures, int bleeding)
+    {
+        if (dt <= 0f) return false;
+        if (Down)
+        {
+            TimeLeft -= dt;
+            if (TimeLeft <= 0) Wake();
+            return false;
+        }
+        recoil=Math.Max(0,recoil-dt/.68f);
+        closed = Math.Max(0, closed - dt);
+        NextBlink -= dt*(1f+1.6f*Light);
+        if (NextBlink <= 0f || (blink && closed <= 0))
+        {
+            closed = BlinkSeconds;
+            NextBlink = interval();
+        }
+        breathCooldown = Math.Max(0, breathCooldown - dt);
+        if (submerged) return false;
+        float rate=AirMultiplier*(running ? 1.8f : 1f)*(1f+.12f*bleeding)/airSeconds;
+        float reserve=Air/rate;
+        Air=Math.Max(0,Air-dt*rate);
+        if(Air<=0) emptySeconds+=Math.Max(0,dt-reserve);
+        if(emptySeconds>=GraceSeconds)
+        {
+            KnockOut(Blackout.Air,0,fractures,bleeding);
+            return false;
+        }
+        if (!submerged && breathCooldown <= 0 && (inhale || (automatic && Air <= .42f)))
+        {
+            Air = Math.Min(1f, Air + .75f);
+            startTilt=HeadTilt; recoil=1;
+            emptySeconds=0;
+            breathCooldown = .8f;
+            return true;
+        }
+
+        return false;
+    }
+}
+
+internal enum Supply { Empty, Bandage, Splint }
+
+internal sealed class MedicalKit
+{
+    public const int Size = 4;
+    private readonly Supply[] slots = new Supply[Size];
+    public int Selected { get; private set; }
+    public Supply this[int index] => index >= 0 && index < Size ? slots[index] : Supply.Empty;
+
+    public readonly ulong Id;
+    public bool Available => Id != Cases.NoId;
+    public MedicalKit(ulong id)
+    {
+        Id = id;
+        if (!Available) return;
+        slots[0] = slots[2] = Supply.Bandage;
+        slots[1] = slots[3] = Supply.Splint;
+    }
+
+    public static bool Accepts(Supply value) => value == Supply.Bandage || value == Supply.Splint;
+    public static int BasePounds(Supply kind) => kind switch
+    {
+        Supply.Bandage => 2, Supply.Splint => 4, _ => 0
+    };
+    public float Pounds => (Count(Supply.Bandage)*BasePounds(Supply.Bandage) +
+        Count(Supply.Splint)*BasePounds(Supply.Splint)) * .5f;
+
+    public void Select(int slot)
+    {
+        if (Available && slot >= 0 && slot < Size) Selected = slot;
+    }
+
+    public bool Move(int from, int to)
+    {
+        if (!Available || from == to || to < 0 || to >= Size || !Accepts(this[from])) return false;
+        (slots[from], slots[to]) = (slots[to], slots[from]);
+        return true;
+    }
+
+    public int Count(Supply kind)
+    {
+        int n = 0;
+        foreach (var item in slots) if (item == kind) n++;
+        return n;
+    }
+
+    public void Cycle() => Select((Selected + 1) % Size);
+    public int Find(Supply kind)
+    {
+        for (int i = 0; i < Size; i++)
+        {
+            int index = (Selected + i) % Size;
+            if (slots[index] == kind) return index;
+        }
+        return -1;
+    }
+
+    public bool Replace(int slot, Supply expected, Supply next)
+    {
+        if (!Available || slot < 0 || slot >= Size || slots[slot] != expected ||
+            (next != Supply.Empty && !Accepts(next))) return false;
+        slots[slot] = next;
+        return true;
+    }
+
+    public int Pack()
+    {
+        int packed = 0;
+        for (int i = 0; i < Size; i++) packed |= (int)slots[i] << (2*i);
+        return packed;
+    }
+
+    public void Load(int packed)
+    {
+        if (!Available || packed < 0 || packed > 255) return;
+        for (int i = 0; i < Size; i++)
+            if (((packed >> (2*i)) & 3) == 3) return;
+        for (int i = 0; i < Size; i++) slots[i] = (Supply)((packed >> (2*i)) & 3);
+    }
+
+    public static Supply Required(Care care) => care switch
+    {
+        Care.Bandage => Supply.Bandage, Care.Leg or Care.Arm => Supply.Splint, _ => Supply.Empty
+    };
+
+    public Care Choose(Report patient, bool onShip, bool other)
+    {
+        if ((patient & (Report.Active | Report.Head)) != Report.Active) return Care.None;
+        if (!other && onShip && (patient & Report.Injured) != 0) return Care.Ship;
+        bool bandage = (patient & Report.Blood) != 0 && Find(Supply.Bandage) >= 0;
+        if (other && (patient & Report.Down) != 0) return bandage ? Care.Bandage : Care.Wake;
+        bool canSplint = Find(Supply.Splint) >= 0;
+        if (bandage && this[Selected] != Supply.Splint) return Care.Bandage;
+        if (canSplint && (patient & Report.Leg) != 0) return Care.Leg;
+        if (canSplint && (patient & Report.Arm) != 0) return Care.Arm;
+        return bandage ? Care.Bandage : Care.None;
+    }
+}
+
+internal sealed class EyeAdaptation
+{
+    internal float EV {get;private set;}
+    internal float Glare {get;private set;}
+    float filtered=.35f, dwell, elapsed, cooldown;
+    bool dark;
+
+    // Meter displayed brightness directly. The entry and exit bands are
+    // farther apart than the maximum gain of this effect.
+    internal static float Meter(float[] samples)
+    {
+        Array.Sort(samples);
+        float sum=0;
+        for(int i=8;i<40;i++) sum+=samples[i];
+        return sum/32;
+    }
+
+    internal void Update(float dt,float light,bool active)
+    {
+        if(!active)
+        {
+            EV=Glare=dwell=elapsed=cooldown=0;
+            filtered=.35f;dark=false;return;
+        }
+        dt=Math.Clamp(dt,0,.1f);
+        filtered+=(Math.Clamp(light,0,1)-filtered)*(1-(float)Math.Exp(-dt*4));
+        cooldown=Math.Max(0,cooldown-dt);
+        bool changing=dark?filtered>.26f:filtered<.075f && cooldown<=0;
+        dwell=changing?dwell+dt:0;
+        if(!dark && dwell>=.5f)
+        {
+            dark=true;elapsed=dwell=0;
+        }
+        else if(dark && dwell>=.24f)
+        {
+            // Only sustained darkness followed by strong light produces glare.
+            Glare=Math.Clamp((elapsed-2)/3,0,1)*Math.Clamp((filtered-.32f)/.3f,0,1);
+            dark=false;dwell=0;cooldown=2.5f;
+        }
+        float target=0;
+        if(dark)
+        {
+            elapsed+=dt;
+            float t=Math.Clamp((elapsed-.45f)/5.5f,0,1);
+            target=-.42f+1.42f*t*t*(3-2*t);
+        }
+        else
+        {
+            target=1.48f*Glare;
+            Glare*= (float)Math.Exp(-dt*1.35f);
+        }
+        float step=(target-EV)*(1-(float)Math.Exp(-dt*(Glare>.5f?8:3)));
+        EV+=Math.Clamp(step,-dt*1.25f,dt*1.6f);
+        if(!dark && EV<.0001f && EV>-.0001f && target<.0001f) EV=0;
+    }
+}

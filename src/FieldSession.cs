@@ -1,0 +1,325 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace LethalTrauma;
+
+internal enum Op { Status, Begin, Complete, Drop, Pickup, Inventory, Treated, Spawn, Taken, Rejected, Convert, Move, Part, Lift, Release, CarryState, Motion, Inhale }
+internal struct Packet
+{
+    internal Op Op;
+    internal ulong Actor, Peer, CaseId;
+    internal int Data, Arg, Stock;
+    internal Vector3 Point;
+}
+
+internal sealed partial class FieldSession
+{
+    private sealed class Member
+    {
+        internal Report State,processed;
+        internal Packet Begin;
+        internal float Started, nextBreath;
+    }
+
+    private readonly Dictionary<ulong, Member> members = new();
+    private readonly Dictionary<ulong, (Report status, float seen)> reports = new();
+    private readonly Dictionary<int, Packet> drops = new();
+    private readonly TraumaState body;
+    private readonly Wire wire;
+    internal readonly Cases CasesByItem;
+    private ulong lastHeld = Cases.NoId;
+    private readonly Action<string> note;
+    private int nextDrop;
+    private Report last;
+    private float heartbeat, pendingUntil;
+    public bool Pending => pendingUntil > Time.time;
+    public ulong Id => wire.Id;
+
+    internal FieldSession(TraumaState body, Wire wire, Action<string> note, Cases cases)
+    {
+        this.body = body;
+        this.wire = wire;
+        CasesByItem = cases;
+        this.note = note;
+        wire.Bind(Receive);
+    }
+
+    internal void Close()
+    {
+        wire.Close();
+        body.Equip(null);
+        CasesByItem.ForgetDespawned();
+        Native.Clear();
+        ClearTransfers();
+        World.ClearDrops();
+        drops.Clear();
+        reports.Clear();
+        members.Clear();
+    }
+
+    public Report Read(ulong peer)
+    {
+        if (!reports.TryGetValue(peer, out var item)) return Report.None;
+        float age = Time.time - item.seen;
+        if (age > 3f) return Report.None;
+        // A missing "open" packet must never leave the observer blind permanently.
+        if (age > .6f && (item.status & Report.Down) == 0) return item.status & ~Report.Eyes;
+        return item.status;
+    }
+
+    internal void Publish(Report report)
+    {
+        if (wire.Server) Sweep();
+        var selected = Cases.Held(World.Player(Id));
+        var held = Cases.Id(selected);
+        if (report == last && Time.time < heartbeat && lastHeld == held) return;
+        lastHeld = held;
+        last = report;
+        heartbeat = Time.time + 1f;
+        Request(new Packet { Op = Op.Status, Data = (int)report, CaseId = held,
+            Stock = CasesByItem.Get(selected)?.Pack() ?? -1 });
+    }
+
+    internal void EquipHeld() => body.Equip(CasesByItem.Get(Cases.Held(World.Player(Id))));
+
+    internal void Aid(bool completed, ulong patient, Care care, int slot) =>
+        Request(new Packet { Op = completed ? Op.Complete : Op.Begin, Peer = patient, Data = (int)care, Arg = slot,
+            CaseId = MedicalKit.Required(care) == Supply.Empty ? Cases.NoId : body.Kit.Id, Stock = body.Kit.Pack() });
+
+    internal void Drop(int slot, Vector3 point) =>
+        Request(new Packet { Op = Op.Drop, Arg = slot, Point = point, CaseId = body.Kit.Id, Stock = body.Kit.Pack() });
+
+    internal void Pickup(int number, int slot) =>
+        Request(new Packet { Op = Op.Pickup, Data = number, Arg = slot, CaseId = body.Kit.Id, Stock = body.Kit.Pack() });
+
+    internal void Move(int from, int to) =>
+        Request(new Packet { Op = Op.Move, Data = from, Arg = to, CaseId = body.Kit.Id, Stock = body.Kit.Pack() });
+
+    internal void Convert(ulong id) => Request(new Packet { Op = Op.Convert, CaseId = id });
+
+    private void Request(Packet msg)
+    {
+        if (msg.Op != Op.Status && msg.Op != Op.Begin && msg.Op != Op.Lift && msg.Op != Op.Release) pendingUntil = Time.time + 3f;
+        if (wire.Server) Host(Id, msg);
+        else wire.ToHost(msg);
+    }
+
+    private void Receive(ulong sender, Packet request)
+    {
+        if (wire.Server) Host(sender, request);
+        else if (sender == 0) Client(request);
+    }
+
+    internal void Breathe()
+    {
+        var msg=new Packet {Op=Op.Inhale};
+        if(wire.Server) Host(Id,msg);
+        else wire.ToHost(msg);
+    }
+    internal void Motion(Packet msg) { if(wire.Server) wire.Broadcast(msg); }
+    private void Announce(Packet msg)
+    {
+        wire.Broadcast(msg);
+        Client(msg);
+    }
+
+    private void Reply(ulong id, Packet msg)
+    {
+        if (id == Id) Client(msg);
+        else wire.To(id, msg);
+    }
+
+    private static Report Needed(Care c) => c switch
+    {
+        Care.Leg => Report.Leg, Care.Arm => Report.Arm, Care.Bandage => Report.Blood,
+        Care.Ship => Report.Ship | Report.Injured, Care.Wake => Report.Down, _ => Report.None
+    };
+
+    private static Packet Snapshot(MedicalKit kit, ulong actor = ulong.MaxValue) =>
+        new Packet { Op = Op.Inventory, Actor = actor, Stock = kit.Pack(), CaseId = kit.Id };
+
+    private void Discover(GrabbableObject? obj)
+    {
+        if (obj == null || !obj.IsSpawned || CasesByItem.Get(obj) != null || !CasesByItem.Native(obj)) return;
+        Announce(Snapshot(CasesByItem.Mount(obj)));
+    }
+
+    // Only the host creates and changes the inventory attached to a physical game object.
+    private void Host(ulong sender, Packet p)
+    {
+        p.Actor = sender;
+        var player = World.Player(sender);
+        if(p.Op==Op.Inhale)
+        {
+            if(player!=null && members.TryGetValue(sender,out var m) && Time.time>=m.nextBreath &&
+                (m.State&(Report.Active|Report.Down|Report.Head))==Report.Active)
+            {
+                m.nextBreath=Time.time+.72f;
+                Announce(new Packet{Op=Op.Inhale,Actor=sender});
+            }
+            return;
+        }
+        var held = Cases.Held(player);
+        if (p.Op == Op.Status)
+        {
+            bool fresh = !members.TryGetValue(sender, out var entry);
+            if (entry == null) members[sender] = entry = new Member();
+            // A status can precede its PlayerController. Consume loss flags only after spawning.
+            entry.State = (Report)p.Data & Report.All;
+            if (fresh)
+            {
+                SendTransfers(sender);
+                foreach (var kit in CasesByItem.Live()) Reply(sender, Snapshot(kit));
+                foreach (var existing in drops.Values)
+                    Reply(sender, new Packet { Op = Op.Spawn, Actor = ulong.MaxValue, CaseId = Cases.NoId,
+                        Peer = existing.Peer, Data = existing.Data, Arg = existing.Arg, Point = existing.Point });
+            }
+            if (player != null)
+            {
+                CheckLoss(sender, entry.processed, entry.State);
+                entry.processed=entry.State;
+                Discover(held);
+                Discover(player.ItemOnlySlot);
+                if (player.ItemSlots != null)
+                    foreach (var item in player.ItemSlots) Discover(item);
+            }
+            // The object can arrive after the initial snapshot on a joining client.
+            // Reconcile its contents on the next heartbeat without reissuing supplies.
+            var known = CasesByItem.Get(held);
+            if (sender != Id && known != null && known.Id == p.CaseId && known.Pack() != p.Stock)
+                Reply(sender, Snapshot(known));
+            Announce(new Packet { Op = Op.Status, Actor = sender, Data = (int)entry.State });
+            return;
+        }
+        if (!members.TryGetValue(sender, out var actor)) return;
+        if (p.Op == Op.Release) { Release(sender); return; }
+        if (p.Op == Op.Lift) { TryLift(sender, p); return; }
+        if (BusyWithCarry(sender) || (actor.State & (Report.Active | Report.Down | Report.Head)) != Report.Active || !World.Alive(sender))
+        {
+            Reject(sender);
+            return;
+        }
+        var active = CasesByItem.Get(held);
+        if (p.Op == Op.Convert)
+        {
+            if (held == null || !held.IsSpawned || held.NetworkObjectId != p.CaseId ||
+                active != null || !Cases.Convertible(held)) { Reject(sender); return; }
+            Announce(Snapshot(CasesByItem.Mount(held), sender));
+            return;
+        }
+        bool free = (p.Op == Op.Begin || p.Op == Op.Complete) &&
+            (p.Data == (int)Care.Wake || p.Data == (int)Care.Ship);
+        if (!free && (active == null || active.Id != p.CaseId || active.Pack() != p.Stock))
+        {
+            Reject(sender);
+            if (active != null) Reply(sender, Snapshot(active));
+            return;
+        }
+        switch (p.Op)
+        {
+            case Op.Move:
+                if (!active!.Move(p.Data, p.Arg)) break;
+                Announce(Snapshot(active, sender));
+                return;
+            case Op.Begin:
+                actor.Begin = p;
+                actor.Started = Time.time;
+                return;
+            case Op.Complete:
+                var c = (Care)p.Data;
+                var needed = Needed(c);
+                var use = MedicalKit.Required(c);
+                var begin = actor.Begin;
+                actor.Begin = default;
+                if (needed == Report.None || begin.Op != Op.Begin || begin.Peer != p.Peer ||
+                    begin.CaseId != p.CaseId || begin.Arg != p.Arg || begin.Data != p.Data || Time.time - actor.Started + .25f < TraumaState.Seconds(c)
+                    || Time.time - actor.Started > TraumaState.Seconds(c) + 4f) break;
+                if (!members.TryGetValue(p.Peer, out var patient) || !World.Alive(p.Peer) ||
+                    (patient.State & needed) != needed || (patient.State & Report.Active) == 0) break;
+                if ((patient.State & Report.Head) != 0) break;
+                if (sender != p.Peer && (c == Care.Ship || !World.WithinReach(sender, p.Peer))) break;
+                if (c == Care.Ship && !World.OnShip(sender)) break;
+                if (use != Supply.Empty && !active!.Replace(p.Arg, use, Supply.Empty)) break;
+                patient.State &= ~needed;
+                if (c == Care.Wake) patient.State &= ~Report.Eyes;
+                if (c == Care.Ship) patient.State = Report.Active | Report.Ship;
+                Announce(new Packet { Op = Op.Treated, Actor = sender, Peer = p.Peer, Data = (int)c,
+                    CaseId = free ? Cases.NoId : p.CaseId, Stock = free ? 0 : active!.Pack() });
+                return;
+            case Op.Drop:
+                var item = active![p.Arg];
+                if (item == Supply.Empty || !World.WithinReach(sender, p.Point) ||
+                    !active.Replace(p.Arg, item, Supply.Empty)) break;
+                var spawn = new Packet { Op = Op.Spawn, Actor = sender, Arg = ++nextDrop,
+                    Point = p.Point, Data = (int)item, CaseId = p.CaseId, Stock = active.Pack() };
+                spawn.Peer = Native.Create(p.Point);
+                if (spawn.Peer == Cases.NoId) { active.Replace(p.Arg,Supply.Empty,item); break; }
+                drops.Add(spawn.Arg, spawn);
+                Announce(spawn);
+                return;
+            case Op.Pickup:
+                if (!drops.TryGetValue(p.Data, out var drop) || !Native.Reachable(sender,drop.Peer,drop.Point) ||
+                    !active!.Replace(p.Arg, Supply.Empty, (Supply)drop.Data)) break;
+                Native.Remove(drop.Peer);
+                drops.Remove(p.Data);
+                Announce(new Packet { Op = Op.Taken, Actor = sender, Data = p.Data, CaseId = p.CaseId, Stock = active.Pack() });
+                return;
+            default: return;
+        }
+        Reject(sender);
+    }
+
+    private void Reject(ulong id) => Reply(id,
+        new Packet { Op = Op.Rejected, Actor = id, CaseId = Cases.NoId });
+
+    private void Client(Packet p)
+    {
+        if(p.Op==Op.Inhale)
+        {
+            var source=World.Player(p.Actor);
+            if(source!=null) Effects.Whisper(source);
+            return;
+        }
+        if (p.Op == Op.Motion) { Native.Motion(p); return; }
+        if (p.Op == Op.Part || p.Op == Op.CarryState) { ReceiveTransfer(p); return; }
+        bool mine = p.Actor == Id;
+        if (p.Op == Op.Status)
+        {
+            reports[p.Actor] = ((Report)p.Data, Time.time);
+            if (((Report)p.Data & Report.Active) != 0) losses[p.Actor] = (Report)p.Data & (Report.Loss | Report.Head | Report.Spring);
+            return;
+        }
+        if (mine) pendingUntil = 0;
+        if (p.CaseId != Cases.NoId && !wire.Server)
+        {
+            var obj = World.ObjectById(p.CaseId);
+            if (obj != null && obj.IsSpawned && obj.NetworkObjectId == p.CaseId)
+                CasesByItem.Mount(obj).Load(p.Stock);
+        }
+        EquipHeld();
+        switch (p.Op)
+        {
+            case Op.Rejected:
+                note("Check distance and equipment");
+                break;
+            case Op.Treated:
+                if (p.Peer == Id)
+                {
+                    body.ApplyCare((Care)p.Data);
+                    note((mine ? "" : "Aid received / ") + PanelLayout.Completed((Care)p.Data));
+                }
+                else if (mine) note("Teammate treated");
+                break;
+            case Op.Spawn:
+                World.Spawn(p.Arg, (Supply)p.Data, p.Point);
+                Native.Register(p,false);
+                if (mine) note("Supply dropped");
+                break;
+            case Op.Taken:
+                World.Remove(p.Data);
+                if (mine) note("Supply packed");
+                break;
+        }
+    }
+}

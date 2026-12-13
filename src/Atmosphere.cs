@@ -1,0 +1,226 @@
+using System.Collections.Generic;
+using GameNetcodeStuff;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.HighDefinition;
+using Object=UnityEngine.Object;
+
+namespace LethalTrauma;
+internal sealed class Atmosphere
+{
+    readonly EyeAdaptation eyes=new();
+    Volume? volume;
+    VolumeProfile? profile;
+    ColorAdjustments? color;
+    RenderTexture? probe;
+    readonly float[] samples=new float[48];
+    bool pending;
+    int generation;
+    float luminance=.35f,next,adapt;
+    readonly Dictionary<PlayerControllerB,(Vector3 position,float distance)> tracks=new();
+    Material[] materials=System.Array.Empty<Material>();
+    int triangles;
+    internal bool Diagnostic;
+    internal string Status="LT 0.17.3 | Waiting for player";
+    Mesh? lower;
+    Report cachedLoss;
+    Mesh? source;
+    int[][]? indices;
+
+    void Sample(Camera cam)
+    {
+        if(pending || Time.unscaledTime<next) return;
+        next=Time.unscaledTime+.18f;
+        if(cam.targetTexture==null || !SystemInfo.supportsAsyncGPUReadback)
+        {
+            LightProbes.GetInterpolatedProbe(cam.transform.position,null,out var sh);
+            luminance=Mathf.Clamp01((sh[0,0]+sh[1,0]+sh[2,0])*.25f);
+            return;
+        }
+        if(probe==null) probe=new RenderTexture(12,8,0,RenderTextureFormat.ARGB32,RenderTextureReadWrite.Linear);
+        var previous=RenderTexture.active;
+        try {Graphics.Blit(cam.targetTexture,probe);}
+        finally {RenderTexture.active=previous;}
+        int token=generation;
+
+        pending=true;
+        AsyncGPUReadback.Request(probe,0,TextureFormat.RGBA32,request=>
+        {
+            if(token!=generation) return;
+            pending=false;
+            if(request.hasError) return;
+            var pixels=request.GetData<Color32>();
+            if(pixels.Length!=96) return;
+            int index=0;
+            for(int y=1;y<7;y++) for(int x=2;x<10;x++)
+            {
+                var c=pixels[y*12+x];
+                float l=(.2126f*c.r+.7152f*c.g+.0722f*c.b)/255f;
+                samples[index++]=l;
+            }
+            luminance=EyeAdaptation.Meter(samples);
+        });
+    }
+
+    internal void Update(PlayerControllerB player,TraumaState body)
+    {
+        var life=body.Life;
+        var cam=player.gameplayCamera;
+        if(cam==null) return;
+        if(!life.Down && !life.EyesClosed) Sample(cam);
+        float bright=Mathf.InverseLerp(.48f,.9f,luminance);
+        bool moving=player.moveInputVector.sqrMagnitude>.01f && !life.Down;
+        bool sprint=player.isSprinting && body.CanRun && moving;
+        float effort=moving?((sprint?0:body.Crawling?24:11)+Mathf.Clamp((player.carryWeight-1)*21,0,24)):0;
+        float injury=body.Bleeding*6+life.Missing*4+Mathf.Clamp((60-player.health)*.25f,0,15);
+        life.Stress(Time.deltaTime,StartOfRound.Instance.fearLevel,bright,sprint,effort,injury);
+        eyes.Update(life.EyesClosed && !life.Down?0:Time.deltaTime,luminance,!player.isUnderwater && !life.Down && !body.Terminal);
+        adapt=eyes.EV;
+        if(volume==null && Mathf.Abs(adapt)>.001f)
+        {
+            var obj=new GameObject("LT outdoor adaptation");
+            var hd=cam.GetComponent<HDAdditionalCameraData>();
+            if(hd!=null)
+            {
+                int mask=hd.volumeLayerMask.value;
+                for(int i=0;i<32;i++) if((mask&(1<<i))!=0){obj.layer=i;break;}
+            }
+            volume=obj.AddComponent<Volume>();
+            volume.isGlobal=true;volume.priority=1000;
+            profile=ScriptableObject.CreateInstance<VolumeProfile>();
+            color=profile.Add<ColorAdjustments>(false);
+            volume.sharedProfile=profile;
+        }
+        if(volume!=null && color!=null)
+        {
+            // Fade the override itself, including when returning to the game's grade.
+            color.postExposure.Override(adapt<0?-.42f:1.48f);
+            volume.weight=Mathf.Clamp01(adapt/(adapt<0?-.42f:1.48f));
+        }
+    }
+
+    void Crawl(PlayerControllerB p)
+    {
+        var pos=p.transform.localPosition;
+        if(!tracks.TryGetValue(p,out var state)) state=(pos,0);
+        float step=Vector3.ProjectOnPlane(pos-state.position,Vector3.up).magnitude;
+        float d=step>.85f?0:state.distance+step;
+        tracks[p]=(pos,d>=.43f?0:d);
+        if(d<.43f) return;
+        var round=StartOfRound.Instance;
+        var surfaces=round.footstepSurfaces;
+        if(surfaces==null || surfaces.Length==0) return;
+        int idx=Mathf.Clamp(p.currentFootstepSurfaceIndex,0,surfaces.Length-1);
+        if(Physics.Raycast(p.transform.position+Vector3.up*.38f,Vector3.down,out var hit,1.35f,
+            round.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore))
+            for(int i=0;i<surfaces.Length;i++)
+                if(surfaces[i]!=null && surfaces[i].surfaceTag==hit.collider.tag){idx=i;break;}
+        var clips=surfaces[idx]?.clips;
+        if(clips==null || clips.Length==0) return;
+        var clip=clips[Random.Range(0,clips.Length)];
+        if(clip==null) return;
+        var go=new GameObject("LT fabric drag");
+        go.transform.position=p.transform.position+Vector3.up*.18f;
+        var audio=go.AddComponent<AudioSource>();
+        audio.spatialBlend=1;audio.minDistance=1.2f;audio.maxDistance=8;
+        audio.pitch=Random.Range(.56f,.73f);audio.volume=.28f;
+        go.AddComponent<AudioLowPassFilter>().cutoffFrequency=2450;
+        audio.clip=clip; audio.Play();
+        Object.Destroy(go,clip.length/audio.pitch+.1f);
+    }
+
+    void Legs(PlayerControllerB p,TraumaState b)
+    {
+        var skin=p.thisPlayerModel;var cam=p.gameplayCamera;
+        if(skin==null || skin.sharedMesh==null || cam==null)
+        {Status="LT 0.17.3 | No suit or camera";return;}
+        if(Native.Third || b.LostLegs==2 || b.Carried || b.Terminal || b.Life.Down ||
+           p.isPlayerDead || p.inVehicleAnimation || p.isClimbingLadder)
+        {Status="LT 0.17.3 | Legs hidden by player state";return;}
+        if(Vector3.Dot(cam.transform.forward,Vector3.down)<.12f)
+        {Status="LT 0.17.3 | Look down";return;}
+        if(lower==null){lower=new Mesh();lower.MarkDynamic();}
+        Rig.Bake(skin,lower);
+        var lost=b.State()&Report.LostLegs;
+        if(source!=skin.sharedMesh || indices==null || cachedLoss!=lost)
+        {
+            cachedLoss=lost;source=skin.sharedMesh;
+            materials=skin.sharedMaterials;
+            for(int attempt=0;attempt<2;attempt++)
+            {
+            var mask=Rig.Classify(skin,p.playerBodyAnimator,lower.vertices,attempt==1);
+            int count=0;
+            indices=new int[lower.subMeshCount][];
+            for(int i=0;i<indices.Length;i++)
+            {
+                var tris=lower.GetTriangles(i);var keep=new List<int>();
+                for(int j=0;j<tris.Length;j+=3)
+                    if((mask[tris[j]]&mask[tris[j+1]]&mask[tris[j+2]]&Report.LostLegs&~lost)!=0)
+                    {keep.Add(tris[j]);keep.Add(tris[j+1]);keep.Add(tris[j+2]);}
+                indices[i]=keep.ToArray();
+                count+=keep.Count/3;
+            }
+            Debug.Log($"[LT legs] {skin.name} triangles={count} missing={lost} camera={cam.cullingMask}");
+            triangles=count;
+            if(count>0) break;
+            }
+        }
+        if(indices==null) return;
+        for(int i=0;i<indices.Length;i++) lower!.SetTriangles(indices[i],i,false);
+        int layer=0;
+        while(layer<32 && (cam.cullingMask&(1<<layer))==0) layer++;
+        if(layer==32){Status="LT 0.17.3 | Empty camera mask";return;}
+        var matrix=skin.transform.localToWorldMatrix;
+        if(!b.Crawling)
+        {
+            var horizontal=Vector3.ProjectOnPlane(cam.transform.position-p.transform.position,Vector3.up);
+            matrix=Matrix4x4.Translate(Vector3.ClampMagnitude(horizontal+p.transform.forward*.12f,.4f))*matrix;
+        }
+        int draws=0;
+        for(int i=0;i<indices.Length && materials.Length>0;i++)
+        {
+            var material=materials[Mathf.Min(i,materials.Length-1)];
+            if(indices[i].Length==0 || material==null) continue;
+            Graphics.DrawMesh(lower,matrix,material,layer,cam,i,null,ShadowCastingMode.Off,true);
+            draws++;
+        }
+        if(Diagnostic)
+        {
+            int inside=0,total=0;
+            var verts=lower.vertices;
+            foreach(var group in indices)
+                for(int i=0;i<group.Length;i+=15)
+                {
+                    var v=cam.WorldToViewportPoint(matrix.MultiplyPoint3x4(verts[group[i]]));
+                    total++;
+                    if(v.z>cam.nearClipPlane && v.z<cam.farClipPlane && v.x>=0 && v.x<=1 && v.y>=0 && v.y<=1) inside++;
+                }
+            Status=$"LT 0.17.3 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
+        }
+    }
+
+    internal void After(PlayerControllerB? owner,TraumaState body,FieldSession field)
+    {
+        if(owner==null) return;
+        Legs(owner,body);
+        foreach(var p in StartOfRound.Instance.allPlayerScripts)
+        {
+            if(p==null) continue;
+            var flags=p==owner?body.State():field.Read(p.actualClientId);
+            if(p.isPlayerControlled && !p.isPlayerDead && (flags&Report.LostLegs)!=0 &&
+               (flags&(Report.Down|Report.Head))==0 && !field.Passenger(p.actualClientId,out _)) Crawl(p);
+            else tracks.Remove(p);
+        }
+    }
+    internal void Clear()
+    {
+        eyes.Update(0,0,false);generation++;pending=false;adapt=next=0;luminance=.35f;
+        if(volume!=null) Object.Destroy(volume.gameObject);
+        if(color!=null) Object.Destroy(color);
+        if(profile!=null) Object.Destroy(profile);
+        if(probe!=null) Object.Destroy(probe);
+        materials=System.Array.Empty<Material>();Diagnostic=false;
+        if(lower!=null) Object.Destroy(lower);
+        tracks.Clear();indices=null;source=null;volume=null;profile=null;probe=null;lower=null;color=null;
+    }
+}

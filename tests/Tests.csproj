@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../src/*.cs" Exclude="../src/Atmosphere.cs;../src/Contacts.cs;../src/Effects.cs;../src/World.cs;../src/TraumaWorld.cs;../src/Rig.cs;../src/Native.cs;../src/Visor.cs;../src/Board.cs;../src/Spiral.cs" Link="Mod/%(Filename)%(Extension)" />
+    <!-- Run the patch methods against a small stand-in on CoreCLR. Shipped plugin uses BepInEx's HarmonyX. -->
+    <PackageReference Include="HarmonyX" Version="2.16.1" />
+  </ItemGroup>
+</Project>

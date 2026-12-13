@@ -1,0 +1,888 @@
+using System.Collections.Generic;
+using GameNetcodeStuff;
+using UnityEngine;
+using Object = UnityEngine.Object;
+
+namespace LethalTrauma;
+
+internal sealed class Rig
+{
+    // BakeMesh supplies UVs, submeshes and tangents. Use the actual bind
+    // matrices for positions on readable suits, independent of the LOD pivot.
+    sealed class Pose
+    {
+        internal readonly Mesh original;
+        readonly Transform[] bones;
+        readonly Matrix4x4[] bind, matrices;
+        readonly BoneWeight[] weights;
+        readonly Vector3[] rest, result;
+        readonly List<Vector3> buffer=new();
+        bool reported;
+        internal Pose(SkinnedMeshRenderer skin)
+        {
+            original=skin.sharedMesh;
+            bones=skin.bones;
+            matrices=new Matrix4x4[bones.Length];
+            bind=original.isReadable?original.bindposes:System.Array.Empty<Matrix4x4>();
+            weights=original.isReadable?original.boneWeights:System.Array.Empty<BoneWeight>();
+            rest=original.isReadable?original.vertices:System.Array.Empty<Vector3>();
+            result=new Vector3[rest.Length];
+        }
+        Vector3 Point(int i,float w,Vector3 v)
+        {
+            if(w<=0 || (uint)i>=(uint)matrices.Length) return Vector3.zero;
+            return matrices[i].MultiplyPoint3x4(v)*w;
+        }
+        internal void Write(SkinnedMeshRenderer skin,Mesh mesh)
+        {
+            skin.BakeMesh(mesh,true);
+            var t=skin.transform;
+            var inverse=t.worldToLocalMatrix;
+            bool readable=rest.Length>0 && rest.Length==mesh.vertexCount && weights.Length==rest.Length &&
+                bind.Length==bones.Length && bones.Length>0;
+            if(readable)
+            {
+                for(int j=0;j<bones.Length;j++)
+                {
+                    if(bones[j]==null){readable=false;break;}
+                    matrices[j]=inverse*bones[j].localToWorldMatrix*bind[j];
+                }
+            }
+            if(readable)
+            {
+                for(int i=0;i<rest.Length;i++)
+                {
+                    var v=rest[i];var w=weights[i];
+                    result[i]=Point(w.boneIndex0,w.weight0,v)+Point(w.boneIndex1,w.weight1,v)
+                        +Point(w.boneIndex2,w.weight2,v)+Point(w.boneIndex3,w.weight3,v);
+                }
+                mesh.vertices=result;
+            }
+            else
+            {
+                // With useScale=true the baked positions already contain scale.
+                mesh.GetVertices(buffer);
+                var frame=Matrix4x4.TRS(t.position,t.rotation,Vector3.one);
+                var root=skin.rootBone;
+                if(root!=null && buffer.Count>0)
+                {
+                    var centre=Vector3.zero;
+                    for(int i=0;i<buffer.Count;i++) centre+=buffer[i];
+                    centre/=buffer.Count;
+                    if((frame.MultiplyPoint3x4(centre)-root.position).sqrMagnitude>6.25f)
+                    {
+                        var alt=Matrix4x4.TRS(root.position,root.rotation,Vector3.one);
+                        if((alt.MultiplyPoint3x4(centre)-root.position).sqrMagnitude<2.25f) frame=alt;
+                    }
+                }
+                var correction=inverse*frame;
+                for(int i=0;i<buffer.Count;i++) buffer[i]=correction.MultiplyPoint3x4(buffer[i]);
+                mesh.SetVertices(buffer);
+            }
+            mesh.RecalculateBounds();
+            if(!reported)
+            {
+                reported=true;
+                Debug.Log($"[LT pose] {skin.name} bind={readable} bones={bones.Length} centre={t.TransformPoint(mesh.bounds.center)} root={skin.rootBone?.position}");
+            }
+        }
+    }
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SkinnedMeshRenderer,Pose> posesBySkin=new();
+    internal static void Bake(SkinnedMeshRenderer skin,Mesh mesh)
+    {
+        if(!posesBySkin.TryGetValue(skin,out var pose) || pose.original!=skin.sharedMesh)
+        {
+            posesBySkin.Remove(skin);
+            pose=new Pose(skin);
+            posesBySkin.Add(skin,pose);
+        }
+        pose.Write(skin,mesh);
+    }
+
+    internal static Report[] Classify(SkinnedMeshRenderer skin,Animator? animator,Vector3[] verts,bool geometric=false)
+    {
+            var bones=skin.bones;
+            var flags=new Report[bones.Length];
+            for(int i=0;i<5;i++)
+            {
+                Transform? root=null;
+                if(animator!=null && animator.isHuman)
+                {
+                    var human=animator.GetBoneTransform(Humanoid[i]);
+                    if(human!=null && System.Array.IndexOf(bones,human)>=0) root=human;
+                }
+                if(root==null) foreach(var b in bones)
+                    if(b!=null && BoneNames.Match(b.name,(Limb)i) && !b.name.ToLowerInvariant().Contains("shoulder"))
+                    {root=b;break;}
+                if(root==null) continue;
+                for(int j=0;j<bones.Length;j++)
+                    if(bones[j]!=null && bones[j].IsChildOf(root)) flags[j]=TraumaState.Flag((Limb)i);
+            }
+            var labels=new Report[verts.Length];
+            var weights=!geometric && skin.sharedMesh.isReadable?skin.sharedMesh.boneWeights:null;
+
+            var parents=new int[bones.Length];
+            for(int j=0;j<bones.Length;j++) parents[j]=bones[j]==null?-1:System.Array.IndexOf(bones,bones[j].parent);
+            for(int i=0;i<verts.Length;i++)
+            {
+                int index=-1;
+                if(weights!=null && weights.Length==verts.Length) index=weights[i].boneIndex0;
+                else
+                {
+                    var pt=skin.transform.TransformPoint(verts[i]);
+                    float best=float.MaxValue;
+                    for(int j=0;j<bones.Length;j++)
+                    {
+                        var b=bones[j];
+                        if(b==null || b.parent==null) continue;
+                        var u=pt-b.parent.position;
+                        var axis=b.position-b.parent.position;
+                        float dist=(u-axis*Mathf.Clamp01(Vector3.Dot(u,axis)/Mathf.Max(.00001f,axis.sqrMagnitude))).sqrMagnitude;
+                        if(dist<best)
+                        {
+                            best=dist;
+                            int parent=parents[j];
+                            index=parent>=0 && flags[parent]!=flags[j] && flags[j]!=Report.Head?parent:j;
+                        }
+                    }
+                }
+                Report segment=index<0 || index>=flags.Length?Report.None:flags[index];
+                labels[i]=segment;
+            }
+            return labels;
+    }
+
+    private sealed class Rim
+    {
+        internal readonly int centre;
+        internal readonly List<(int a,int b,int outside)> edges=new();
+        internal Rim(int index) { centre=index; }
+        internal void Seal(List<Vector3> pos)
+        {
+            Vector3 middle=Vector3.zero,normal=Vector3.zero;
+            foreach(var e in edges)
+            {
+                var m=(pos[e.a]+pos[e.b])*.5f;
+                middle+=m;
+                normal+=pos[e.outside]-m;
+            }
+            middle/=edges.Count;
+            normal.Normalize();
+            foreach(var e in edges)
+            {
+                pos[e.a]-=normal*Vector3.Dot(pos[e.a]-middle,normal);
+                pos[e.b]-=normal*Vector3.Dot(pos[e.b]-middle,normal);
+            }
+            pos[centre]=middle;
+        }
+    }
+    // Keep bind poses and bone scales untouched, including shared shoulder/harness influences.
+    private sealed class Skin
+    {
+        internal readonly Report State;
+        internal readonly Mesh Mesh;
+        internal readonly Mesh Cut;
+        internal readonly bool[] Torso;
+        readonly int[][] triangles;
+        readonly Dictionary<Report,Rim> rings=new();
+        readonly List<Vector3> positions=new();
+        readonly int[] cap;
+
+        readonly MeshRenderer? proxy;
+        bool suppressed;
+        int lastExternalFrame=-100;
+        float lastSeen;
+        bool fallback;
+        internal bool Matches(Mesh m)=>m==Mesh || m==Cut;
+        internal Skin(SkinnedMeshRenderer skin, Animator? animator, Report state)
+        {
+            State=state;
+            Mesh=skin.sharedMesh;
+            Cut=new Mesh();
+            Cut.MarkDynamic();
+            Rig.Bake(skin,Cut);
+            var verts=Cut.vertices;
+            var segments=Classify(skin,animator,verts);
+            Torso=new bool[verts.Length];
+            var removed=new bool[verts.Length];
+            for(int i=0;i<verts.Length;i++)
+            {
+                Torso[i]=segments[i]==Report.None;
+                removed[i]=(segments[i]&state)!=0;
+            }
+            int hiddenCount=System.Array.FindAll(removed,x=>x).Length;
+            if(BoneNames.InvalidMask(removed.Length,hiddenCount,animator==null,state))
+            {
+                Debug.LogWarning($"[LT model] {skin.name} rejected mask {hiddenCount}/{removed.Length}, keeping suit");
+                System.Array.Clear(removed,0,removed.Length);
+            }
+            var caps=new List<int>();
+            void Border(int lost,int u,int v)
+            {
+                if(!removed[lost] || removed[u] || removed[v]) return;
+                var key=segments[lost];
+                if(!rings.TryGetValue(key,out var ring)) rings[key]=ring=new Rim(lost);
+                ring.edges.Add((u,v,lost));
+                caps.Add(u); caps.Add(v); caps.Add(ring.centre);
+                caps.Add(v); caps.Add(u); caps.Add(ring.centre);
+            }
+            triangles=new int[Cut.subMeshCount][];
+            for(int i=0;i<triangles.Length;i++)
+            {
+                var src=Cut.GetTriangles(i);
+                var kept=new List<int>(src.Length);
+                for(int j=0;j<src.Length;j+=3)
+                {
+                    int a=src[j],b=src[j+1],c=src[j+2];
+                    if(removed[a] || removed[b] || removed[c])
+                    {
+                        Border(a,b,c); Border(b,c,a); Border(c,a,b);
+                        continue;
+                    }
+                    kept.Add(a);kept.Add(b);kept.Add(c);
+                }
+                triangles[i]=kept.ToArray();
+                Cut.SetTriangles(triangles[i],i,false);
+            }
+            cap=caps.ToArray();
+            Debug.Log($"[LT model] {skin.name} mesh={Mesh.name} vertices={verts.Length} hidden={System.Array.FindAll(removed,x=>x).Length} state={state} readable={Mesh.isReadable}");
+            {
+                var obj=new GameObject("LT clipped suit");
+                obj.transform.SetParent(skin.transform,false);
+                obj.layer=skin.gameObject.layer;
+                obj.AddComponent<MeshFilter>().sharedMesh=Cut;
+                proxy=obj.AddComponent<MeshRenderer>();
+                var mats=new List<Material>(skin.sharedMaterials);
+                if(cap.Length>0)
+                {
+                    while(mats.Count>triangles.Length) mats.RemoveAt(mats.Count-1);
+                    while(mats.Count<triangles.Length) mats.Add(skin.sharedMaterial);
+                    mats.Add(World.Surface(0x482621)??skin.sharedMaterial);
+                }
+                proxy.sharedMaterials=mats.ToArray();
+                proxy.enabled=false;
+                mirrors[skin]=this;
+            }
+        }
+        internal bool Render(SkinnedMeshRenderer skin,bool external=false)
+        {
+            if(proxy==null || skin==null) return false;
+            if(!external && (!skin.enabled || skin.forceRenderingOff)) return false;
+            if(external)
+            {
+                if(Time.frameCount-lastExternalFrame>1) { lastSeen=Time.time; fallback=false; }
+                lastExternalFrame=Time.frameCount;
+                if(fallback) return false;
+                if(proxy.isVisible) lastSeen=Time.time;
+                if(Time.time-lastSeen>.4f)
+                {
+                    Debug.LogWarning("[LT F3] Clipped suit culled, switching to full suit");
+                    fallback=true;
+                    proxy.enabled=false;
+                    return false;
+                }
+            }
+            if(Cut.subMeshCount!=triangles.Length) Cut.subMeshCount=triangles.Length;
+            Rig.Bake(skin,Cut);
+            if(cap.Length>0)
+            {
+                Cut.GetVertices(positions);
+                foreach(var ring in rings.Values) ring.Seal(positions);
+                Cut.SetVertices(positions);
+                Cut.subMeshCount=triangles.Length+1;
+                Cut.SetTriangles(cap,triangles.Length,false);
+            }
+            for(int i=0;i<triangles.Length;i++) Cut.SetTriangles(triangles[i],i,false);
+            Cut.RecalculateBounds();
+            if(external)
+            {
+                var t=proxy.transform;
+                if(t.parent!=null) t.SetParent(null,false);
+                t.SetPositionAndRotation(skin.transform.position,skin.transform.rotation);
+                t.localScale=skin.transform.lossyScale;
+                Cut.RecalculateBounds();
+                if(Cut.vertexCount==0 || Cut.bounds.size.sqrMagnitude<.000001f) return false;
+                proxy.localBounds=new Bounds(Cut.bounds.center,Cut.bounds.size+Vector3.one*2f);
+                proxy.forceRenderingOff=false;
+                proxy.gameObject.SetActive(true);
+            }
+            else if(proxy.transform.parent!=skin.transform)
+            {
+                proxy.transform.SetParent(skin.transform,false);
+                proxy.transform.localPosition=Vector3.zero;
+                proxy.transform.localRotation=Quaternion.identity;
+                proxy.transform.localScale=Vector3.one;
+            }
+            proxy.gameObject.layer=external?0:skin.gameObject.layer;
+            proxy.shadowCastingMode=external?UnityEngine.Rendering.ShadowCastingMode.On:skin.shadowCastingMode;
+            proxy.enabled=true;
+            if(!skin.forceRenderingOff){skin.forceRenderingOff=true;suppressed=true;}
+            return proxy.gameObject.activeInHierarchy && proxy.enabled && !proxy.forceRenderingOff;
+        }
+        internal void EndFrame()
+        {
+            if(proxy!=null && lastExternalFrame==Time.frameCount-1 && !Native.Third) proxy.enabled=false;
+        }
+        internal void Reset(SkinnedMeshRenderer skin)
+        {
+            if(proxy!=null && lastExternalFrame!=Time.frameCount-1) proxy.enabled=false;
+            if(suppressed && skin!=null) skin.forceRenderingOff=false;
+            suppressed=false;
+        }
+        internal void Restore(SkinnedMeshRenderer skin)
+        {
+            Reset(skin);
+
+            mirrors.Remove(skin!);
+            if(proxy!=null) Object.Destroy(proxy.gameObject);
+            Object.Destroy(Cut);
+        }
+    }
+    static readonly Dictionary<SkinnedMeshRenderer,Skin> mirrors=new();
+    static bool failedExternal;
+    internal static bool External(SkinnedMeshRenderer mesh)
+    {
+        if(!mirrors.TryGetValue(mesh,out var skin)) return false;
+        try { return skin.Render(mesh,true); }
+        catch(System.Exception ex)
+        {
+            if(!failedExternal) Debug.LogWarning("[LT F3] Using full suit fallback: "+ex.Message);
+            failedExternal=true;
+            return false;
+        }
+    }
+    private static readonly HumanBodyBones[] Humanoid = {
+        HumanBodyBones.LeftUpperLeg, HumanBodyBones.RightUpperLeg,
+        HumanBodyBones.LeftUpperArm, HumanBodyBones.RightUpperArm, HumanBodyBones.Head
+    };
+    private readonly Dictionary<SkinnedMeshRenderer,Skin> skins = new();
+    private readonly HashSet<SkinnedMeshRenderer> seen = new();
+    private readonly List<SkinnedMeshRenderer> old = new();
+    private readonly Dictionary<DeadBodyInfo,SkinnedMeshRenderer[]> corpses = new();
+    private readonly List<(Transform t,Vector3 position,Quaternion rotation)> poses = new();
+
+    readonly Spiral spiral=new();
+
+    private SkinnedMeshRenderer? hiddenSleeves;
+    private readonly Dictionary<Animator,Transform?[]> reach = new();
+
+    private static Transform?[] ArmBones(PlayerControllerB player,Animator animator)
+    {
+        if (animator.isHuman)
+            return new Transform?[] {
+                animator.GetBoneTransform(HumanBodyBones.LeftUpperArm),
+                animator.GetBoneTransform(HumanBodyBones.LeftLowerArm),
+                animator.GetBoneTransform(HumanBodyBones.LeftHand),
+                animator.GetBoneTransform(HumanBodyBones.RightUpperArm),
+                animator.GetBoneTransform(HumanBodyBones.RightLowerArm),
+                animator.GetBoneTransform(HumanBodyBones.RightHand)
+            };
+        var bones = new Transform?[6];
+        foreach (var t in player.thisPlayerModel.rootBone.GetComponentsInChildren<Transform>())
+        {
+            string key = t.name.ToLowerInvariant().Replace("_","").Replace(".","");
+            for (int i=0;i<2;i++)
+            {
+                string side=i==0 ? "l" : "r";
+                if (key=="arm"+side+"upper" || key=="upperarm"+side) bones[i*3]=t;
+                if (key=="arm"+side+"lower" || key=="lowerarm"+side || key=="forearm"+side) bones[i*3+1]=t;
+                if (key=="hand"+side) bones[i*3+2]=t;
+            }
+        }
+        return bones;
+    }
+
+    private sealed class Stride
+    {
+        internal Vector3 last;
+        internal float phase,weight;
+        internal int frame;
+    }
+    private readonly Dictionary<PlayerControllerB,Stride> strides=new();
+    private Stride Advance(PlayerControllerB p)
+    {
+        if(!strides.TryGetValue(p,out var cycle)) strides[p]=cycle=new Stride();
+        var pos=p.transform.localPosition;
+        var delta=pos-cycle.last;
+        delta.y=0;
+        float dt=Mathf.Max(.001f,Time.deltaTime);
+        float distance=cycle.frame==Time.frameCount-1 && delta.magnitude<.8f?delta.magnitude:0f;
+        cycle.frame=Time.frameCount;
+        cycle.last=pos;
+        cycle.phase=(cycle.phase+Mathf.Min(distance*6.8f,dt*8f))%(Mathf.PI*2);
+        cycle.weight=Mathf.MoveTowards(cycle.weight,Mathf.Clamp01(distance/(dt*.48f)),dt*6f);
+        return cycle;
+    }
+    private void CrawlArms(PlayerControllerB p, Report lost, Stride cycle)
+    {
+        var animator = p.playerBodyAnimator;
+        if (animator == null || p.isHoldingObject || p.inSpecialInteractAnimation) return;
+        if (!reach.TryGetValue(animator,out var links)) reach[animator]=links=ArmBones(p,animator);
+        var speed = cycle.weight;
+        for (int i=0;i<2;i++)
+        {
+            if ((lost & (i==0 ? Report.LostLeftArm : Report.LostRightArm)) != 0) continue;
+            var arm = links[i*3]; var fore = links[i*3+1]; var hand = links[i*3+2];
+            if (arm == null || fore == null || hand == null || !fore.IsChildOf(arm) || !hand.IsChildOf(fore)) continue;
+            float side = i==0 ? -1 : 1;
+            var forward = p.transform.forward;
+            var outward = p.transform.right*side;
+            // Alternate a planted pull with a raised recovery. Solve both links at their real lengths.
+            float stroke=Mathf.Sin(cycle.phase)*side*speed;
+            float lift=Mathf.Max(0,Mathf.Cos(cycle.phase)*side)*speed;
+            float upper=Vector3.Distance(fore.position,arm.position);
+            float lower=Vector3.Distance(hand.position,fore.position);
+            if(upper<.01f || lower<.01f) continue;
+            var target=arm.position+forward*(.28f+.24f*stroke)+outward*.09f;
+            target.y=p.transform.position.y+.07f+.115f*lift;
+            var dir=(target-arm.position).normalized;
+            float d=Mathf.Clamp((target-arm.position).magnitude,Mathf.Abs(upper-lower)+.001f,upper+lower-.001f);
+            float along=(upper*upper-lower*lower+d*d)/(2*d);
+            var elbow=Vector3.ProjectOnPlane(outward-forward*.55f-Vector3.up*.35f,dir).normalized;
+            var armDirection=dir*along+elbow*Mathf.Sqrt(Mathf.Max(0,upper*upper-along*along));
+            var foreDirection=dir*d-armDirection;
+            Save(arm);
+            arm.rotation = Quaternion.FromToRotation(fore.position-arm.position,armDirection)*arm.rotation;
+            Save(fore);
+            fore.rotation = Quaternion.FromToRotation(hand.position-fore.position,foreDirection)*fore.rotation;
+        }
+    }
+    private void Mask(SkinnedMeshRenderer? mesh, Animator? animator, Report state)
+    {
+        if (mesh == null || mesh.sharedMesh == null || state == 0 || !seen.Add(mesh)) return;
+        if (skins.TryGetValue(mesh,out var existing))
+        {
+            if (existing.State == state && existing.Matches(mesh.sharedMesh)) return;
+            existing.Restore(mesh);
+        }
+        skins[mesh] = new Skin(mesh,animator,state);
+    }
+
+    private void Save(Transform t) => poses.Add((t,t.localPosition,t.localRotation));
+    Transform? visor;
+    Quaternion visorPose;
+    Camera? eye;
+    void BeforeCamera(UnityEngine.Rendering.ScriptableRenderContext context,Camera camera)
+    {
+        if(camera==eye && visor!=null) visor.rotation=visorPose;
+    }
+    internal void Restore()
+    {
+        if(eye is not null) UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering-=BeforeCamera;
+        visor=null;eye=null;
+        for (int i=poses.Count-1; i>=0; i--)
+        {
+            var a=poses[i];
+            if (a.t != null) { a.t.localPosition = a.position; a.t.localRotation = a.rotation; }
+        }
+        poses.Clear();
+        foreach(var pair in mirrors) pair.Value.Reset(pair.Key);
+        if (hiddenSleeves != null) hiddenSleeves.forceRenderingOff = false;
+        hiddenSleeves = null;
+    }
+
+    // Keep the live controller intact until KillPlayer. Physical links drive only the render pose.
+    private sealed class Collapse
+    {
+        readonly List<(Transform bone,Rigidbody link)> links=new();
+        readonly List<Collider> shapes=new();
+        readonly Collider[] ignore;
+        internal readonly Report State;
+        readonly Transform? deck;
+        Vector3 previous;
+        public Collapse(PlayerControllerB p,Transform root,Report lost)
+        {
+            State=lost;
+            ignore=p.GetComponentsInChildren<Collider>();
+            if(p.isInElevator || p.isInHangarShipRoom) deck=StartOfRound.Instance.elevatorTransform;
+            if(deck!=null) previous=deck.position;
+            var torso=Link(root,p.transform.position+Vector3.up*1.22f,p.transform.up,.62f,.19f,18f,null);
+            if((lost&Report.Head)==0)
+            {
+                Transform? skull=null;
+                foreach(var candidate in root.GetComponentsInChildren<Transform>())
+                    if(BoneNames.Match(candidate.name,Limb.Head)) { skull=candidate; break; }
+                if(skull!=null) Link(skull,skull.position+Vector3.up*.075f,Vector3.up,.27f,.15f,4f,torso);
+            }
+            torso.velocity=p.transform.forward*.55f;
+            torso.angularVelocity=p.transform.right*2.7f+p.transform.forward*.65f;
+            var animator=p.playerBodyAnimator;
+            var arms=animator!=null?ArmBones(p,animator):new Transform?[6];
+            var bones=root.GetComponentsInChildren<Transform>();
+            for(int i=0;i<4;i++)
+            {
+                if((lost&TraumaState.Flag((Limb)i))!=0) continue;
+                Transform? top=null,mid=null,end=null;
+                if(i>=2)
+                {
+                    int n=(i-2)*3;
+                    top=arms[n]; mid=arms[n+1]; end=arms[n+2];
+                }
+                else if(animator!=null && animator.isHuman)
+                {
+                    top=animator.GetBoneTransform(Humanoid[i]);
+                    mid=animator.GetBoneTransform(i==0?HumanBodyBones.LeftLowerLeg:HumanBodyBones.RightLowerLeg);
+                    end=animator.GetBoneTransform(i==0?HumanBodyBones.LeftFoot:HumanBodyBones.RightFoot);
+                }
+                else
+                {
+                    foreach(var b in bones) if(BoneNames.Match(b.name,(Limb)i)){top=b;break;}
+                    if(top!=null) foreach(var b in bones)
+                    {
+                        if(!b.IsChildOf(top)) continue;
+                        string name=b.name.ToLowerInvariant();
+                        if(name.Contains("shin") || name.Contains("lower") || name.Contains("calf")) mid=b;
+                        if(name.Contains("foot")) end=b;
+                    }
+                }
+                if(top==null || mid==null || !mid.IsChildOf(top)) continue;
+                var upper=Segment(top,mid,torso,i<2);
+                if(upper!=null && end!=null && end.IsChildOf(mid)) Segment(mid,end,upper,i<2);
+            }
+        }
+        Rigidbody? Segment(Transform bone,Transform tip,Rigidbody parent,bool leg)
+        {
+            var axis=tip.position-bone.position;
+            if(axis.magnitude<.075f || axis.magnitude>.85f) return null;
+            return Link(bone,(bone.position+tip.position)*.5f,axis.normalized,axis.magnitude,leg?.083f:.062f,leg?4f:2f,parent);
+        }
+        Rigidbody Link(Transform bone,Vector3 centre,Vector3 axis,float length,float radius,float mass,Rigidbody? parent)
+        {
+            var go=new GameObject("LT physics "+bone.name);
+            var t=go.transform;
+            t.SetPositionAndRotation(bone.position,bone.rotation);
+            var shape=new GameObject("Contact");
+            shape.layer=2; // Ignore Raycast so the casualty never blocks the rescue ray.
+            shape.transform.SetParent(t,false);
+            shape.transform.SetPositionAndRotation(centre,Quaternion.FromToRotation(Vector3.up,axis));
+            var capsule=shape.AddComponent<CapsuleCollider>();
+            capsule.radius=radius; capsule.height=Mathf.Max(radius*2,length+radius*.4f);
+            var rb=go.AddComponent<Rigidbody>();
+            rb.mass=mass; rb.angularDrag=1.6f; rb.solverIterations=12;
+            rb.collisionDetectionMode=CollisionDetectionMode.ContinuousDynamic;
+            foreach(var c in ignore) if(c!=null && c.enabled) Physics.IgnoreCollision(c,capsule);
+            foreach(var other in StartOfRound.Instance.allPlayerScripts)
+                if(other!=null && other.thisController!=null) Physics.IgnoreCollision(other.thisController,capsule);
+            foreach(var c in shapes) Physics.IgnoreCollision(c,capsule);
+            if(parent!=null)
+            {
+                var joint=go.AddComponent<CharacterJoint>();
+                joint.connectedBody=parent;
+                joint.lowTwistLimit=new SoftJointLimit{limit=-35};
+                joint.highTwistLimit=new SoftJointLimit{limit=35};
+                joint.swing1Limit=new SoftJointLimit{limit=55};
+                joint.swing2Limit=new SoftJointLimit{limit=42};
+                joint.enableProjection=true;
+            }
+            shapes.Add(capsule); links.Add((bone,rb));
+            return rb;
+        }
+        float rise=-1;
+        public bool Rising=>rise>=0;
+        public bool Stand(Rig rig,PlayerControllerB p,bool local,bool crawling)
+        {
+            if(rise<0)
+            {
+                rise=0;
+                foreach(var c in shapes) if(c!=null) c.enabled=false;
+                foreach(var pair in links) if(pair.link!=null)
+                {
+                    pair.link.collisionDetectionMode=CollisionDetectionMode.Discrete;
+                    pair.link.isKinematic=true;
+                }
+            }
+            rise+=Time.deltaTime;
+            float t=Mathf.Clamp01(rise/1.32f);
+            if(t>=1) return false;
+            float ease=t*t*(3-2*t);
+            var shift=deck==null?Vector3.zero:deck.position-previous;
+            if(deck!=null) previous=deck.position;
+            foreach(var (bone,link) in links)
+            {
+                if(link==null || bone==null) continue;
+                if(shift.sqrMagnitude>0) link.position+=shift;
+                rig.Save(bone);
+                if(link==links[0].link)
+                {
+                    var target=bone.position;
+                    if(crawling)
+                    {
+                        var turn=Quaternion.AngleAxis(86f,p.transform.right);
+                        target=p.transform.position+Vector3.up*.15f+turn*(target-p.transform.position-Vector3.up*.97f);
+                        bone.rotation=turn*bone.rotation;
+                    }
+                    var bend=crawling?0f:Mathf.Sin(Mathf.PI*t);
+                    var rot=Quaternion.AngleAxis(23f*bend,p.transform.right)*Quaternion.Slerp(link.rotation,bone.rotation,ease);
+                    bone.SetPositionAndRotation(Vector3.Lerp(link.position,target,ease)-Vector3.up*(.15f*bend),rot);
+                }
+                else bone.rotation=Quaternion.Slerp(link.rotation,bone.rotation,ease);
+            }
+            if(local && p.gameplayCamera!=null)
+            {
+                var cam=p.gameplayCamera.transform;
+                rig.Save(cam);
+                var end=crawling?p.transform.position+Vector3.up*.54f:cam.position;
+                cam.position=Vector3.Lerp(p.transform.position+Vector3.up*.31f,end,ease);
+                cam.localRotation*=Quaternion.Euler(12*Mathf.Sin(Mathf.PI*t),0,17*(1-ease));
+            }
+            return true;
+        }
+        public void Apply(Rig rig)
+        {
+            var shift=deck==null?Vector3.zero:deck.position-previous;
+            if(deck!=null) previous=deck.position;
+            var chest=links[0].link;
+            if(chest!=null)
+            {
+                var anchor=links[0].bone.position;
+                var drift=chest.position+shift-anchor;
+                if(drift.y < -2.15f || drift.sqrMagnitude>9f)
+                {
+                    shift-=drift;
+                    foreach(var part in links)
+                        if(part.link!=null) part.link.velocity=Vector3.zero;
+                }
+            }
+            foreach(var (bone,link) in links)
+            {
+                if(link==null || bone==null) continue;
+                if(shift.sqrMagnitude>0) link.position+=shift;
+                rig.Save(bone);
+                bone.SetPositionAndRotation(link.position,link.rotation);
+            }
+        }
+        public void Dispose()
+        {
+            foreach(var pair in links) if(pair.link!=null) Object.Destroy(pair.link.gameObject);
+        }
+    }
+    readonly Dictionary<PlayerControllerB,Collapse> falls=new();
+    readonly HashSet<PlayerControllerB> activeFalls=new();
+    readonly List<PlayerControllerB> expired=new();
+    readonly Dictionary<PlayerControllerB,Mesh> samples=new();
+    readonly List<Vector3> points=new();
+    readonly List<float> heights=new();
+    readonly HashSet<PlayerControllerB> measured=new();
+    void Ground(PlayerControllerB p, Transform root)
+    {
+        var skin=p.thisPlayerModel;
+        if(skin==null || skin.sharedMesh==null) return;
+        if(!samples.TryGetValue(p,out var mesh)) samples[p]=mesh=new Mesh();
+        Rig.Bake(skin,mesh);
+        mesh.GetVertices(points);
+        var basis=p.transform;
+        var centre=basis.position;
+        float floor=centre.y;
+        if(Physics.Raycast(centre+Vector3.up*.36f,Vector3.down,out var hit,1.25f,
+            StartOfRound.Instance.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore) && hit.normal.y>.65f)
+            floor=hit.point.y;
+        heights.Clear();
+        var matrix=basis.worldToLocalMatrix*skin.transform.localToWorldMatrix;
+        skins.TryGetValue(skin,out var cut);
+        for(int i=0;i<points.Count;i++)
+        {
+            if(cut!=null && i<cut.Torso.Length && !cut.Torso[i]) continue;
+            var local=matrix.MultiplyPoint3x4(points[i]);
+            if(Mathf.Abs(local.x)<.22f && local.z>-.24f && local.z<.52f)
+                heights.Add(local.y);
+        }
+        float low=centre.y+.17f;
+        if(heights.Count>10)
+        {
+            heights.Sort();
+            low=centre.y+heights[heights.Count/40]*basis.lossyScale.y;
+        }
+        float offset=Mathf.Clamp(floor-.005f-low,-1.1f,.32f);
+        root.position+=Vector3.up*offset;
+        if(measured.Add(p))
+            Debug.Log($"[LT ground] samples={heights.Count} floor={floor:F3} torso={low:F3} correction={offset:F3} root={root.name}");
+    }
+    internal void Apply(PlayerControllerB? owner, TraumaState body, FieldSession link)
+    {
+        var round = StartOfRound.Instance;
+        if (round == null || round.allPlayerScripts == null) return;
+        spiral.Update(link);
+        activeFalls.Clear();
+        seen.Clear();
+        foreach (var p in round.allPlayerScripts)
+        {
+            if (p == null) continue;
+            var id = p.actualClientId;
+            var flags=p==owner?body.State():link.Missing(id);
+            bool coil=(flags & Report.Spring)!=0;
+            var lost=flags & (Report.Loss|Report.Head);
+            float lean=p==owner && !body.Terminal && !body.Life.Down?body.Life.HeadTilt:0;
+            if(lean>0 && p.gameplayCamera!=null)
+            {
+                var cam=p.gameplayCamera.transform;
+                Save(cam);
+                var before=cam.rotation;
+                cam.localRotation*=Quaternion.Euler(lean*lean*13f,0,lean*(16f+3f*Mathf.Sin(Time.time*1.6f)));
+                if(p.localVisor!=null && !p.localVisor.IsChildOf(cam) && !cam.IsChildOf(p.localVisor))
+                {
+                    visor=p.localVisor;
+                    Save(visor);
+                    visorPose=cam.rotation*Quaternion.Inverse(before)*visor.rotation;
+                    visor.rotation=visorPose;
+                    eye=p.gameplayCamera;
+                    UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering+=BeforeCamera;
+                }
+                var trunk=p.thisPlayerModel!=null?p.thisPlayerModel.rootBone:null;
+                if(trunk!=null && trunk!=p.transform && trunk.IsChildOf(p.transform) && !cam.IsChildOf(trunk) &&
+                    (p.playerCollider==null || !p.playerCollider.transform.IsChildOf(trunk)) && (lost&Report.LostLegs)==0)
+                {
+                    Save(trunk);
+                    var tilt=Quaternion.AngleAxis(lean*15f,p.transform.forward);
+                    var hip=p.transform.position+Vector3.up*.92f;
+                    trunk.SetPositionAndRotation(hip+tilt*(trunk.position-hip),tilt*trunk.rotation);
+                }
+            }
+            bool down=p==owner?body.Life.Down:(link.Read(id)&Report.Down)!=0;
+            if(!down && !p.isPlayerDead && p.isPlayerControlled && (lost&Report.Head)==0 &&
+                !link.Passenger(id,out _) && falls.TryGetValue(p,out var rising) &&
+                rising.Stand(this,p,p==owner,(lost&Report.LostLegs)!=0))
+            {
+                activeFalls.Add(p);
+                Mask(p.thisPlayerModel,p.playerBodyAnimator,lost);
+                Mask(p.thisPlayerModelLOD1,p.playerBodyAnimator,lost);
+                Mask(p.thisPlayerModelLOD2,p.playerBodyAnimator,lost);
+                if(p==owner) Mask(p.thisPlayerModelArms,null,lost&Report.LostArms);
+                continue;
+            }
+            if(lost==0 && !down && !link.Passenger(id,out _)) continue;
+            if (p.isPlayerDead)
+            {
+                var corpse = p.deadBody;
+                if (corpse == null) continue;
+                if (!corpses.TryGetValue(corpse,out var meshes))
+                    corpses[corpse] = meshes = corpse.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+                foreach (var mesh in meshes) Mask(mesh,null,coil?lost & ~Report.Head:lost);
+                continue;
+            }
+            if (!p.isPlayerControlled) continue;
+            Mask(p.thisPlayerModel,p.playerBodyAnimator,lost);
+            Mask(p.thisPlayerModelLOD1,p.playerBodyAnimator,lost);
+            Mask(p.thisPlayerModelLOD2,p.playerBodyAnimator,lost);
+            if (p == owner) Mask(p.thisPlayerModelArms,null,lost & Report.LostArms);
+
+            var carrier = link.Passenger(id,out var whom) ? World.Player(whom) : null;
+            bool head = (lost & Report.Head) != 0;
+            bool crawl = (lost & Report.LostLegs) != 0;
+
+            if (carrier == null && !head && !crawl && !down) continue;
+            var bone = p.thisPlayerModel != null ? p.thisPlayerModel.rootBone : null;
+            if (bone != null && bone != p.transform && bone.IsChildOf(p.transform) &&
+                (p.gameplayCamera == null || !p.gameplayCamera.transform.IsChildOf(bone)) &&
+                (p.playerCollider == null || !p.playerCollider.transform.IsChildOf(bone)))
+            {
+                if(head || (down && carrier==null))
+                {
+                    activeFalls.Add(p);
+                    if(!falls.TryGetValue(p,out var fall) || fall.State!=lost || fall.Rising)
+                    {
+                        fall?.Dispose();
+                        falls[p]=fall=new Collapse(p,bone,lost);
+                    }
+                    fall.Apply(this);
+                    if(p==owner && head) Visor.Body(p);
+                }
+                else
+                {
+                    Save(bone);
+                    var axis = carrier != null ? carrier.transform : p.transform;
+                    var pivot = p.transform.position + Vector3.up*.97f;
+                    var cycle=crawl && !head && carrier==null?Advance(p):null;
+                    float bob=cycle==null?0f:Mathf.Sin(cycle.phase*2)*.018f*cycle.weight;
+                    float sway=cycle==null?0f:Mathf.Sin(cycle.phase)*cycle.weight;
+                    var centre = carrier != null ?
+                        axis.position + Vector3.up*1.12f + axis.forward*.48f :
+                        axis.position + Vector3.up*(.15f+bob)+axis.right*(sway*.035f);
+                    var turn = carrier != null ?
+                        axis.rotation * Quaternion.Euler(0f,0f,-83f)*Quaternion.Inverse(p.transform.rotation) :
+                        Quaternion.AngleAxis(sway*5f,axis.forward)*Quaternion.AngleAxis(86f+bob*75f,axis.right);
+                    bone.SetPositionAndRotation(centre + turn*(bone.position-pivot),turn*bone.rotation);
+                    if(cycle!=null) { Ground(p,bone); CrawlArms(p,lost,cycle); }
+                }
+            }
+
+            if(coil && head) spiral.Draw(p,bone);
+            if (p != owner || p.gameplayCamera == null || (down && !head)) continue;
+            var camera = p.gameplayCamera.transform;
+            Save(camera);
+            if (head)
+            {
+                if (p.thisPlayerModelArms != null && !p.thisPlayerModelArms.forceRenderingOff)
+                {
+                    hiddenSleeves = p.thisPlayerModelArms;
+                    hiddenSleeves.forceRenderingOff = true;
+                }
+                var helmet = TraumaWorld.Helmet(id);
+                if (helmet != null)
+                    camera.SetPositionAndRotation(helmet.position + Vector3.up*.045f,helmet.rotation);
+                else camera.position = p.transform.position + Vector3.up*.28f;
+            }
+            else if (carrier != null)
+                camera.position = carrier.transform.position + Vector3.up*1.56f - carrier.transform.forward*.45f;
+            else camera.position = p.transform.position + Vector3.up*.54f;
+        }
+        foreach(var item in mirrors)
+        {
+            if(item.Key==null || !seen.Contains(item.Key)) continue;
+            if(owner!=null && Native.Third && item.Key==owner.thisPlayerModelArms) continue;
+            if(owner!=null && (item.Key==owner.thisPlayerModel || item.Key==owner.thisPlayerModelLOD1 || item.Key==owner.thisPlayerModelLOD2)) continue;
+            item.Value.Render(item.Key);
+        }
+        foreach(var pair in mirrors) pair.Value.EndFrame();
+        expired.Clear();
+        foreach(var pair in falls) if(!activeFalls.Contains(pair.Key)) expired.Add(pair.Key);
+        foreach(var key in expired) { falls[key].Dispose(); falls.Remove(key); }
+        old.Clear();
+        foreach (var pair in skins)
+            if (pair.Key == null || !seen.Contains(pair.Key)) old.Add(pair.Key!);
+        foreach (var mesh in old) { skins[mesh].Restore(mesh); skins.Remove(mesh); }
+    }
+
+    internal void Close()
+    {
+        Restore();
+
+        foreach (var x in skins) x.Value.Restore(x.Key);
+        skins.Clear();
+        spiral.Clear();
+        corpses.Clear();
+        reach.Clear();
+        strides.Clear();
+        foreach(var fall in falls.Values) fall.Dispose();
+        falls.Clear();
+        foreach(var sample in samples.Values) Object.Destroy(sample);
+        samples.Clear();
+        measured.Clear();
+        seen.Clear();
+    }
+}
+
+internal sealed class LiveFont
+{
+    private Font? created;
+    internal void Match(GUIStyle style)
+    {
+        var hud = HUDManager.Instance;
+        if (hud != null && hud.chatText != null && hud.chatText.font != null)
+        {
+            var face = hud.chatText.font.sourceFontFile;
+            if (face != null && face.HasCharacter('A')) { style.font = face; return; }
+        }
+        created = Font.CreateDynamicFontFromOSFont(new[] { "Consolas", "Lucida Console", "DejaVu Sans Mono", "Arial" },18);
+        if (created != null) style.font = created;
+    }
+
+    internal static void Fit(GUIStyle style, float width, string text)
+    {
+        var contents = new GUIContent(text);
+        float measured = style.CalcSize(contents).x;
+        if (measured > width)
+            style.fontSize = Mathf.Max(8,Mathf.FloorToInt(style.fontSize * width / measured));
+    }
+
+    internal void Close() { if (created != null) Object.Destroy(created); created = null; }
+}

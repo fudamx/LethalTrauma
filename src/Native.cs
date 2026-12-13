@@ -1,0 +1,363 @@
+using UnityEngine;
+using Unity.Netcode;
+using GameNetcodeStuff;
+using System.Collections.Generic;
+using UnityEngine.Rendering;
+using Object=UnityEngine.Object;
+
+namespace LethalTrauma;
+
+internal static class Native
+{
+    private sealed class Entry
+    {
+        internal Packet packet;
+        internal GameObject model=null!;
+        internal bool part, bound, flying;
+        internal GrabbableObject? prop;
+        internal Rigidbody? ball;
+        internal Transform? deck;
+        internal Vector3 launch,landing,previousDeck;
+        internal Quaternion initial,rest;
+        internal float start, next;
+        internal Item? item;
+    }
+    private static readonly Dictionary<ulong,Entry> table=new();
+    private static readonly List<ulong> dead=new();
+    private static bool third;
+    private static readonly List<Renderer> hidden=new();
+    private static void Hide(Renderer? r)
+    {
+        if(r==null || r.forceRenderingOff)return;
+        hidden.Add(r);r.forceRenderingOff=true;
+    }
+    private static readonly List<Renderer> headMeshes=new();
+    private static void HideHead(Transform? root)
+    {
+        if(root==null) return;
+        root.GetComponentsInChildren(true,headMeshes);
+        foreach(var r in headMeshes) Hide(r);
+        headMeshes.Clear();
+    }
+    private static Transform? view;
+    private static Vector3 oldPos;
+    private static SkinnedMeshRenderer? player,arms;
+    private static ShadowCastingMode shadows;
+    private static bool enabled,off;
+    internal static bool Use(PlayerControllerB p, TraumaState body)
+    {
+        var g=Cases.Held(p);
+        if(g==null || !table.TryGetValue(Cases.Id(g),out var e) || e.prop!=g) return false;
+        if(e.part || body.Immobile || body.Occupied) return true;
+        var state=body.State();
+        Care action=e.packet.Data==1 ? (body.Bleeding>0?Care.Bandage:Care.None) :
+            (state & Report.Leg)!=0 ? Care.Leg : (state & Report.Arm)!=0 ? Care.Arm : Care.None;
+        if(action!=Care.None)
+        {
+            p.DestroyItemInSlotAndSync(p.currentItemSlot);
+            body.ApplyCare(action);
+        }
+        return true;
+    }
+    internal static bool Third=>third;
+    internal static void Toggle()=>third=!third;
+    internal static int LegacyAim(PlayerControllerB p)=>0;
+    internal static bool Owns(GameObject model)=>model.GetComponentInParent<GrabbableObject>()!=null || model.GetComponent<Rigidbody>()!=null;
+    internal static bool Free(GameObject model)
+    {
+        var g=model.GetComponentInParent<GrabbableObject>();
+        return g!=null && !g.isHeld && !g.isPocketed && !g.isHeldByEnemy;
+    }
+    internal static ulong Create(Vector3 at)
+    {
+        var round=StartOfRound.Instance;
+        foreach(var item in round.allItemsList.itemsList)
+        {
+            if(item==null || item.twoHanded || item.spawnPrefab==null) continue;
+            var prefab=item.spawnPrefab;
+            var prop=prefab.GetComponent<GrabbableObject>();
+            if(prop==null || prop.GetType()!=typeof(PhysicsProp) || prefab.GetComponent<NetworkObject>()==null) continue;
+            var clone=Object.Instantiate(prefab,at,Quaternion.identity,round.propsContainer);
+            var net=clone.GetComponent<NetworkObject>();
+            try
+            {
+                clone.GetComponent<GrabbableObject>().SetScrapValue(0);
+                net.Spawn(true);
+                return net.NetworkObjectId;
+            }
+            catch(System.Exception ex) { Debug.LogWarning(ex.Message); Object.Destroy(clone); }
+        }
+        return Cases.NoId;
+    }
+    internal static bool Reachable(ulong id,ulong number,Vector3 ignored)
+    {
+        var g=World.ObjectById(number);
+        return g!=null && !g.isHeld && !g.heldByPlayerOnServer && !g.isHeldByEnemy && !g.isPocketed &&
+            World.WithinReach(id,g.transform.position);
+    }
+    internal static void Remove(ulong number)
+    {
+        var g=World.ObjectById(number);
+        if(g!=null && g.IsServer) g.NetworkObject.Despawn();
+    }
+    // CaseId is unused for Part messages. A set bit marks ship-local coordinates.
+    internal static Packet PackLanding(Packet p)
+    {
+        var a=World.Player(p.Actor);
+        var deck=StartOfRound.Instance.elevatorTransform;
+        if(a!=null && deck!=null && (a.isInElevator || a.isInHangarShipRoom))
+        {
+            p.CaseId=1;
+            p.Point=deck.InverseTransformPoint(p.Point);
+        }
+        return p;
+    }
+    internal static Packet UnpackLanding(Packet p)
+    {
+        var deck=StartOfRound.Instance.elevatorTransform;
+        if(p.CaseId==1 && deck!=null) p.Point=deck.TransformPoint(p.Point);
+        return p;
+    }
+    internal static void Register(Packet p,bool part)
+    {
+        var model=part?TraumaWorld.Model(p.Arg):World.Model(p.Arg);
+        if(p.Peer==Cases.NoId) return;
+        if(model==null) {if(part) Remove(p.Peer);return;}
+        var e=new Entry {model=model,part=part,packet=p,start=Time.time};
+        if(part && p.CaseId==1 && p.Stock==0)
+        {
+            e.deck=StartOfRound.Instance.elevatorTransform;
+            if(e.deck!=null)
+            {
+                e.landing=e.deck.InverseTransformPoint(p.Point);
+                e.launch=e.deck.InverseTransformPoint(model.transform.position);
+                if((e.launch-e.landing).sqrMagnitude>9f || e.launch.y<e.landing.y+.14f)
+                    e.launch=e.landing+Vector3.up*.48f;
+                e.initial=Quaternion.Inverse(e.deck.rotation)*model.transform.rotation;
+                var mesh=model.GetComponent<MeshFilter>();
+                var axis=Vector3.up;
+                float height=p.Data==4?.18f:.105f;
+                var bounds=mesh!=null?mesh.sharedMesh.bounds:new Bounds();
+                if(mesh!=null)
+                {
+                    var size=bounds.size;
+                    axis=size.x>size.y && size.x>size.z?Vector3.right:size.z>size.y?Vector3.forward:Vector3.up;
+                }
+                e.rest=Quaternion.FromToRotation(e.initial*axis,p.Data%2==0?Vector3.left:Vector3.right)*e.initial;
+                if(mesh!=null)
+                {
+                    float lowest=0;
+                    foreach(var vertex in mesh.sharedMesh.vertices) lowest=Mathf.Min(lowest,(e.rest*vertex).y);
+                    height=Mathf.Clamp(.012f-lowest,.09f,.35f);
+                }
+                e.landing.y+=height-(p.Data==4?.18f:.092f);
+            }
+        }
+        table[p.Peer]=e;
+        Bind(e);
+    }
+    private static void Bind(Entry e)
+    {
+        var p=e.packet;
+        var g=World.ObjectById(p.Peer);
+        if(g==null || g.itemProperties==null) return;
+        e.prop=g; e.bound=true;
+        var item=Object.Instantiate(g.itemProperties);
+        e.item=item;
+        item.itemName=e.part?PanelLayout.Name((Limb)p.Data):p.Data==1?"Bandage":"Splint";
+        if(!e.part) item.itemIcon=SupplyImages.Get((Supply)p.Data);
+        item.weight=1f+(e.part?5f:p.Data==1?2f:4f)/105f;
+        item.isScrap=false;
+        item.twoHanded=false;
+        item.disallowUtilitySlot=true;
+        item.verticalOffset=e.part && p.Data==4?.18f:.09f;
+        item.toolTips=System.Array.Empty<string>();
+        g.itemProperties=item;
+        g.grabbableToEnemies=false;
+        foreach(var m in g.GetComponentsInChildren<Renderer>(true)) m.forceRenderingOff=true;
+        var scan=g.GetComponentInChildren<ScanNodeProperties>(true);
+        if(scan!=null) {scan.headerText=item.itemName; scan.subText=""; scan.scrapValue=0;}
+        if(e.part && p.Stock==0 && !g.isHeld)
+        {
+            e.flying=true;
+            g.grabbable=false;
+            g.EnablePhysics(false);
+            if(e.deck!=null)
+            {
+                e.previousDeck=e.deck.position;
+                e.model.transform.position=e.deck.TransformPoint(e.launch);
+            }
+            var ball=e.model.AddComponent<Rigidbody>();
+            e.ball=ball;
+            Collider sphere;
+            if(p.Data==4)
+            {
+                var helmet=e.model.AddComponent<SphereCollider>();
+                helmet.radius=.176f;
+                sphere=helmet;
+            }
+            else
+            {
+                var capsule=e.model.AddComponent<CapsuleCollider>();
+                capsule.radius=.09f;
+                capsule.height=p.Data<2?.83f:.68f;
+                var mesh=e.model.GetComponent<MeshFilter>();
+                if(mesh!=null)
+                {
+                    var bounds=mesh.sharedMesh.bounds;
+                    capsule.center=bounds.center;
+                    var size=bounds.size;
+                    capsule.direction=size.y>=size.x && size.y>=size.z ? 1 : size.x>=size.z ? 0 : 2;
+                    capsule.height=Mathf.Max(size.x,size.y,size.z);
+                }
+                sphere=capsule;
+            }
+            ball.mass=p.Data==4?3.5f:p.Data<2?5f:2.5f;
+            ball.isKinematic=!g.IsServer;
+            sphere.enabled=g.IsServer;
+            sphere.material = new PhysicMaterial("LT rubber") {bounciness=.36f,dynamicFriction=.52f,staticFriction=.55f};
+            e.model.layer=0;
+            if(g.IsServer)
+            {
+                ball.collisionDetectionMode=CollisionDetectionMode.ContinuousDynamic;
+                foreach(var other in StartOfRound.Instance.allPlayerScripts)
+                    if(other!=null && other.thisController!=null) Physics.IgnoreCollision(sphere,other.thisController);
+                var a=World.Player(p.Actor);
+                if(a!=null)
+                {
+                    foreach(var col in a.GetComponentsInChildren<Collider>()) Physics.IgnoreCollision(sphere,col);
+
+                    ball.angularDrag=.75f;
+                    ball.maxAngularVelocity=22f;
+                    ball.velocity=Vector3.ClampMagnitude(a.thisController!=null?a.thisController.velocity:Vector3.zero,e.deck!=null?1.5f:5f)+a.transform.forward*2.7f+Vector3.up*1.25f;
+                    ball.angularVelocity=a.transform.right*10f+a.transform.forward*4f;
+                    if(p.Data!=4)
+                    {
+                        float side=p.Data%2==0?-1f:1f;
+                        ball.velocity=Vector3.ClampMagnitude(a.thisController!=null?a.thisController.velocity:Vector3.zero,e.deck!=null?1.5f:5f)+a.transform.right*side*1.65f+Vector3.up*.62f;
+                        ball.angularVelocity=a.transform.forward*side*6f+a.transform.right*2f;
+                    }
+                }
+            }
+        }
+        else Attach(e);
+    }
+    private static void Attach(Entry e)
+    {
+        var g=e.prop!;
+        var t=e.model.transform;
+        if(e.flying)
+        {
+            e.flying=false;
+            if(e.ball!=null) { e.ball.collisionDetectionMode=CollisionDetectionMode.Discrete; e.ball.isKinematic=true; Object.Destroy(e.ball); }
+            var sphere=e.model.GetComponent<Collider>();
+            if(sphere!=null){sphere.enabled=false;Object.Destroy(sphere);}
+            if(e.deck!=null)
+            {
+                g.transform.SetParent(e.deck,true);
+                g.isInElevator=true;
+                g.isInShipRoom=true;
+            }
+            g.transform.position=t.position;
+            g.reachedFloorTarget=true;
+            g.startFallingPosition=g.targetFloorPosition=g.transform.localPosition;
+            g.fallTime=1f;
+            g.hasHitGround=true;
+            g.EnablePhysics(true);
+        }
+        g.grabbable=true;
+        t.SetParent(g.transform,true);
+        t.localPosition=Vector3.zero;
+        if(!e.part) t.localRotation=Quaternion.identity;
+    }
+    internal static void Motion(Packet p)
+    {
+        if(!table.TryGetValue(p.Peer,out var e) || !e.flying || e.model==null || e.prop==null) return;
+        var point=p.CaseId==1 && e.deck!=null?e.deck.TransformPoint(p.Point):p.Point;
+        e.model.transform.SetPositionAndRotation(point,Quaternion.Euler(p.Data/10f,p.Arg/10f,(int)p.Actor/10f));
+        if(p.Stock==1) Attach(e);
+    }
+    internal static void Restore()
+    {
+        foreach(var r in hidden)if(r!=null)r.forceRenderingOff=false;
+        hidden.Clear();
+        if(view!=null) view.localPosition=oldPos;
+        if(player!=null){ player.shadowCastingMode=shadows; player.enabled=enabled; }
+        if(arms!=null) arms.forceRenderingOff=off;
+        view=null; player=arms=null;
+    }
+    internal static void Tick(PlayerControllerB? owner,TraumaState body,FieldSession field)
+    {
+        dead.Clear();
+        foreach(var row in table)
+        {
+            var e=row.Value;
+            if(!e.bound && e.model!=null && Time.time-e.start<15f) {Bind(e);continue;}
+            if(e.prop==null || !e.prop.IsSpawned || e.model==null) {dead.Add(row.Key);continue;}
+            if(!e.flying)
+            {
+                if(e.model.activeSelf==e.prop.isPocketed) e.model.SetActive(!e.prop.isPocketed);
+                continue;
+            }
+            if(!e.prop.IsServer)
+            {
+                if(Time.time-e.start>4f)
+                {
+                    if(e.deck!=null) e.model.transform.SetPositionAndRotation(e.deck.TransformPoint(e.landing),e.deck.rotation*e.rest);
+                    else e.model.transform.position=e.packet.Point;
+                    Attach(e);
+                }
+                continue;
+            }
+            var t=e.model.transform;
+            var target=e.packet.Point;
+            if(e.deck!=null)
+            {
+                var shift=e.deck.position-e.previousDeck;
+                e.previousDeck=e.deck.position;
+                if(e.ball!=null && shift.sqrMagnitude>0) e.ball.position+=shift;
+                target=e.deck.TransformPoint(e.landing);
+            }
+            if(Time.time<e.next) continue;
+            bool escaped=t.position.y<target.y-(e.deck==null?1.6f:.16f) ||
+                (t.position-target).sqrMagnitude>(e.deck==null?100f:12.25f);
+            if(escaped)
+            {
+                t.position=target;
+                if(e.deck!=null) t.rotation=e.deck.rotation*e.rest;
+            }
+            var rot=t.eulerAngles;
+            bool stop=escaped || Time.time-e.start>3.1f || (Time.time-e.start>1 && e.ball!=null && e.ball.IsSleeping());
+            field.Motion(new Packet {Op=Op.Motion,Peer=row.Key,CaseId=e.deck==null?0UL:1UL,Point=e.deck==null?t.position:e.deck.InverseTransformPoint(t.position),Data=(int)(rot.x*10),Arg=(int)(rot.y*10),Actor=(ulong)(rot.z*10),Stock=stop?1:0});
+            e.next=Time.time+.033f;
+            if(stop) Attach(e);
+        }
+        foreach(var id in dead)
+        {
+            var e=table[id];
+            if(e.item!=null) Object.Destroy(e.item);
+            if(e.model!=null) Object.Destroy(e.model);
+            table.Remove(id);
+        }
+        // Bake before disabling the local renderers, including the first frame of a new loss.
+        if(third && owner!=null && !body.Terminal && owner.gameplayCamera!=null) Visor.Body(owner);
+        if(owner!=null && (third || body.Crawling))
+        {
+            Hide(owner.thisPlayerModel);Hide(owner.thisPlayerModelLOD1);Hide(owner.thisPlayerModelLOD2);
+            HideHead(owner.headCostumeContainer);
+            HideHead(owner.headCostumeContainerLocal);
+            HideHead(owner.localVisor);
+            HideHead(owner.playerGlobalHead);
+        }
+        if(!third || owner==null || body.Terminal || owner.gameplayCamera==null) return;
+        view=owner.gameplayCamera.transform;
+        oldPos=view.localPosition;
+        Vector3 dir=-view.forward+Vector3.up*.16f;
+        float range=Physics.SphereCast(view.position,.15f,dir.normalized,out var hit,3f,StartOfRound.Instance.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore)?Mathf.Max(0,hit.distance-.12f):3f;
+        view.position+=dir.normalized*range;
+        player=owner.thisPlayerModel; arms=owner.thisPlayerModelArms;
+        if(player!=null){shadows=player.shadowCastingMode;enabled=player.enabled;player.enabled=false;}
+        if(arms!=null){off=arms.forceRenderingOff;arms.forceRenderingOff=true;}
+    }
+    internal static void Clear(){Restore();third=false;foreach(var e in table.Values) if(e.item!=null) Object.Destroy(e.item);table.Clear();}
+}
