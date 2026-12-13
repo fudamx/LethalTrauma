@@ -42,6 +42,7 @@ internal abstract class PanelLayout
 
     internal static string Completed(Care care) => care switch
     {
+        Care.Oxygen=>"Air restored", Care.Relief=>"Pain relief / 45 s",
         Care.Bandage => "Bleeding stopped", Care.Ship => "Wounds and fractures treated",
         Care.Wake => "Conscious again", _ => "Splint applied"
     };
@@ -55,6 +56,9 @@ internal abstract class PanelLayout
 
     internal static string ActionName(Care c) => c switch
     {
+        Care.LeftArm=>"Splint left arm", Care.RightArm=>"Splint right arm",
+        Care.LeftLeg=>"Splint left leg", Care.RightLeg=>"Splint right leg",
+        Care.Oxygen=>"Oxygen", Care.Relief=>"Pain relief",
         Care.Bandage => "Bandage", Care.Leg => "Splint leg", Care.Arm => "Splint arm",
         Care.Wake => "Revive", Care.Ship => "Ship treatment", _ => ""
     };
@@ -76,7 +80,12 @@ internal abstract class PanelLayout
 
     private void LimbRow(TraumaState body, Limb limb, int y)
     {
-        var condition = body[limb];
+        var condition = body.Display(limb);
+        if(TraumaState.Specific(body.Focus) && TraumaState.Area(body.Focus)==limb)
+        {
+            Box(199,y-3,322,24,Card);
+            Box(198,y-3,3,24,Accent);
+        }
         string state = condition == Condition.Missing ? "MISSING" : condition == Condition.Broken ? "BROKEN" : condition == Condition.Splinted ? "SPLINTED" : "OK";
         Box(204, y + 31, 314, 1, Edge);
         Label(204, y, 178, 17, Name(limb), Text);
@@ -105,10 +114,10 @@ internal abstract class PanelLayout
             Box(x, 128, 11, 34, Text);
             Box(x, 134, 11, 4, Edge);
             Box(x, 152, 11, 4, Edge);
-            uint arm = Tint(body[i == 0 ? Limb.LeftArm : Limb.RightArm]);
-            uint leg = Tint(body[i == 0 ? Limb.LeftLeg : Limb.RightLeg]);
+            uint arm = Tint(body.Display(i == 0 ? Limb.LeftArm : Limb.RightArm));
+            uint leg = Tint(body.Display(i == 0 ? Limb.LeftLeg : Limb.RightLeg));
             int a = i == 0 ? 63 : 127;
-            if (body.Lost(i == 0 ? Limb.LeftArm : Limb.RightArm)!=0)
+            if (body.Display(i == 0 ? Limb.LeftArm : Limb.RightArm)==Condition.Missing)
             {
                 Box(a-1,123,16,5,Danger);
                 Box(a-1,135,16,2,Danger);
@@ -121,7 +130,7 @@ internal abstract class PanelLayout
             Box(a - 4 + i*8, 183, 14, 11, arm);
             }
             int l = 83 + i*21;
-            if (body.Lost(i == 0 ? Limb.LeftLeg : Limb.RightLeg)!=0)
+            if (body.Display(i == 0 ? Limb.LeftLeg : Limb.RightLeg)==Condition.Missing)
             {
                 Box(l,190,17,5,Danger);
                 Box(l,202,17,2,Danger);
@@ -140,11 +149,25 @@ internal abstract class PanelLayout
         Brackets(0,0,Width,Height,Accent,23);
         Box(20, 25, 20, 6, Accent);
         Box(27, 18, 6, 20, Accent);
+        bool remote=body.Subject!="";
+        if(remote) health=body.ExamHealth;
+        var state=remote?body.Exam:body.State();
+        string who=remote?body.Subject:"Self";
+        Label(22,41,160,14,who.Substring(0,Math.Min(16,who.Length)),Accent);
         Label(54, 12, 118, 20, health + " HP", Text, true);
         Bars(204,24,314,8,Math.Min(100,Math.Max(0,health))*.01f, health <= 30 ? Danger : Good,32);
         Silhouette(body);
-        Label(204,40,314,15,$"Blood {body.Blood:0%}   Pain {body.FeltPain:0%}   Shock {body.Shock:0%}",body.Blood<=.6f?Danger:Text);
-        if(body.Bleeding>0) Label(204,62,314,17,body.Bleeding==1?"Light bleeding":"Heavy bleeding",Danger,true);
+        if(remote)
+        {
+            int m=body.Reading;
+            string pulse=body.Kit.Available?$"{m&255} BPM":"Need bag";
+            Label(204,40,314,15,m==0?"Scanning...":$"Blood {(m>>8)&127}%  Air {(m>>22)&127}%  {pulse}",Text);
+        }
+        else Label(204,40,314,15,$"Blood {body.Blood:0%}   Pain {body.FeltPain:0%}   Shock {body.Shock:0%}",body.Blood<=.6f?Danger:Text);
+        if((state&Report.Blood)!=0) Label(204,62,180,15,(state&Report.Heavy)==0?"Light bleeding":"Heavy bleeding",Danger,true);
+        if((state&Report.Down)!=0) Label(380,62,138,14,"Unconscious",Danger,true,true);
+        else if(!remote && body.ReliefSeconds>0) Label(374,62,144,14,$"Relief {Math.Ceiling(body.ReliefSeconds)}s",Good,true,true);
+        else if(remote && body.Reading!=0) Label(380,62,138,14,$"Pain {(body.Reading>>15)&127}%",Text,false,true);
         LimbRow(body, Limb.LeftArm, 104);
         LimbRow(body, Limb.RightArm, 140);
         LimbRow(body, Limb.LeftLeg, 176);
@@ -153,6 +176,17 @@ internal abstract class PanelLayout
         {
             Label(204,250,314,16,ActionName(body.Treatment),Good);
             Box(204,281,(int)(314*body.Progress),4,Good);
+        }
+        else
+        {
+            var choice=body.Focus;
+            var name=choice==Care.None?"Auto":ActionName(choice);
+            string key=body.ExamKey==""?careKey:body.ExamKey;
+            Label(204,248,314,15,$"[< >] {name}  [{key}]",Accent,true);
+            string module=body.Kit.Available?$"O2 {(body.Kit.Ready(Care.Oxygen)?1:0)}   Relief {(body.Kit.Ready(Care.Relief)?1:0)}":"No medic bag";
+            if(choice!=Care.None && (state&TraumaState.Need(choice))==0) module="Not needed";
+            else if(choice!=Care.None && body.Choose(state,ship,remote)==Care.None) module="Unavailable";
+            Label(204,273,314,13,module,Muted);
         }
     }
 

@@ -6,7 +6,7 @@ internal enum Limb { LeftLeg, RightLeg, LeftArm, RightArm, Head }
 internal enum Condition { Healthy, Broken, Splinted, Missing }
 [Flags]
 internal enum Impact { None = 0, Fall = 1, Blow = 2, Wound = 4 }
-internal enum Care { None, Bandage, Leg, Arm, Ship, Wake }
+internal enum Care { None, Bandage, Leg, Arm, Ship, Wake, LeftLeg, RightLeg, LeftArm, RightArm, Oxygen, Relief }
 
 // Pure game rules. A single instance belongs to the local player for one outing.
 internal sealed class TraumaState
@@ -27,7 +27,57 @@ internal sealed class TraumaState
     private bool fainted;
     public float Blood {get; private set;}=1;
     public float Pain {get; private set;}
-    public float FeltPain=>Pain*(1-.55f*Life.Adrenaline);
+    internal float ReliefSeconds {get;private set;}
+    public float FeltPain=>Pain*(1-.55f*Life.Adrenaline)*(ReliefSeconds>0?.25f:1);
+    internal Care Focus;
+    internal Report Exam;
+    internal int Reading;
+    internal string Subject="";
+    internal int ExamHealth;
+    internal string ExamKey="";
+    internal Condition Display(Limb limb)
+    {
+        if(Subject=="") return this[limb];
+        return (Exam&Flag(limb))!=0?Condition.Missing:(Exam&FractureBit(limb))!=0?Condition.Broken:
+            (Exam&SupportBit(limb))!=0?Condition.Splinted:Condition.Healthy;
+    }
+    internal static readonly Care[] Choices={Care.None,Care.Bandage,Care.LeftArm,Care.RightArm,
+        Care.LeftLeg,Care.RightLeg,Care.Wake,Care.Oxygen,Care.Relief};
+    internal void SelectArea(int step)
+    {
+        Focus=Choices[(Array.IndexOf(Choices,Focus)+step+Choices.Length)%Choices.Length];
+        Cancel();
+    }
+    internal static Report FractureBit(Limb limb)=>(Report)(1<<(14+(int)limb));
+    internal static Report SupportBit(Limb limb)=>(Report)(1<<(18+(int)limb));
+    internal static bool Specific(Care c)=>c>=Care.LeftLeg && c<=Care.RightArm;
+    internal static Limb Area(Care c)=>(Limb)(c-Care.LeftLeg);
+    internal static Report Need(Care c)=>Specific(c)?FractureBit(Area(c)):c switch
+    {
+        Care.Leg=>Report.Leg, Care.Arm=>Report.Arm, Care.Bandage=>Report.Blood,
+        Care.Ship=>Report.Ship|Report.Injured, Care.Wake=>Report.Down,
+        Care.Oxygen=>Report.LowAir, Care.Relief=>Report.Hurting, _=>Report.None
+    };
+    internal static Care Exact(Care c,Report state)
+    {
+        if(c!=Care.Leg && c!=Care.Arm) return c;
+        var left=c==Care.Leg?Care.LeftLeg:Care.LeftArm;
+        return (state&Need(left))!=0?left:left+1;
+    }
+    internal Care Choose(Report state,bool ship,bool other)
+    {
+        if((state&(Report.Active|Report.Head))!=Report.Active) return Care.None;
+        if(Focus==Care.None) return Kit.Choose(state,ship,other);
+        if((state&Need(Focus))==0) return Care.None;
+        if(Focus==Care.Wake) return other?Focus:Care.None;
+        if(Focus==Care.Oxygen || Focus==Care.Relief) return Kit.Ready(Focus)?Focus:Care.None;
+        return Kit.Find(MedicalKit.Required(Focus))>=0?Focus:Care.None;
+    }
+    internal static float TimeFor(Care c,Report state,bool self)=>
+        Seconds(c)*(self && c!=Care.Ship && (state&Report.LostArms)!=0?1.5f:1);
+    internal static bool Hands(Report state,Care c)=>c==Care.Ship || (state&Report.LostArms)!=Report.LostArms;
+    internal int Monitor=>(int)Math.Round(Life.Pulse) | ((int)Math.Round(Blood*100)<<8) |
+        ((int)Math.Round(FeltPain*100)<<15) | ((int)Math.Round(Life.Air*100)<<22);
     public float Shock=>Math.Min(1,Math.Max(0,.84f-Blood)*2+.22f*FeltPain);
     internal static float Roll(Report state)
     {
@@ -52,7 +102,8 @@ internal sealed class TraumaState
     public Care Treatment { get; private set; }
     public static float Seconds(Care action) => action == Care.Ship ? 6f :
         action == Care.Bandage ? 2f : action == Care.Wake ? 2.5f : 4f;
-    public float Duration => Seconds(Treatment);
+    private bool helping;
+    public float Duration => TimeFor(Treatment,State(),!helping);
     public float Progress => elapsed / Duration;
     public int Legs => Hurt(Limb.LeftLeg) + Hurt(Limb.RightLeg);
     public int Arms => Hurt(Limb.LeftArm) + Hurt(Limb.RightArm);
@@ -143,7 +194,7 @@ internal sealed class TraumaState
         Carrying = Carried = HoldingPart = false;
         Heal();
         Equip(null);
-        Blood=1; Pain=0; fainted=false;
+        Focus=Care.None; Subject=""; Exam=0; Reading=0; ReliefSeconds=0; Blood=1; Pain=0; fainted=false;
         Life.Reset();
     }
 
@@ -215,6 +266,7 @@ internal sealed class TraumaState
     public bool Circulate(float dt,bool running)
     {
         if(dt<=0 || Terminal) return false;
+        ReliefSeconds=Math.Max(0,ReliefSeconds-dt);
         Pain=Math.Max(0,Pain-dt*.009f);
         if(Bleeding==0) Blood=Math.Min(1,Blood+dt*.002f);
         else
@@ -233,6 +285,15 @@ internal sealed class TraumaState
     public Report State(bool ship = false)
     {
         var r = Report.Active;
+        if(Life.Air<=.6f) r|=Report.LowAir;
+        if(Pain>.05f && ReliefSeconds<=0) r|=Report.Hurting;
+        if(Treatment!=Care.None) r|=Report.Treating;
+        if(Bleeding==2) r|=Report.Heavy;
+        for(int i=0;i<4;i++)
+        {
+            if(limbs[i]==Condition.Broken) r|=FractureBit((Limb)i);
+            if(limbs[i]==Condition.Splinted) r|=SupportBit((Limb)i);
+        }
         if (Life.EyesClosed) r |= Report.Eyes;
         if (Life.Down) r |= Report.Down;
         if (Bleeding > 0) r |= Report.Blood;
@@ -246,11 +307,13 @@ internal sealed class TraumaState
         return r;
     }
 
-    public Care NextCare(bool onShip) => Kit.Choose(State(onShip), onShip, false);
+    public Care NextCare(bool onShip) => Choose(State(onShip), onShip, false);
 
-    public bool Advance(Care action, float seconds)
+    public bool Advance(Care action, float seconds,bool other=false)
     {
-        if (action != Treatment) Cancel();
+        if (action != Treatment || helping!=other) Cancel();
+        helping=other;
+        if(!Hands(State(),action)) {Cancel();return false;}
         if (action == Care.None || Immobile || Occupied) return false;
         Treatment = action;
         elapsed += Math.Max(0, seconds);
@@ -261,8 +324,16 @@ internal sealed class TraumaState
 
     public void ApplyCare(Care action)
     {
+        if(Specific(action))
+        {
+            var area=Area(action);
+            if(IsBroken(area)) limbs[(int)area]=Condition.Splinted;
+            return;
+        }
         switch (action)
         {
+            case Care.Oxygen: Life.Oxygen(); break;
+            case Care.Relief: ReliefSeconds=45; break;
             case Care.Ship: Heal(); break;
             case Care.Wake: Life.Wake(); break;
             case Care.Bandage: StopBleeding(); break;

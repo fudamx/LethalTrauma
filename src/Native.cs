@@ -53,10 +53,15 @@ internal static class Native
     {
         var g=Cases.Held(p);
         if(g==null || !table.TryGetValue(Cases.Id(g),out var e) || e.prop!=g) return false;
-        if(e.part || body.Immobile || body.Occupied) return true;
+        if(e.part || body.Immobile || body.Occupied || body.LostArms==2 || body.Treatment!=Care.None) return true;
         var state=body.State();
         Care action=e.packet.Data==1 ? (body.Bleeding>0?Care.Bandage:Care.None) :
             (state & Report.Leg)!=0 ? Care.Leg : (state & Report.Arm)!=0 ? Care.Arm : Care.None;
+        if(body.Focus!=Care.None)
+        {
+            action=body.Focus;
+            if((TraumaState.Need(action)&state)==0 || MedicalKit.Required(action)!=(Supply)e.packet.Data) return true;
+        }
         if(action!=Care.None)
         {
             p.DestroyItemInSlotAndSync(p.currentItemSlot);

@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.19.0")]
+[BepInPlugin(Id, "Lethal Trauma", "0.20.0")]
 public sealed class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -97,7 +97,7 @@ public sealed class Plugin : BaseUnityPlugin
             Instance = this;
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.19.0 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.20.0 loaded.");
         }
         catch (Exception ex)
         {
@@ -470,7 +470,10 @@ public sealed class Plugin : BaseUnityPlugin
 
     private bool HandleBag(PlayerControllerB p, Keyboard? keys, FieldSession link)
     {
+        var previousKit=Body.Kit;
+        bool inProgress=Body.Treatment!=Care.None;
         link.EquipHeld();
+        if(inProgress && previousKit!=Body.Kit) releaseToContinue=true;
         float mass = Storage.Payload(p);
         if (oldMass != mass)
         {
@@ -553,7 +556,28 @@ public sealed class Plugin : BaseUnityPlugin
         var kit = Body.Kit;
         var target = World.Aim(p, link);
         var report = target == null ? Report.None : link.Read(target.actualClientId);
-        var offer = kit.Choose(report, false, true);
+        if(showPanel)
+        {
+            int step=(KeyDown(keys,Key.RightArrow)?1:0)-(KeyDown(keys,Key.LeftArrow)?1:0);
+            if(step!=0)
+            {
+                Body.SelectArea(step);
+                if(hold) releaseToContinue=true;
+            }
+        }
+        else if(Body.Focus!=Care.None)
+        {
+            Body.Focus=Care.None;
+            Body.Cancel();
+            if(hold) releaseToContinue=true;
+        }
+        bool remote=showPanel && target!=null && (!self || help);
+        Body.Subject=remote?target!.playerUsername:"";
+        Body.Exam=remote?report:Body.State();
+        Body.ExamHealth=remote?target!.health:p.health;
+        Body.Reading=remote?link.Reading(target!.actualClientId):Body.Monitor;
+        Body.ExamKey=(remote?otherKey.Value:careKey.Value).ToString();
+        var offer = Body.Choose(report, false, true);
         if (target != null && offer != Care.None)
             prompt = "[" + otherKey.Value + "]  " + PanelLayout.ActionName(offer) + " • " + target.playerUsername;
         else if (kit.Available && World.Nearest(p) != 0) prompt = "[E] Grab   [LMB] Pack";
@@ -572,14 +596,35 @@ public sealed class Plugin : BaseUnityPlugin
             && motion.x*motion.x + motion.z*motion.z < .09f;
         bool ship = p.isInHangarShipRoom && !p.isInsideFactory;
         var action = help ? offer : Body.NextCare(ship);
+        if(!TraumaState.Hands(Body.State(),action))
+        {
+            Body.Cancel();
+            Hint("Ask a teammate for help");
+            return;
+        }
+        if(Body.Focus!=Care.None && action==Care.None)
+        {
+            if(Body.Treatment!=Care.None) releaseToContinue=true;
+            Body.Cancel();
+            Hint("Check selected injury and supplies");
+            return;
+        }
+        action=TraumaState.Exact(action,help?report:Body.State());
         if (!still || action == Care.None)
         {
+            if(Body.Treatment!=Care.None) releaseToContinue=true;
             Body.Cancel();
             Hint(!still ? "Stand still to treat" : help ? "Move closer and check supplies" :
                 (Body.State() & Report.Injured) != 0 ? (kit.Available ? "Return to the ship for treatment" : "Hold a medic bag") : Body.Injured ? "Limbs restored in orbit" : "No injuries");
             return;
         }
         ulong id = help ? target!.actualClientId : link.Id;
+        if(Body.Treatment!=Care.None && (patientId!=id || Body.Treatment!=action))
+        {
+            Body.Cancel();
+            releaseToContinue=true;
+            return;
+        }
         if (Body.Treatment != action || patientId != id)
         {
             Body.Cancel();
@@ -588,7 +633,7 @@ public sealed class Plugin : BaseUnityPlugin
             useSlot = required == Supply.Empty ? -1 : kit.Find(required);
             link.Aid(false, id, action, useSlot);
         }
-        if (!Body.Advance(action, Time.deltaTime)) return;
+        if (!Body.Advance(action, Time.deltaTime,help)) return;
         releaseToContinue = true;
         link.Aid(true, patientId, action, useSlot);
     }

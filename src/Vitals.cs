@@ -7,7 +7,9 @@ internal enum Blackout { None, Air, Bleeding, Fall, Hit, Blast, Shock }
 internal enum Report { None=0, Blood=1, Leg=2, Arm=4, Down=8, Eyes=16, Active=32, Injured=64, Ship=128,
     LostLeftLeg=256, LostRightLeg=512, LostLeftArm=1024, LostRightArm=2048, Head=4096,
     LostLegs=LostLeftLeg | LostRightLeg, LostArms=LostLeftArm | LostRightArm, Loss=LostLegs | LostArms,
-    Spring=8192, All=16383 }
+    Spring=8192, BrokenLL=1<<14, BrokenRL=1<<15, BrokenLA=1<<16, BrokenRA=1<<17,
+    // Bits 18..21 mirror the four fracture bits for splints.
+    LowAir=1<<22, Hurting=1<<23, Treating=1<<24, Heavy=1<<25, All=(1<<26)-1 }
 
 internal sealed class Vitals
 {
@@ -59,6 +61,14 @@ internal sealed class Vitals
         TimeLeft=duration;
         Cause = cause;
         closed = 0;
+    }
+
+    internal void Oxygen()
+    {
+        Air=1;
+        startTilt=HeadTilt;
+        recoil=1;
+        emptySeconds=0;
     }
 
     public void SyncWater(float remaining) => Air = Math.Max(0,Math.Min(Air,remaining));
@@ -181,24 +191,36 @@ internal sealed class MedicalKit
         return true;
     }
 
+    // Integrated modules belong to the networked bag, never to its holder.
+    private int spent;
+    internal bool Ready(Care action)=>Available && (action==Care.Oxygen ? (spent&1)==0 :
+        action==Care.Relief && (spent&2)==0);
+    internal bool UseModule(Care action)
+    {
+        if(!Ready(action)) return false;
+        spent|=action==Care.Oxygen?1:2;
+        return true;
+    }
+
     public int Pack()
     {
-        int packed = 0;
+        int packed = spent<<8;
         for (int i = 0; i < Size; i++) packed |= (int)slots[i] << (2*i);
         return packed;
     }
 
     public void Load(int packed)
     {
-        if (!Available || packed < 0 || packed > 255) return;
+        if (!Available || packed < 0 || packed > 1023) return;
         for (int i = 0; i < Size; i++)
             if (((packed >> (2*i)) & 3) == 3) return;
+        spent=packed>>8;
         for (int i = 0; i < Size; i++) slots[i] = (Supply)((packed >> (2*i)) & 3);
     }
 
     public static Supply Required(Care care) => care switch
     {
-        Care.Bandage => Supply.Bandage, Care.Leg or Care.Arm => Supply.Splint, _ => Supply.Empty
+        Care.Bandage => Supply.Bandage, Care.Leg or Care.Arm or Care.LeftLeg or Care.RightLeg or Care.LeftArm or Care.RightArm => Supply.Splint, _ => Supply.Empty
     };
 
     public Care Choose(Report patient, bool onShip, bool other)

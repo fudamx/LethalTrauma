@@ -41,7 +41,7 @@ namespace UnityEngine.InputSystem
         public float axis;
         public T ReadValue<T>()=>(T)(object)axis;
     }
-    public enum Key { None, H, J, U, Q, V, Z, X, C, M, Escape, Y, Digit1, Digit2, Digit3, Digit4, Digit5, F3, LeftAlt }
+    public enum Key { None, H, J, U, Q, V, Z, X, C, M, Escape, Y, Digit1, Digit2, Digit3, Digit4, Digit5, F3, LeftAlt, LeftArrow, RightArrow }
     public class KeyState { public bool isPressed, wasPressedThisFrame, wasReleasedThisFrame; }
     public class Mouse
     {
@@ -54,7 +54,7 @@ namespace UnityEngine.InputSystem
     {
         public static Keyboard current = new();
         public KeyState f5Key = new(), f6Key = new(), f7Key = new(), f8Key = new(), f9Key = new();
-        private KeyState[] map = { new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new() };
+        private KeyState[] map = { new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new() };
         public KeyState this[Key k] => map[(int)k];
     }
 }

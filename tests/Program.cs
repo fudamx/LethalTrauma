@@ -717,6 +717,96 @@ Check(patient.Kit.Id == 12 && patient.Kit.Pounds == 4, "heartbeat restores late 
 Hold(local,null);
 Tick();
 
+// Two real FieldSessions sharing a host and two different physical bags.
+{
+    var selfBag=Example(4001);
+    var clientBag=Example(4002);
+    Hold(local,selfBag);
+    Hold(other,clientBag);
+    plugin.Body.Reset();
+    patient.Reset();
+    patient.Hit(Impact.Fall,25,true,20,20,15);
+    patient.Hit(Impact.Fall,25,false,20,20,15);
+    patientLink.Publish(patient.State());
+    Tick();
+    patientLink.EquipHeld();
+    World.lookingAt=other;
+    keys[Key.H].isPressed=true;
+    Tick();
+    Check(plugin.Body.Subject==other.playerUsername && plugin.Body.Display(Limb.RightLeg)==Condition.Broken &&
+        (plugin.Body.Reading&255)==72,"inspect teammate vitals and side");
+    void NextArea()
+    {
+        keys[Key.RightArrow].wasPressedThisFrame=true;
+        Tick();
+        keys[Key.RightArrow].wasPressedThisFrame=false;
+    }
+    for(int k=0;k<5;k++) NextArea();
+    Check(plugin.Body.Focus==Care.RightLeg,"pick right leg independently");
+    keys[Key.U].isPressed=true;
+    Tick(1);
+    keys[Key.U].isPressed=false;
+    Tick();
+    Check(plugin.Body.Treatment==Care.None && plugin.Body.Kit.Pounds==6,"cancel spends nothing");
+    keys[Key.U].isPressed=true;
+    Tick(.5f);
+    World.lookingAt=null;
+    Tick();
+    World.lookingAt=other;
+    patientLink.Publish(patient.State());
+    Tick(.3f);
+    Check(plugin.Body.Treatment==Care.None && plugin.Body.Kit.Pounds==6,"lost aim requires new press");
+    keys[Key.U].isPressed=false;
+    Tick();
+    patientLink.Publish(patient.State());
+    patientLink.Aid(false,15,Care.RightLeg,1);
+    keys[Key.U].isPressed=true;
+    Tick(2f); patientLink.Publish(patient.State()); Tick(2.2f);
+    patientLink.Aid(true,15,Care.RightLeg,1);
+    Check(patient[Limb.LeftLeg]==Condition.Broken && patient[Limb.RightLeg]==Condition.Splinted,
+        "concurrent splints never spill over to opposite leg");
+    Check(plugin.Body.Kit.Pounds==4 && patient.Kit.Pounds==6,"only first helper spends a splint");
+    keys[Key.U].isPressed=false;
+    other.isUnderwater=true;
+    round.drowningTimer=.3f;
+    patient.Life.SyncWater(.3f);
+    patientLink.Publish(patient.State());
+    Tick();
+    Check(plugin.Body.Display(Limb.RightLeg)==Condition.Splinted,"inspection refreshes after splint");
+    NextArea();NextArea();
+    keys[Key.U].isPressed=true;
+    Tick(2f); patientLink.Publish(patient.State()); Tick(2.2f);
+    Check(patient.Life.Air==1 && !plugin.Body.Kit.Ready(Care.Oxygen) &&
+          !clientCases.Get(selfBag)!.Ready(Care.Oxygen),"oxygen module syncs with recipient");
+    Check(round.drowningTimer==1,"oxygen restores shared water reserve");
+    other.isUnderwater=false;
+    keys[Key.U].isPressed=false;
+    patientLink.Publish(patient.State());
+    Tick();
+    NextArea();
+    keys[Key.U].isPressed=true;
+    Tick(2f); patientLink.Publish(patient.State()); Tick(2.2f);
+    Check(patient.ReliefSeconds==45 && patient.FeltPain<patient.Pain*.3f && plugin.Body.Kit.Pounds==4,
+        "analgesic temporarily reduces felt pain without healing");
+    patient.Circulate(46,false);
+    Check(patient.ReliefSeconds==0 && patient.FeltPain==patient.Pain,"pain returns after relief expires");
+    var copy=new MedicalKit(4001);
+    copy.Load(plugin.Body.Kit.Pack());
+    Check(!copy.UseModule(Care.Oxygen) && !copy.UseModule(Care.Relief) && copy.Pounds==4,"module charges survive handover");
+    keys[Key.U].isPressed=false;
+    keys[Key.H].isPressed=false;
+    World.lookingAt=null;
+    Hold(local,null);
+    Hold(other,null);
+    Tick();
+    Check(plugin.Body.Focus==Care.None,"closing inspection returns to auto");
+    var single=new TraumaState();
+    single.Sever(Limb.LeftArm);
+    Check(!single.Advance(Care.Bandage,2) && single.Advance(Care.Bandage,1),"one-handed dressing takes three seconds");
+    single.Sever(Limb.RightArm);
+    Check(!single.Advance(Care.Bandage,10) && single.Advance(Care.Ship,6),"no hands requires help or ship");
+}
+
 Check(plugin.Storage.Native(Example(607,"Medic Bag")), "Medic Bag from BepInEx log is recognized by display name");
 var wounded = new TraumaState();
 Check(wounded.Sever(Limb.LeftLeg) && wounded.Crawling && !wounded.CanRun && wounded.Speed == .18f, "loss of one leg leaves crawl only");

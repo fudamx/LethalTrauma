@@ -738,6 +738,37 @@ internal sealed class Rig
     readonly List<float> heights=new();
     readonly HashSet<PlayerControllerB> measured=new();
     readonly Dictionary<SkinnedMeshRenderer,Transform> leftHands=new();
+    void Tend(PlayerControllerB p,bool first,Report report)
+    {
+        // Only move render bones. Save restores the animation pose on the next frame.
+        if((report&(Report.Treating|Report.Down|Report.Head))!=Report.Treating) return;
+        float wave=Mathf.Sin(Time.time*7f);
+        if(first)
+        {
+            var arms=p.thisPlayerModelArms;
+            var frame=arms==null?null:arms.transform.parent;
+            if(frame==null || frame.name!="ScavengerModelArmsOnly" || p.gameplayCamera==null) return;
+            var cam=p.gameplayCamera.transform;
+            if(cam.IsChildOf(frame)) return;
+            Save(frame);
+            frame.position+=cam.up*(.035f+.018f*wave);
+            frame.rotation=Quaternion.AngleAxis(5*wave,cam.forward)*frame.rotation;
+            return;
+        }
+        var animator=p.playerBodyAnimator;
+        if(animator==null) return;
+        if(!reach.TryGetValue(animator,out var chain)) reach[animator]=chain=ArmBones(p,animator);
+        for(int i=0;i<2;i++)
+        {
+            if((report&(i==0?Report.LostLeftArm:Report.LostRightArm))!=0) continue;
+            var arm=chain[i*3]; var fore=chain[i*3+1]; var hand=chain[i*3+2];
+            if(arm==null || fore==null || hand==null) continue;
+            var side=p.transform.right*(i==0?-1:1);
+            var grip=arm.position+p.transform.forward*(.36f+.045f*wave)-side*.11f-Vector3.up*.14f;
+            Reach(arm,fore,hand,grip,side-Vector3.up);
+        }
+    }
+
     void HeldPose(PlayerControllerB p,bool local,Report lost)
     {
         var item=Cases.Held(p);
@@ -1056,8 +1087,11 @@ internal sealed class Rig
         }
         foreach(var p in round.allPlayerScripts)
         {
-            if(p==null || !p.isPlayerControlled || p.isPlayerDead || !p.isHoldingObject) continue;
-            var loss=p==owner?body.State():link.Missing(p.actualClientId);
+            if(p==null || !p.isPlayerControlled || p.isPlayerDead) continue;
+            var loss=p==owner?body.State():link.Read(p.actualClientId);
+            Tend(p,p==owner && !Native.Third,loss);
+            if(!p.isHoldingObject) continue;
+            if(p!=owner) loss=link.Missing(p.actualClientId);
             if((loss&Report.Head)==0) HeldPose(p,p==owner,loss);
         }
         foreach(var item in mirrors)
