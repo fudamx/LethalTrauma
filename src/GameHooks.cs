@@ -98,6 +98,9 @@ internal static class MovementHook
     private static float Sprint(float original, PlayerControllerB player) =>
         original > 1f && Plugin.StateFor(player)?.CanRun == false ? 1f : original;
 
+    private static float SprintAxis(float axis,PlayerControllerB player) =>
+        Plugin.StateFor(player)?.CanRun==false ? 0f : axis;
+
     private static bool WantsSprint(bool input, PlayerControllerB player) =>
         input && (Plugin.StateFor(player)?.CanRun ?? true);
 
@@ -106,10 +109,21 @@ internal static class MovementHook
         var walk = AccessTools.Method(typeof(MovementHook), nameof(Walk));
         var sprint = AccessTools.Method(typeof(MovementHook), nameof(Sprint));
         var wants = AccessTools.Method(typeof(MovementHook), nameof(WantsSprint));
+        int sprintWindow=0;
         int speedSites = 0, sprintSites = 0;
         foreach (var code in instructions)
         {
             yield return code;
+            // v81 reads the action directly before setting its sprint flags.
+            if(code.opcode==OpCodes.Ldstr && code.operand as string=="Sprint") sprintWindow=6;
+            if(sprintWindow>0 && --sprintWindow>0 && code.operand is MethodInfo read &&
+                read.Name=="ReadValue" && read.ReturnType==typeof(float) &&
+                read.DeclaringType?.FullName=="UnityEngine.InputSystem.InputAction")
+            {
+                yield return new CodeInstruction(OpCodes.Ldarg_0);
+                yield return new CodeInstruction(OpCodes.Call,AccessTools.Method(typeof(MovementHook),nameof(SprintAxis)));
+                sprintWindow=0;
+            }
             if (code.opcode != OpCodes.Ldfld || !(code.operand is FieldInfo field) ||
                 field.DeclaringType != typeof(PlayerControllerB)) continue;
             MethodInfo target;

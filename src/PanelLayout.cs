@@ -143,6 +143,7 @@ internal abstract class PanelLayout
         Label(54, 12, 118, 20, health + " HP", Text, true);
         Bars(204,24,314,8,Math.Min(100,Math.Max(0,health))*.01f, health <= 30 ? Danger : Good,32);
         Silhouette(body);
+        Label(204,40,314,15,$"Blood {body.Blood:0%}   Pain {body.FeltPain:0%}   Shock {body.Shock:0%}",body.Blood<=.6f?Danger:Text);
         if(body.Bleeding>0) Label(204,62,314,17,body.Bleeding==1?"Light bleeding":"Heavy bleeding",Danger,true);
         LimbRow(body, Limb.LeftArm, 104);
         LimbRow(body, Limb.RightArm, 140);

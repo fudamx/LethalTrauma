@@ -28,6 +28,15 @@ internal sealed class Rig
             rest=original.isReadable?original.vertices:System.Array.Empty<Vector3>();
             result=new Vector3[rest.Length];
         }
+        internal bool Rest(Transform bone,out Quaternion rotation)
+        {
+            rotation=Quaternion.identity;
+            if(bind.Length!=bones.Length) return false;
+            int child=System.Array.IndexOf(bones,bone),parent=System.Array.IndexOf(bones,bone.parent);
+            if(child<0 || parent<0) return false;
+            rotation=(bind[parent]*bind[child].inverse).rotation;
+            return true;
+        }
         Vector3 Point(int i,float w,Vector3 v)
         {
             if(w<=0 || (uint)i>=(uint)matrices.Length) return Vector3.zero;
@@ -185,6 +194,24 @@ internal sealed class Rig
             {
                 Torso[i]=segments[i]==Report.None;
                 removed[i]=(segments[i]&state)!=0;
+            }
+            // Cut the loose crotch at the hip line in bind space, independent of stride.
+            if(animator!=null && Mesh.isReadable && (state&Report.LostLegs)==Report.LostLegs)
+            {
+                var bones=skin.bones;
+                var bind=Mesh.bindposes;
+                int a=System.Array.FindIndex(bones,b=>b!=null && b.name=="thigh.L");
+                int b=System.Array.FindIndex(bones,t=>t!=null && t.name=="thigh.R");
+                int c=System.Array.FindIndex(bones,t=>t!=null && t.name=="spine.003");
+                if(a>=0 && b>=0 && c>=0 && bind.Length==bones.Length)
+                {
+                    Vector3 Origin(int index)=>bind[index].inverse.MultiplyPoint3x4(Vector3.zero);
+                    var hip=(Origin(a)+Origin(b))*.5f;
+                    var up=(Origin(c)-hip).normalized;
+                    var rest=Mesh.vertices;
+                    for(int i=0;i<rest.Length;i++)
+                        if(Torso[i] && Vector3.Dot(rest[i]-hip,up)<0) removed[i]=true;
+                }
             }
             int hiddenCount=System.Array.FindAll(removed,x=>x).Length;
             if(BoneNames.InvalidMask(removed.Length,hiddenCount,animator==null,state))
@@ -531,6 +558,7 @@ internal sealed class Rig
     private sealed class Collapse
     {
         readonly List<(Transform bone,Rigidbody link)> links=new();
+        readonly Quaternion[] targets;
         readonly List<Collider> shapes=new();
         readonly Collider[] ignore;
         internal readonly Report State;
@@ -585,6 +613,7 @@ internal sealed class Rig
                 var upper=Segment(top,mid,torso,i<2);
                 if(upper!=null && end!=null && end.IsChildOf(mid)) Segment(mid,end,upper,i<2);
             }
+            targets=new Quaternion[links.Count];
         }
         Rigidbody? Segment(Transform bone,Transform tip,Rigidbody parent,bool leg)
         {
@@ -643,31 +672,30 @@ internal sealed class Rig
             float ease=t*t*(3-2*t);
             var shift=deck==null?Vector3.zero:deck.position-previous;
             if(deck!=null) previous=deck.position;
-            foreach(var (bone,link) in links)
+            // Capture the entire target before blending parents. Otherwise their
+            // interpolated rotation feeds back into each child's target.
+            var root=links[0].bone;
+            rig.Save(root);
+            if(crawling) rig.CrawlPose(p,root,State,rig.Advance(p));
+            var destination=root.position;
+            for(int i=0;i<links.Count;i++)
+                if(links[i].bone!=null) targets[i]=links[i].bone.rotation;
+            float bend=crawling?0:Mathf.Sin(Mathf.PI*t);
+            for(int i=0;i<links.Count;i++)
             {
+                var (bone,link)=links[i];
                 if(link==null || bone==null) continue;
                 if(shift.sqrMagnitude>0) link.position+=shift;
-                rig.Save(bone);
-                if(link==links[0].link)
-                {
-                    var target=bone.position;
-                    if(crawling)
-                    {
-                        var turn=Quaternion.AngleAxis(86f,p.transform.right);
-                        target=p.transform.position+Vector3.up*.15f+turn*(target-p.transform.position-Vector3.up*.97f);
-                        bone.rotation=turn*bone.rotation;
-                    }
-                    var bend=crawling?0f:Mathf.Sin(Mathf.PI*t);
-                    var rot=Quaternion.AngleAxis(23f*bend,p.transform.right)*Quaternion.Slerp(link.rotation,bone.rotation,ease);
-                    bone.SetPositionAndRotation(Vector3.Lerp(link.position,target,ease)-Vector3.up*(.15f*bend),rot);
-                }
-                else bone.rotation=Quaternion.Slerp(link.rotation,bone.rotation,ease);
+                if(i!=0) rig.Save(bone);
+                else bone.position=Vector3.Lerp(link.position,destination,ease)-Vector3.up*(.15f*bend);
+                bone.rotation=Quaternion.AngleAxis(23f*bend,p.transform.right)*Quaternion.Slerp(link.rotation,targets[i],ease);
             }
             if(local && p.gameplayCamera!=null)
             {
                 var cam=p.gameplayCamera.transform;
                 rig.Save(cam);
-                var end=crawling?p.transform.position+Vector3.up*.54f:cam.position;
+                if(crawling) rig.CrawlView(p,cam);
+                var end=cam.position;
                 cam.position=Vector3.Lerp(p.transform.position+Vector3.up*.31f,end,ease);
                 cam.localRotation*=Quaternion.Euler(12*Mathf.Sin(Mathf.PI*t),0,17*(1-ease));
             }
@@ -741,6 +769,18 @@ internal sealed class Rig
             var q=socket.localRotation;
             rot=hand.rotation*new Quaternion(q.x,-q.y,-q.z,q.w);
             delta.x=-delta.x;
+            if(first && p.gameplayCamera!=null)
+            {
+                var cam=p.gameplayCamera.transform;
+                var view=Quaternion.Inverse(cam.rotation)*socket.rotation;
+                rot=cam.rotation*new Quaternion(view.x,-view.y,-view.z,view.w);
+                var target=cam.position+cam.rotation*new Vector3(-.19f,-.145f,.445f);
+                var grip=target-Vector3.ClampMagnitude(rot*delta,.09f);
+                var fore=hand.parent;
+                if(fore!=null && fore.parent!=null && fore.name.Contains("lower") && fore.parent.name.Contains("upper"))
+                    Reach(fore.parent,fore,hand,grip-hand.TransformVector(offset),-cam.right-cam.up);
+                pos=target-rot*delta;
+            }
         }
         // Keep vanilla's LateUpdate from overriding the corrected grip.
         // Save/Restore leaves the source sockets unchanged for the next update.
@@ -777,7 +817,7 @@ internal sealed class Rig
         }
     }
 
-    void Prone(PlayerControllerB p,Transform root,float sway,float bob)
+    void Prone(PlayerControllerB p,Transform root,float sway,float bob,float roll)
     {
         var chest=root.Find("spine.001/spine.002/spine.003");
         var neck=chest==null?null:chest.Find("spine.004");
@@ -789,8 +829,8 @@ internal sealed class Rig
         forward=Vector3.ProjectOnPlane(forward,normal).normalized;
         var axis=chest==null?Vector3.up:(chest.position-root.position).normalized;
         var turn=Quaternion.FromToRotation(axis,(forward+normal*(.095f+bob)).normalized);
-        root.SetPositionAndRotation(p.transform.position-forward*.24f+normal*.26f+p.transform.right*(sway*.024f),
-            Quaternion.AngleAxis(sway*3f,forward)*turn*root.rotation);
+        root.SetPositionAndRotation(p.transform.position-forward*.24f+normal*.26f+p.transform.right*(sway*.024f-roll*.0025f),
+            Quaternion.AngleAxis(sway*3f+roll,forward)*turn*root.rotation);
         if(neck!=null)
         {
             Save(neck);
@@ -798,7 +838,32 @@ internal sealed class Rig
         }
     }
 
-    void TrailLeg(PlayerControllerB p,Transform root,Report lost,float sway)
+    void CrawlPose(PlayerControllerB p,Transform root,Report lost,Stride cycle)
+    {
+        float sway=Mathf.Sin(cycle.phase)*cycle.weight;
+        Prone(p,root,sway,Mathf.Sin(cycle.phase*2)*.018f*cycle.weight,TraumaState.Roll(lost));
+        Ground(p,root);
+        TrailLeg(p,root,lost,cycle);
+        CrawlArms(p,lost,cycle);
+    }
+
+    void Reach(Transform upper,Transform joint,Transform end,Vector3 target,Vector3 pole)
+    {
+        float a=Vector3.Distance(upper.position,joint.position), b=Vector3.Distance(joint.position,end.position);
+        if(a<.01f || b<.01f) return;
+        var line=target-upper.position;
+        var dir=line.normalized;
+        float d=Mathf.Clamp(line.magnitude,Mathf.Abs(a-b)+.001f,a+b-.001f);
+        float along=(a*a-b*b+d*d)/(2*d);
+        var bend=Vector3.ProjectOnPlane(pole,dir).normalized;
+        var first=dir*along+bend*Mathf.Sqrt(Mathf.Max(0,a*a-along*along));
+        Save(upper);
+        Save(joint);
+        upper.rotation=Quaternion.FromToRotation(joint.position-upper.position,first)*upper.rotation;
+        joint.rotation=Quaternion.FromToRotation(end.position-joint.position,dir*d-first)*joint.rotation;
+    }
+
+    void TrailLeg(PlayerControllerB p,Transform root,Report lost,Stride cycle)
     {
         if((lost&Report.LostLegs)==Report.LostLegs) return;
         bool left=(lost&Report.LostLeftLeg)==0;
@@ -808,17 +873,23 @@ internal sealed class Rig
         if(thigh==null || knee==null || foot==null) return;
         var back=-p.transform.forward;
         var lateral=p.transform.right*(left?-1:1);
-        void Aim(Transform start,Transform end,Vector3 direction,float clearance)
+        if(posesBySkin.TryGetValue(p.thisPlayerModel,out var pose))
         {
-            var next=start.position+direction.normalized*Vector3.Distance(start.position,end.position);
-            if(Physics.Raycast(next+Vector3.up*.45f,Vector3.down,out var hit,1.25f,
-                StartOfRound.Instance.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore)
-                && hit.normal.y>.55f) next.y=hit.point.y+clearance;
-            Save(start);
-            start.rotation=Quaternion.FromToRotation(end.position-start.position,next-start.position)*start.rotation;
+            void ResetPart(Transform part) {
+                if(pose.Rest(part,out var rotation)) {Save(part);part.localRotation=rotation;} }
+            ResetPart(thigh); ResetPart(knee); ResetPart(foot);
         }
-        Aim(thigh,knee,back+lateral*(.24f+.10f*sway),.12f);
-        Aim(knee,foot,back-lateral*.12f,.135f);
+        float phase=cycle.phase+(left?0:Mathf.PI);
+        float draw=(1+Mathf.Sin(phase))*.5f*cycle.weight;
+        float lift=Mathf.Max(0,Mathf.Cos(phase))*cycle.weight;
+        float length=Vector3.Distance(thigh.position,knee.position)+Vector3.Distance(knee.position,foot.position);
+        var target=thigh.position+back*(length*(.965f-.23f*draw))+lateral*(.08f+.09f*draw);
+        float floor=p.transform.position.y;
+        if(Physics.Raycast(target+Vector3.up*.45f,Vector3.down,out var hit,1.25f,
+            StartOfRound.Instance.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore)
+            && hit.normal.y>.55f) floor=hit.point.y;
+        target.y=floor+.125f+.085f*lift;
+        Reach(thigh,knee,foot,target,lateral-Vector3.up*.12f);
     }
 
     void Ground(PlayerControllerB p, Transform root)
@@ -953,15 +1024,7 @@ internal sealed class Rig
                     var axis = carrier != null ? carrier.transform : p.transform;
                     var pivot = p.transform.position + Vector3.up*.97f;
                     var cycle=crawl && !head && carrier==null?Advance(p):null;
-                    float bob=cycle==null?0f:Mathf.Sin(cycle.phase*2)*.018f*cycle.weight;
-                    float sway=cycle==null?0f:Mathf.Sin(cycle.phase)*cycle.weight;
-                    if(cycle!=null)
-                    {
-                        Prone(p,bone,sway,bob);
-                        Ground(p,bone);
-                        TrailLeg(p,bone,lost,sway);
-                        CrawlArms(p,lost,cycle);
-                    }
+                    if(cycle!=null) CrawlPose(p,bone,lost,cycle);
                     else
                     {
                         var centre=axis.position+Vector3.up*1.12f+axis.forward*.48f;

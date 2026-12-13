@@ -35,6 +35,12 @@ namespace BepInEx.Configuration
 
 namespace UnityEngine.InputSystem
 {
+    public class InputAction
+    {
+        public InputAction FindAction(string action,bool required)=>this;
+        public float axis;
+        public T ReadValue<T>()=>(T)(object)axis;
+    }
     public enum Key { None, H, J, U, Q, V, Z, X, C, M, Escape, Y, Digit1, Digit2, Digit3, Digit4, Digit5, F3, LeftAlt }
     public class KeyState { public bool isPressed, wasPressedThisFrame, wasReleasedThisFrame; }
     public class Mouse
@@ -266,8 +272,10 @@ namespace GameNetcodeStuff
         public int FirstEmptyItemSlot(GrabbableObject? item = null) => item?.itemProperties.itemName == "Tool" && ItemOnlySlot == null ? 50 : Array.IndexOf(ItemSlots, null);
         [MethodImpl(MethodImplOptions.NoInlining)]
         public void Jump_performed() => jumps++;
+        public UnityEngine.InputSystem.InputAction sprintInput=new();
+        public float rawSprint;
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public void Update() { totalWeight = carryWeight; velocity = movementSpeed * (isSprinting ? sprintMultiplier : 1f) / (isCrouching ? 1.5f : 1f); }
+        public void Update() { rawSprint=sprintInput.FindAction("Sprint",false).ReadValue<float>(); totalWeight = carryWeight; velocity = movementSpeed * (isSprinting ? sprintMultiplier : 1f) / (isCrouching ? 1.5f : 1f); }
     }
 }
 

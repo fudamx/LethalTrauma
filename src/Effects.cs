@@ -37,11 +37,20 @@ internal sealed class Effects
 
     public void Sound(PlayerControllerB? p, bool down)
     {
-        if (!down || p == null) { ClearFilters(); return; }
+        float recovery=p==null?0:Plugin.StateFor(p)?.Life.Recovery??0;
+        if ((!down && recovery<=0) || p == null) { ClearFilters(); return; }
         var listener = p.activeAudioListener;
         if (listener == null || !listener.isActiveAndEnabled) listener = StartOfRound.Instance.audioListener;
         if (listener == null) return;
-        if (echo != null && echo.gameObject == listener.gameObject) return;
+        if (echo != null && echo.gameObject == listener.gameObject)
+        {
+            float mix=down?1:recovery;
+            echo.dryMix=1-.71f*mix;
+            echo.wetMix=.045f*mix;
+            if(lowPass!=null) lowPass.cutoffFrequency=480+21520*(1-mix)*(1-mix);
+            return;
+        }
+        if(!down) return;
         ClearFilters();
         lowPass=listener.gameObject.AddComponent<AudioLowPassFilter>();
         if(lowPass!=null)

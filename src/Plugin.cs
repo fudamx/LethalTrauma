@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.18.2")]
+[BepInPlugin(Id, "Lethal Trauma", "0.19.0")]
 public sealed class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -32,7 +32,7 @@ public sealed class Plugin : BaseUnityPlugin
     private ConfigEntry<bool> nativeHud=null!;
     private ConfigEntry<bool> testMode = null!, autoBreathe = null!;
     private PlayerControllerB? owner;
-    private bool bleedingTick, showPanel, showHud, releaseToContinue;
+    private bool showPanel, showHud, releaseToContinue;
     private float nextDrop, noticeUntil, nextHint;
     private string message = "", prompt = "";
     private ulong patientId;
@@ -97,7 +97,7 @@ public sealed class Plugin : BaseUnityPlugin
             Instance = this;
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.18.2 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.19.0 loaded.");
         }
         catch (Exception ex)
         {
@@ -242,11 +242,6 @@ public sealed class Plugin : BaseUnityPlugin
         BindPlayer(player);
         if (Body.Terminal) return;
         int loss = previousHp - player.health;
-        if (bleedingTick)
-        {
-            if (previousHp > 15 && player.health <= 15) PassOut(Blackout.Bleeding, loss);
-            return;
-        }
         var impact = Classify(cause, fall);
         var contact=DamageContext.Current;
         var lossTarget=InjuryRules.Pick(Body,cause,contact,Body.Consecutive(contact.Source,loss,Time.time),lossDamage.Value,random);
@@ -385,12 +380,8 @@ public sealed class Plugin : BaseUnityPlugin
         if(breath) { effects.Inhale(p); field.Breathe(); }
         if (before != Blackout.None && !life.Down) Notify("Recovered / " + PanelLayout.Reason(before));
         if (life.Down) Body.Cancel();
-        int bleed = Body.Bleed(Time.deltaTime, p.isSprinting, p.health);
-        if (bleed > 0)
-        {
-            try { bleedingTick = true; p.DamagePlayer(bleed, false, true, CauseOfDeath.Unknown); }
-            finally { bleedingTick = false; }
-        }
+        if(Body.Circulate(Time.deltaTime,p.isSprinting)) PassOut(Blackout.Bleeding,0);
+        if(Body.Blood<=0 && !Body.Terminal) p.KillPlayer(Vector3.zero,true,CauseOfDeath.Unknown);
         if (p.isPlayerDead) { BindPlayer(null); field.Publish(Report.None); return; }
         effects.Sound(p, life.Down);
         field.Publish(Body.State(p.isInHangarShipRoom && !p.isInsideFactory));
@@ -626,7 +617,8 @@ public sealed class Plugin : BaseUnityPlugin
         if (owner == null || owner.isPlayerDead || Event.current.type != EventType.Repaint) return;
         if (Body.Terminal) { panel.FinalSeconds(Body.HeadTime); return; }
         if (Body.Life.Down) { panel.Unconscious(Body.Life); return; }
-        if (Body.Life.Hypoxia>0) panel.Dim(Body.Life.Hypoxia);
+        float dim=Math.Max(Body.Life.Hypoxia,Body.Life.Recovery*.58f);
+        if(dim>0) panel.Dim(dim);
         if(atmosphere.Diagnostic) GUI.Box(new Rect(8,50,Math.Min(620,Screen.width-16),32),atmosphere.Status);
         if (!Visor.MenuVisible && showHud && (!inOrbit || !Visor.Visible || showPanel || grid.Open || Time.time < noticeUntil))
         {

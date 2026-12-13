@@ -24,7 +24,18 @@ internal sealed class TraumaState
 
     private readonly Condition[] limbs = new Condition[5];
     private float bleedingTimer;
-    private int pulsesLeft;
+    private bool fainted;
+    public float Blood {get; private set;}=1;
+    public float Pain {get; private set;}
+    public float FeltPain=>Pain*(1-.55f*Life.Adrenaline);
+    public float Shock=>Math.Min(1,Math.Max(0,.84f-Blood)*2+.22f*FeltPain);
+    internal static float Roll(Report state)
+    {
+        var legs=state&Report.LostLegs;
+        if(legs==Report.LostLeftLeg) return (state&Report.LostLeftArm)!=0?-18:-10;
+        if(legs==Report.LostRightLeg) return (state&Report.LostRightArm)!=0?18:10;
+        return 0;
+    }
     private float elapsed;
     public Condition this[Limb limb] => limbs[(int)limb];
     public int Bleeding { get; private set; }
@@ -74,7 +85,7 @@ internal sealed class TraumaState
         }
         else {
             Life.Missing=LostLegs+LostArms;
-            Bleeding = 2; pulsesLeft = 12; bleedingTimer = 0; }
+            Bleeding = 2; Pain=1; bleedingTimer = 0; }
         return true;
     }
 
@@ -99,7 +110,8 @@ internal sealed class TraumaState
     private bool NeedsSplint(Limb first, Limb second) => IsBroken(first) || IsBroken(second);
     private bool Fixed(Limb a, Limb b) => this[a] == Condition.Splinted || this[b] == Condition.Splinted;
 
-    public float Speed
+    public float Speed=>BaseSpeed*(1-.35f*Math.Max(0,Shock-.25f)-.2f*Life.Recovery);
+    private float BaseSpeed
     {
         get
         {
@@ -131,6 +143,7 @@ internal sealed class TraumaState
         Carrying = Carried = HoldingPart = false;
         Heal();
         Equip(null);
+        Blood=1; Pain=0; fainted=false;
         Life.Reset();
     }
 
@@ -168,7 +181,7 @@ internal sealed class TraumaState
 
     private void StopBleeding()
     {
-        Bleeding = pulsesLeft = 0;
+        Bleeding = 0;
         bleedingTimer = 0;
     }
 
@@ -185,11 +198,12 @@ internal sealed class TraumaState
     public Limb? Hit(Impact kind, int loss, bool leftFirst, int legThreshold, int armThreshold, int bleedThreshold)
     {
         if (loss <= 0) return null;
+        Pain=Math.Min(1,Pain+loss/75f);
         Cancel();
         if ((kind & Impact.Wound) != 0 && bleedThreshold > 0 && loss >= bleedThreshold)
         {
             Bleeding = loss >= 2 * bleedThreshold || Bleeding > 0 ? 2 : 1;
-            pulsesLeft = 12;
+            bleedingTimer=0;
         }
         if ((kind & Impact.Fall) != 0 && loss >= legThreshold)
             return Fracture(Limb.LeftLeg, Limb.RightLeg, leftFirst);
@@ -198,18 +212,22 @@ internal sealed class TraumaState
         return null;
     }
 
-    public int Bleed(float seconds, bool sprinting, int health)
+    public bool Circulate(float dt,bool running)
     {
-        if (Bleeding == 0 || seconds <= 0) return 0;
-        bleedingTimer += seconds * (sprinting && CanRun ? 1.5f : 1f);
-        int amount = 0;
-        while (bleedingTimer >= 5f && pulsesLeft > 0)
+        if(dt<=0 || Terminal) return false;
+        Pain=Math.Max(0,Pain-dt*.009f);
+        if(Bleeding==0) Blood=Math.Min(1,Blood+dt*.002f);
+        else
         {
-            bleedingTimer -= 5f;
-            amount += Bleeding;
-            if (--pulsesLeft == 0) StopBleeding();
+            float open=Bleeding==1?Math.Min(dt,60-bleedingTimer):dt;
+            Blood=Math.Max(0,Blood-open*(Bleeding==1?.0035f:.0085f)*(running && CanRun?1.5f:1));
+            bleedingTimer+=dt;
+            if(Bleeding==1 && bleedingTimer>=60) StopBleeding();
         }
-        return Math.Min(amount, Math.Max(0, health - 10));
+        if(Blood>.60f) fainted=false;
+        if(Blood>.45f || fainted) return false;
+        fainted=true;
+        return true;
     }
 
     public Report State(bool ship = false)

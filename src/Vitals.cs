@@ -14,14 +14,16 @@ internal sealed class Vitals
     internal float BaseBlackout=18f,ExtraBlackout=3f;
     internal int Missing;
     internal float Fear,Adrenaline,Light;
+    internal float Recovery,Debt;
     internal float Pulse=72;
     internal string PulseText=>$"Pulse {(int)Math.Round(Pulse)} BPM";
-    internal float AirMultiplier=>1f+Math.Max(0,Pulse-90f)/95f;
+    internal float AirMultiplier=>1f+.32f*Debt+Math.Max(0,Pulse-90f)/95f;
     internal void Stress(float seconds,float fear,float brightness,bool sprint,float effort=0,float injury=0)
     {
         float Step(float value,float target,float rate)=>value+(target-value)*(1f-(float)Math.Exp(-rate*seconds));
         Fear=Math.Max(0,Math.Min(1,fear));
         Light=Math.Max(0,Math.Min(1,brightness));
+        Debt=Step(Debt,sprint?1:0,sprint?.32f:.16f);
         Adrenaline=Step(Adrenaline,Fear,Fear>Adrenaline?1.5f:.13f);
         float target=Math.Min(195f,72f+88f*Adrenaline+(sprint?48:0)+effort+injury+Math.Max(0,.3f-Air)*80f);
         Pulse=Step(Pulse,target,target>Pulse?.85f:.26f);
@@ -42,7 +44,7 @@ internal sealed class Vitals
 
     public void Reset(float next = 6f)
     {
-        Fear=Adrenaline=Light=0; Pulse=72; Missing=0;
+        Recovery=Debt=Fear=Adrenaline=Light=0; Pulse=72; Missing=0;
         Air = 1f;
         recoil=startTilt=emptySeconds = closed = TimeLeft = breathCooldown = 0;
         Cause = Blackout.None;
@@ -52,6 +54,7 @@ internal sealed class Vitals
     public void KnockOut(Blackout cause, int damage, int fractures, int bleeding)
     {
         float duration=BaseBlackout+ExtraBlackout*Math.Max(0,Math.Min(4,Missing));
+        if(cause==Blackout.Bleeding) duration+=5f;
         if(Down && duration<TimeLeft) return;
         TimeLeft=duration;
         Cause = cause;
@@ -63,6 +66,7 @@ internal sealed class Vitals
     public void Wake()
     {
         recoil=startTilt=emptySeconds = TimeLeft = closed = 0;
+        Recovery=Cause==Blackout.None?0:1;
         NextBlink = Math.Max(2f, NextBlink);
         Air = Math.Max(.7f, Air);
         Cause = Blackout.None;
@@ -73,6 +77,7 @@ internal sealed class Vitals
         float airSeconds, Func<float> interval, int fractures, int bleeding)
     {
         if (dt <= 0f) return false;
+        Recovery=Math.Max(0,Recovery-dt/3);
         if (Down)
         {
             TimeLeft -= dt;
