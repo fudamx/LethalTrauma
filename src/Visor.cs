@@ -70,8 +70,7 @@ internal static partial class Visor
         line.color=b.Life.Air<.25f || b.Bleeding>0 ? new Color32(255,73,30,222):new Color32(255,132,48,192);
         var hint=b.Treatment!=Care.None ? PanelLayout.ActionName(b.Treatment)+" "+(int)(100*b.Progress)+"%" :
             message!="" ? message : b.Bleeding>0 ? "Bleeding" : "";
-        if(b.Life.Pulse>=100 && hint=="") hint=$"Pulse {Mathf.RoundToInt(b.Life.Pulse)} BPM";
-        line.text=$"Air {Mathf.CeilToInt(100*b.Life.Air)}% [{inhale}]    Blink {b.Life.NextBlink:0.0}s [{blink}]\n{hint}";
+        line.text=$"Air {Mathf.CeilToInt(100*b.Life.Air)}% [{inhale}]    Blink {b.Life.NextBlink:0.0}s [{blink}]\n{b.Life.PulseText}\n{hint}";
         Visible=true;
     }
     internal static void Body(PlayerControllerB p)

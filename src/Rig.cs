@@ -152,30 +152,6 @@ internal sealed class Rig
             return labels;
     }
 
-    private sealed class Rim
-    {
-        internal readonly int centre;
-        internal readonly List<(int a,int b,int outside)> edges=new();
-        internal Rim(int index) { centre=index; }
-        internal void Seal(List<Vector3> pos)
-        {
-            Vector3 middle=Vector3.zero,normal=Vector3.zero;
-            foreach(var e in edges)
-            {
-                var m=(pos[e.a]+pos[e.b])*.5f;
-                middle+=m;
-                normal+=pos[e.outside]-m;
-            }
-            middle/=edges.Count;
-            normal.Normalize();
-            foreach(var e in edges)
-            {
-                pos[e.a]-=normal*Vector3.Dot(pos[e.a]-middle,normal);
-                pos[e.b]-=normal*Vector3.Dot(pos[e.b]-middle,normal);
-            }
-            pos[centre]=middle;
-        }
-    }
     // Keep bind poses and bone scales untouched, including shared shoulder/harness influences.
     private sealed class Skin
     {
@@ -184,7 +160,7 @@ internal sealed class Rig
         internal readonly Mesh Cut;
         internal readonly bool[] Torso;
         readonly int[][] triangles;
-        readonly Dictionary<Report,Rim> rings=new();
+        readonly SuitEdges seams;
         readonly List<Vector3> positions=new();
         readonly int[] cap;
 
@@ -216,16 +192,6 @@ internal sealed class Rig
                 Debug.LogWarning($"[LT model] {skin.name} rejected mask {hiddenCount}/{removed.Length}, keeping suit");
                 System.Array.Clear(removed,0,removed.Length);
             }
-            var caps=new List<int>();
-            void Border(int lost,int u,int v)
-            {
-                if(!removed[lost] || removed[u] || removed[v]) return;
-                var key=segments[lost];
-                if(!rings.TryGetValue(key,out var ring)) rings[key]=ring=new Rim(lost);
-                ring.edges.Add((u,v,lost));
-                caps.Add(u); caps.Add(v); caps.Add(ring.centre);
-                caps.Add(v); caps.Add(u); caps.Add(ring.centre);
-            }
             triangles=new int[Cut.subMeshCount][];
             for(int i=0;i<triangles.Length;i++)
             {
@@ -236,7 +202,6 @@ internal sealed class Rig
                     int a=src[j],b=src[j+1],c=src[j+2];
                     if(removed[a] || removed[b] || removed[c])
                     {
-                        Border(a,b,c); Border(b,c,a); Border(c,a,b);
                         continue;
                     }
                     kept.Add(a);kept.Add(b);kept.Add(c);
@@ -244,7 +209,8 @@ internal sealed class Rig
                 triangles[i]=kept.ToArray();
                 Cut.SetTriangles(triangles[i],i,false);
             }
-            cap=caps.ToArray();
+            seams=new SuitEdges(verts,triangles);
+            cap=seams.Faces;
             Debug.Log($"[LT model] {skin.name} mesh={Mesh.name} vertices={verts.Length} hidden={System.Array.FindAll(removed,x=>x).Length} state={state} readable={Mesh.isReadable}");
             {
                 var obj=new GameObject("LT clipped suit");
@@ -287,7 +253,7 @@ internal sealed class Rig
             if(cap.Length>0)
             {
                 Cut.GetVertices(positions);
-                foreach(var ring in rings.Values) ring.Seal(positions);
+                seams.Close(positions);
                 Cut.SetVertices(positions);
                 Cut.subMeshCount=triangles.Length+1;
                 Cut.SetTriangles(cap,triangles.Length,false);

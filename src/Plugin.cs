@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.17.3")]
+[BepInPlugin(Id, "Lethal Trauma", "0.18.0")]
 public sealed class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -97,7 +97,7 @@ public sealed class Plugin : BaseUnityPlugin
             Instance = this;
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.17.3 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.18.0 loaded.");
         }
         catch (Exception ex)
         {
@@ -616,7 +616,7 @@ public sealed class Plugin : BaseUnityPlugin
             rig.Apply(owner, Body, field);
             Native.Tick(owner, Body, field);
             atmosphere.After(owner,Body,field);
-            if(owner!=null && showHud && !Body.Terminal && !Body.Life.Down && !grid.Open && !showPanel)
+            if(owner!=null && showHud && !Body.Terminal && !Body.Life.Down)
                 Visor.Show(Body, Time.time<noticeUntil ? message : prompt, breatheKey.Value.ToString(),blinkKey.Value.ToString());
         }
     }
@@ -628,7 +628,7 @@ public sealed class Plugin : BaseUnityPlugin
         if (Body.Life.Down) { panel.Unconscious(Body.Life); return; }
         if (Body.Life.Hypoxia>0) panel.Dim(Body.Life.Hypoxia);
         if(atmosphere.Diagnostic) GUI.Box(new Rect(8,50,Math.Min(620,Screen.width-16),32),atmosphere.Status);
-        if (!Visor.MenuVisible && showHud && (!inOrbit || showPanel || grid.Open || Time.time < noticeUntil))
+        if (!Visor.MenuVisible && showHud && (!inOrbit || !Visor.Visible || showPanel || grid.Open || Time.time < noticeUntil))
         {
             panel.Draw(Body, owner.health, owner.isInHangarShipRoom && !owner.isInsideFactory,
                 showPanel, Time.time < noticeUntil ? message : prompt, statusKey.Value.ToString(),

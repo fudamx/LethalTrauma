@@ -15,6 +15,7 @@ internal sealed class Vitals
     internal int Missing;
     internal float Fear,Adrenaline,Light;
     internal float Pulse=72;
+    internal string PulseText=>$"Pulse {(int)Math.Round(Pulse)} BPM";
     internal float AirMultiplier=>1f+Math.Max(0,Pulse-90f)/95f;
     internal void Stress(float seconds,float fear,float brightness,bool sprint,float effort=0,float injury=0)
     {

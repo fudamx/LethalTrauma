@@ -21,8 +21,10 @@ internal sealed class Atmosphere
     Material[] materials=System.Array.Empty<Material>();
     int triangles;
     internal bool Diagnostic;
-    internal string Status="LT 0.17.3 | Waiting for player";
+    internal string Status="LT 0.18.0 | Waiting for player";
     Mesh? lower;
+    SuitEdges? seams;
+    readonly List<Vector3> pose=new();
     Report cachedLoss;
     Mesh? source;
     int[][]? indices;
@@ -133,13 +135,14 @@ internal sealed class Atmosphere
     {
         var skin=p.thisPlayerModel;var cam=p.gameplayCamera;
         if(skin==null || skin.sharedMesh==null || cam==null)
-        {Status="LT 0.17.3 | No suit or camera";return;}
+        {Status="LT 0.18.0 | No suit or camera";return;}
         if(Native.Third || b.LostLegs==2 || b.Carried || b.Terminal || b.Life.Down ||
            p.isPlayerDead || p.inVehicleAnimation || p.isClimbingLadder)
-        {Status="LT 0.17.3 | Legs hidden by player state";return;}
+        {Status="LT 0.18.0 | Legs hidden by player state";return;}
         if(Vector3.Dot(cam.transform.forward,Vector3.down)<.12f)
-        {Status="LT 0.17.3 | Look down";return;}
+        {Status="LT 0.18.0 | Look down";return;}
         if(lower==null){lower=new Mesh();lower.MarkDynamic();}
+        if(indices!=null && lower.subMeshCount>indices.Length) lower.subMeshCount=indices.Length;
         Rig.Bake(skin,lower);
         var lost=b.State()&Report.LostLegs;
         if(source!=skin.sharedMesh || indices==null || cachedLoss!=lost)
@@ -148,28 +151,48 @@ internal sealed class Atmosphere
             materials=skin.sharedMaterials;
             for(int attempt=0;attempt<2;attempt++)
             {
-            var mask=Rig.Classify(skin,p.playerBodyAnimator,lower.vertices,attempt==1);
-            int count=0;
-            indices=new int[lower.subMeshCount][];
-            for(int i=0;i<indices.Length;i++)
-            {
-                var tris=lower.GetTriangles(i);var keep=new List<int>();
-                for(int j=0;j<tris.Length;j+=3)
-                    if((mask[tris[j]]&mask[tris[j+1]]&mask[tris[j+2]]&Report.LostLegs&~lost)!=0)
-                    {keep.Add(tris[j]);keep.Add(tris[j+1]);keep.Add(tris[j+2]);}
-                indices[i]=keep.ToArray();
-                count+=keep.Count/3;
-            }
-            Debug.Log($"[LT legs] {skin.name} triangles={count} missing={lost} camera={cam.cullingMask}");
-            triangles=count;
-            if(count>0) break;
+                var mask=Rig.Classify(skin,p.playerBodyAnimator,lower.vertices,attempt==1);
+                // Join both thighs through the original pelvis while standing.
+                // Classify once in bind space to keep the belt still during a stride.
+                var visible=new bool[mask.Length];
+                var weights=skin.sharedMesh.isReadable?skin.sharedMesh.boneWeights:null;
+                var bones=skin.bones;
+                var pelvis=new bool[bones.Length];
+                for(int j=0;j<bones.Length;j++)
+                {
+                    if(bones[j]==null) continue;
+                    string key=bones[j].name.ToLowerInvariant();
+                    pelvis[j]=key=="spine" || key=="hips" || key=="pelvis" || key=="mixamorig:hips";
+                }
+                for(int j=0;j<mask.Length;j++)
+                {
+                    visible[j]=(mask[j]&Report.LostLegs&~lost)!=0;
+                    if(lost!=0 || mask[j]!=Report.None || weights==null || j>=weights.Length) continue;
+                    int bone=weights[j].boneIndex0;
+                    if((uint)bone<(uint)pelvis.Length && pelvis[bone]) visible[j]=true;
+                }
+                int count=0;
+                indices=new int[lower.subMeshCount][];
+                for(int i=0;i<indices.Length;i++)
+                {
+                    var tris=lower.GetTriangles(i);var keep=new List<int>();
+                    for(int j=0;j<tris.Length;j+=3)
+                        if(visible[tris[j]] && visible[tris[j+1]] && visible[tris[j+2]])
+                        {keep.Add(tris[j]);keep.Add(tris[j+1]);keep.Add(tris[j+2]);}
+                    indices[i]=keep.ToArray();
+                    count+=keep.Count/3;
+                }
+                Debug.Log($"[LT legs] {skin.name} triangles={count} missing={lost} camera={cam.cullingMask}");
+                triangles=count;
+                seams=new SuitEdges(lower.vertices,indices);
+                if(count>0) break;
             }
         }
         if(indices==null) return;
         for(int i=0;i<indices.Length;i++) lower!.SetTriangles(indices[i],i,false);
         int layer=0;
         while(layer<32 && (cam.cullingMask&(1<<layer))==0) layer++;
-        if(layer==32){Status="LT 0.17.3 | Empty camera mask";return;}
+        if(layer==32){Status="LT 0.18.0 | Empty camera mask";return;}
         var matrix=skin.transform.localToWorldMatrix;
         if(!b.Crawling)
         {
@@ -177,6 +200,16 @@ internal sealed class Atmosphere
             matrix=Matrix4x4.Translate(Vector3.ClampMagnitude(horizontal+p.transform.forward*.12f,.4f))*matrix;
         }
         int draws=0;
+        if(seams!=null && seams.Count>0)
+        {
+            lower.GetVertices(pose);
+            seams.Close(pose);
+            lower.SetVertices(pose);
+            lower.subMeshCount=indices.Length+1;
+            lower.SetTriangles(seams.Faces,indices.Length,false);
+            var fabric=World.Surface(0x392724);
+            if(fabric!=null) Graphics.DrawMesh(lower,matrix,fabric,layer,cam,indices.Length,null,ShadowCastingMode.Off,true);
+        }
         for(int i=0;i<indices.Length && materials.Length>0;i++)
         {
             var material=materials[Mathf.Min(i,materials.Length-1)];
@@ -195,7 +228,7 @@ internal sealed class Atmosphere
                     total++;
                     if(v.z>cam.nearClipPlane && v.z<cam.farClipPlane && v.x>=0 && v.x<=1 && v.y>=0 && v.y<=1) inside++;
                 }
-            Status=$"LT 0.17.3 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
+            Status=$"LT 0.18.0 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
         }
     }
 
@@ -221,6 +254,6 @@ internal sealed class Atmosphere
         if(probe!=null) Object.Destroy(probe);
         materials=System.Array.Empty<Material>();Diagnostic=false;
         if(lower!=null) Object.Destroy(lower);
-        tracks.Clear();indices=null;source=null;volume=null;profile=null;probe=null;lower=null;color=null;
+        tracks.Clear();seams=null;indices=null;source=null;volume=null;profile=null;probe=null;lower=null;color=null;
     }
 }

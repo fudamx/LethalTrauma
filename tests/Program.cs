@@ -18,6 +18,23 @@ Check(BoneNames.InvalidMask(2302,2302,false,Report.LostLeftArm),"reject complete
 Check(!BoneNames.InvalidMask(7998,4717,false,Report.Loss),"retain valid torso");
 Check(BoneNames.InvalidMask(2863,2863,true,Report.LostLeftArm),"one arm cannot hide both sleeves");
 Check(!BoneNames.InvalidMask(2863,2863,true,Report.LostArms),"both sleeves can disappear");
+{
+    var vitals=new Vitals();
+    Check(vitals.PulseText=="Pulse 72 BPM","resting pulse is visible");
+    vitals.Pulse=155.6f;
+    Check(vitals.PulseText=="Pulse 156 BPM","pulse rounds during exertion");
+    Vector3 V(float x,float y,float z=0)=>new Vector3{x=x,y=y,z=z};
+    var points=new[]{V(0,0),V(1,0),V(1,1),V(0,1),V(0,0),V(1,1),
+        V(3,0),V(4,0),V(3,1),V(5,5),V(6,6)};
+    var edges=new SuitEdges(points,new[]{new[]{0,1,2,4,5,3},new[]{6,7,8}});
+    Check(edges.Count==2 && edges.Faces.Length==42,"UV seam ignored, two separate double-sided caps");
+    edges.Close(points);
+    Check(points[9].x==.5f && points[9].y==.5f && points[10].x>3,"independent cap centres");
+    points[1].z=4;edges.Close(points);
+    Check(points[9].z==1 && points[10].z==0,"cap follows animated rim without bridging legs");
+    var solid=new SuitEdges(points,new[]{new[]{0,1,2,0,2,6,0,6,1,1,6,2}});
+    Check(solid.Count==0 && solid.Faces.Length==0,"no extra faces inside a closed mesh");
+}
 var body = new TraumaState();
 Check(!body.Kit.Available && body.Kit.Count(Supply.Empty)==4, "no personal medical slots");
 body.Equip(new MedicalKit(1));

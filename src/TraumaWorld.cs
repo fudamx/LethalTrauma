@@ -107,7 +107,7 @@ internal static class TraumaWorld
             if(count<15) {Object.Destroy(mesh);return false;}
             var centre=sum/count;
             int total=0;
-            var cut=new List<int>();
+            var surfaces=new int[mesh.subMeshCount][];
             for(int sub=0;sub<mesh.subMeshCount;sub++)
             {
                 var tris=mesh.GetTriangles(sub);
@@ -115,41 +115,19 @@ internal static class TraumaWorld
                 for(int i=0;i<tris.Length;i+=3)
                     if(selected[tris[i]] && selected[tris[i+1]] && selected[tris[i+2]])
                     {kept.Add(tris[i]);kept.Add(tris[i+1]);kept.Add(tris[i+2]);}
-                    else for(int j=0;j<3;j++)
-                    {
-                        int a=tris[i+j],b=tris[i+(j+1)%3];
-                        if(selected[a] && selected[b]) {cut.Add(a);cut.Add(b);}
-                    }
+                surfaces[sub]=kept.ToArray();
                 mesh.SetTriangles(kept,sub);
                 total+=kept.Count;
             }
             if(total<36) {Object.Destroy(mesh);return false;}
+            var seams=new SuitEdges(vertices,surfaces);
             for(int i=0;i<vertices.Length;i++) vertices[i]=selected[i]?vertices[i]-centre:Vector3.zero;
-            // Flatten the edge ring along the limb axis so its cap is planar.
-            if(cut.Count>=6)
-            {
-
-                var origin=Vector3.zero;
-                foreach(int v in cut) origin+=vertices[v];
-                origin/=cut.Count;
-                var normal=origin.normalized;
-                foreach(int v in cut) vertices[v]-=normal*Vector3.Dot(vertices[v]-origin,normal);
-            }
+            seams.Close(vertices);
+            mesh.vertices=vertices;
             var mats=new List<Material>(skin.sharedMaterials);
-            if(cut.Count>=6)
+            if(seams.Count>0)
             {
-                var mid=Vector3.zero;
-                foreach(int v in cut) mid+=vertices[v];
-                mid/=cut.Count;
-                int center=System.Array.IndexOf(selected,false);
-                vertices[center]=mid;
-                var cap=new List<int>();
-                for(int k=0;k<cut.Count;k+=2)
-                {
-                    int a=cut[k],b=cut[k+1];
-                    cap.AddRange(new[]{a,b,center,b,a,center});
-                }
-                mesh.vertices=vertices;
+                var cap=seams.Faces;
                 int sub=mesh.subMeshCount;
                 mesh.subMeshCount=sub+1;
                 mesh.SetTriangles(cap,sub);
@@ -157,7 +135,6 @@ internal static class TraumaWorld
                 while(mats.Count<sub)mats.Add(skin.sharedMaterial);
                 mats.Add(World.Surface(0x543126) ?? skin.sharedMaterial);
             }
-            else mesh.vertices=vertices;
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
             if(mesh.bounds.size.sqrMagnitude<.035f || mesh.bounds.size.sqrMagnitude>3.5f ||

@@ -70,7 +70,7 @@ internal sealed class TraumaHud : PanelLayout
             y0=Screen.height*.5f-29.5f*scale;
             centered=true;
             Label(0,0,320,22,"UNCONSCIOUS",Accent,true,false);
-            Label(0,34,320,15,Reason(life.Cause)+"  /  "+System.Math.Ceiling(life.TimeLeft)+" s",Muted,false,false);
+            Label(0,34,320,15,life.PulseText+"  /  "+Reason(life.Cause)+"  /  "+System.Math.Ceiling(life.TimeLeft)+" s",Muted,false,false);
         }
         finally { centered=false; GUI.color=old; GUI.depth=depth; }
     }
@@ -158,7 +158,8 @@ internal sealed class TraumaHud : PanelLayout
                 for(int line=1;line<height;line+=3)
                     GUI.DrawTexture(At(0,line,width,1),Texture2D.whiteTexture);
             }
-            if (orbit || menu.Open || expanded) return;
+            if(Visor.Visible) return;
+            scale = Mathf.Min(Screen.width / 610f, Mathf.Clamp(Screen.height / 940f, 0.75f, 2.5f));
             var anchor = World.ChatAnchor();
             scale *= .90f;
             x0 = Mathf.Clamp(anchor.x, 6, Screen.width - scale*BeltWidth - 6);
