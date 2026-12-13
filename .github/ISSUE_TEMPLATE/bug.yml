@@ -1,0 +1,37 @@
+name: Ошибка в игре
+description: Сообщить о проблеме с Lethal Trauma
+title: "[Ошибка] "
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Версии мода и игры
+      placeholder: "Lethal Trauma 0.17.3, Lethal Company v81"
+    validations:
+      required: true
+  - type: dropdown
+    id: role
+    attributes:
+      label: Где возникла проблема?
+      options:
+        - Одиночная игра
+        - У хоста
+        - У клиента
+        - У всех игроков
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Как повторить ошибку?
+      description: Укажите место, последовательность действий, ожидаемый и фактический результат.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Моды, скриншоты и диагностика
+      description: |
+        Укажите моды камеры и костюма. Для проблем с ногами нажмите левый Alt + F3 и посмотрите вниз.
+        Из BepInEx/LogOutput.log достаточно строк [LT pose], [LT legs], [LT part], [LT model] и [LT ground].
+        Отчёт публичный. Перед отправкой удалите личные данные и пути с именем пользователя.
