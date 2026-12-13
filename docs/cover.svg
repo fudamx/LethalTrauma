@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" role="img" aria-label="Lethal Trauma — медицинская система для Lethal Company">
+<defs>
+<pattern id="grid" width="30" height="30" patternUnits="userSpaceOnUse"><path d="M30 0H0V30" fill="none" stroke="#432e23" stroke-width="1"/></pattern>
+<pattern id="stripe" width="24" height="24" patternTransform="rotate(35)" patternUnits="userSpaceOnUse"><rect width="11" height="24" fill="#ff8038"/></pattern>
+</defs>
+<rect width="1200" height="320" rx="14" fill="#100f10"/>
+<rect width="1200" height="320" rx="14" fill="url(#grid)"/>
+<path d="M24 64V24H64 M1136 24H1176V64 M24 256V296H64 M1136 296H1176V256" fill="none" stroke="#ff8038" stroke-width="3"/>
+<g font-family="monospace" fill="#ff914e">
+<text x="64" y="77" font-size="19" letter-spacing="3">LC  /  CREW MEDICAL SYSTEM</text>
+<text x="59" y="184" font-family="DejaVu Sans, sans-serif" font-size="84" font-weight="900" letter-spacing="-3" fill="#fff1df">LETHAL <tspan fill="#ff8038">TRAUMA</tspan></text>
+<rect x="65" y="227" width="113" height="20" fill="url(#stripe)"/>
+<text x="205" y="244" font-size="18" letter-spacing="2">SURVIVAL   /   FIRST AID   /   CO-OP</text>
+<circle cx="993" cy="158" r="118" fill="#151212" stroke="#693b26" stroke-width="2"/>
+<circle cx="993" cy="158" r="107" fill="none" stroke="#ff8038" stroke-dasharray="2 12" stroke-width="7"/>
+<path d="M972 87H1014V137H1064V179H1014V229H972V179H922V137H972Z" fill="#68321e"/>
+<path d="M830 161H937L951 146L965 171L985 100L1005 211L1021 147L1033 161H1155" stroke="#ff944e" stroke-width="5" fill="none" stroke-linejoin="round"/>
+</g></svg>
