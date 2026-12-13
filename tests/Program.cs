@@ -35,6 +35,19 @@ Check(!BoneNames.InvalidMask(2863,2863,true,Report.LostArms),"both sleeves can d
     var solid=new SuitEdges(points,new[]{new[]{0,1,2,0,2,6,0,6,1,1,6,2}});
     Check(solid.Count==0 && solid.Faces.Length==0,"no extra faces inside a closed mesh");
 }
+Check(BoneNames.Sleeve("shoulder.L")==Report.LostLeftArm && BoneNames.Sleeve("arm.R_upper")==Report.LostRightArm,"v81 sleeve roots");
+Check(BoneNames.Sleeve("spine.003")==0,"never collapse shared sleeve root");
+Check(BoneNames.CanMaskSleeve(Report.LostLeftArm,14,14) && BoneNames.CanMaskSleeve(Report.LostRightArm,14,14),"retain animated side");
+Check(!BoneNames.CanMaskSleeve(Report.LostLeftArm,29,0) && !BoneNames.CanMaskSleeve(Report.LostArms,14,14),"reject invalid sleeve mapping");
+Check(BoneNames.Waist(.1f)==0 && BoneNames.Waist(.7f) is >0 and <1 && BoneNames.Waist(1.1f)==1,"smooth hip projection");
+foreach(var side in new[]{Limb.LeftArm,Limb.RightArm})
+{
+    var runner=new TraumaState();
+    runner.Sever(side);
+    Check(runner.CanRun && runner.LostArms==1 && runner.Utility,"single arm sprint "+side);
+    runner.Reset();
+    Check((runner.State()&Report.LostArms)==0,"clear sleeve binding on respawn "+side);
+}
 var body = new TraumaState();
 Check(!body.Kit.Available && body.Kit.Count(Supply.Empty)==4, "no personal medical slots");
 body.Equip(new MedicalKit(1));

@@ -330,6 +330,75 @@ internal sealed class Rig
     readonly Spiral spiral=new();
 
     private SkinnedMeshRenderer? hiddenSleeves;
+    SkinnedMeshRenderer? sleeveRenderer;
+    Transform[]? originalBones;
+    Transform? folded;
+    Report sleeveState;
+    Mesh? sleeveMesh;
+
+    void ResetSleeves()
+    {
+        if(sleeveRenderer!=null && originalBones!=null && folded!=null)
+        {
+            var bones=sleeveRenderer.bones;
+            if(bones.Length==originalBones.Length)
+            {
+                for(int i=0;i<bones.Length;i++)
+                    if(bones[i]==folded) bones[i]=originalBones[i];
+                sleeveRenderer.bones=bones;
+            }
+        }
+        if(folded!=null) Object.Destroy(folded.gameObject);
+        folded=null;originalBones=null;sleeveRenderer=null;sleeveMesh=null;sleeveState=0;
+    }
+
+    // Only change the missing side's renderer bindings. The original skeleton
+    // and all item sockets keep their vanilla animations and transforms.
+    void Sleeves(PlayerControllerB? owner,Report loss)
+    {
+        var skin=owner==null?null:owner.thisPlayerModelArms;
+        loss&=Report.LostArms;
+        if(skin==null || owner==null || owner.isPlayerDead || !owner.isPlayerControlled || loss==0)
+        {ResetSleeves();return;}
+        if(loss==Report.LostArms)
+        {
+            ResetSleeves();
+            if(!skin.forceRenderingOff){hiddenSleeves=skin;skin.forceRenderingOff=true;}
+            return;
+        }
+        if(skin==sleeveRenderer && sleeveMesh==skin.sharedMesh && sleeveState==loss && folded!=null) return;
+        ResetSleeves();
+        var bones=skin.bones;
+        Transform? left=null,right=null;
+        foreach(var b in bones)
+        {
+            if(b==null) continue;
+            var side=BoneNames.Sleeve(b.name);
+            if(side==Report.LostLeftArm && (left==null || left.IsChildOf(b))) left=b;
+            if(side==Report.LostRightArm && (right==null || right.IsChildOf(b))) right=b;
+        }
+        if(left==null || right==null || left.IsChildOf(right) || right.IsChildOf(left)) return;
+        var missing=loss==Report.LostLeftArm?left:right;
+        var intact=missing==left?right:left;
+        int changed=0,remaining=0;
+        foreach(var bone in bones)
+        {
+            if(bone==null) continue;
+            if(bone.IsChildOf(missing)) changed++;
+            if(bone.IsChildOf(intact)) remaining++;
+        }
+        if(!BoneNames.CanMaskSleeve(loss,changed,remaining)) return;
+        originalBones=(Transform[])bones.Clone();
+        sleeveRenderer=skin;sleeveMesh=skin.sharedMesh;sleeveState=loss;
+        folded=new GameObject("LT sleeve anchor").transform;
+        folded.SetParent(missing,false);
+        folded.localScale=Vector3.one*.0001f;
+        for(int i=0;i<bones.Length;i++)
+            if(bones[i]!=null && bones[i].IsChildOf(missing)) bones[i]=folded;
+        skin.bones=bones;
+        Debug.Log($"[LT sleeves] {loss} folded={changed} animated={remaining}");
+    }
+
     private readonly Dictionary<Animator,Transform?[]> reach = new();
 
     private static Transform?[] ArmBones(PlayerControllerB player,Animator animator)
@@ -400,7 +469,12 @@ internal sealed class Rig
             float lower=Vector3.Distance(hand.position,fore.position);
             if(upper<.01f || lower<.01f) continue;
             var target=arm.position+forward*(.28f+.24f*stroke)+outward*.09f;
-            target.y=p.transform.position.y+.07f+.115f*lift;
+            float floor=p.transform.position.y;
+            if(Physics.Raycast(target+Vector3.up*.45f,Vector3.down,out var contact,1.15f,
+                StartOfRound.Instance.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore) &&
+                contact.normal.y>.55f && Mathf.Abs(contact.point.y-floor)<.36f)
+                floor=contact.point.y;
+            target.y=floor+.055f+.105f*lift;
             var dir=(target-arm.position).normalized;
             float d=Mathf.Clamp((target-arm.position).magnitude,Mathf.Abs(upper-lower)+.001f,upper+lower-.001f);
             float along=(upper*upper-lower*lower+d*d)/(2*d);
@@ -667,6 +741,7 @@ internal sealed class Rig
     {
         var round = StartOfRound.Instance;
         if (round == null || round.allPlayerScripts == null) return;
+        Sleeves(owner,body.State());
         spiral.Update(link);
         activeFalls.Clear();
         seen.Clear();
@@ -712,7 +787,6 @@ internal sealed class Rig
                 Mask(p.thisPlayerModel,p.playerBodyAnimator,lost);
                 Mask(p.thisPlayerModelLOD1,p.playerBodyAnimator,lost);
                 Mask(p.thisPlayerModelLOD2,p.playerBodyAnimator,lost);
-                if(p==owner) Mask(p.thisPlayerModelArms,null,lost&Report.LostArms);
                 continue;
             }
             if(lost==0 && !down && !link.Passenger(id,out _)) continue;
@@ -729,7 +803,6 @@ internal sealed class Rig
             Mask(p.thisPlayerModel,p.playerBodyAnimator,lost);
             Mask(p.thisPlayerModelLOD1,p.playerBodyAnimator,lost);
             Mask(p.thisPlayerModelLOD2,p.playerBodyAnimator,lost);
-            if (p == owner) Mask(p.thisPlayerModelArms,null,lost & Report.LostArms);
 
             var carrier = link.Passenger(id,out var whom) ? World.Player(whom) : null;
             bool head = (lost & Report.Head) != 0;
@@ -811,6 +884,7 @@ internal sealed class Rig
     internal void Close()
     {
         Restore();
+        ResetSleeves();
 
         foreach (var x in skins) x.Value.Restore(x.Key);
         skins.Clear();
