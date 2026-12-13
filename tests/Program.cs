@@ -48,6 +48,14 @@ foreach(var side in new[]{Limb.LeftArm,Limb.RightArm})
     runner.Reset();
     Check((runner.State()&Report.LostArms)==0,"clear sleeve binding on respawn "+side);
 }
+Check(TraumaState.Grip(Report.None)==1 && TraumaState.Grip(Report.LostLeftArm)==1,"healthy right grip");
+Check(TraumaState.Grip(Report.LostRightArm|Report.Blood|Report.LostLegs)==0,"left grip while crawling");
+Check(TraumaState.Grip(Report.LostArms)==-1,"no grip with both arms missing");
+Check(TraumaState.ShowProp(false,true,true) && !TraumaState.ShowProp(true,true,false)
+    && TraumaState.ShowProp(false,true,true),"equip pocket re-equip");
+Check(!TraumaState.ShowProp(false,true,false) && TraumaState.ShowProp(false,false,false),"slot transition and drop");
+Check(Math.Abs(.456f+TraumaState.Support(.236f,.456f)-.239f)<.0001f,"ground torso above ship floor");
+Check(TraumaState.Support(1,.8f)>0 && TraumaState.Support(0,20)>=-1.15f,"lift sunken torso and limit correction");
 var body = new TraumaState();
 Check(!body.Kit.Available && body.Kit.Count(Supply.Empty)==4, "no personal medical slots");
 body.Equip(new MedicalKit(1));

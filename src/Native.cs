@@ -14,6 +14,11 @@ internal static class Native
         internal Packet packet;
         internal GameObject model=null!;
         internal bool part, bound, flying;
+        internal Renderer[] visuals=System.Array.Empty<Renderer>();
+        internal bool? visible;
+        internal Vector3[]? vertices;
+        internal bool grounded;
+        internal Quaternion gripRotation;
         internal GrabbableObject? prop;
         internal Rigidbody? ball;
         internal Transform? deck;
@@ -162,6 +167,12 @@ internal static class Native
         var g=World.ObjectById(p.Peer);
         if(g==null || g.itemProperties==null) return;
         e.prop=g; e.bound=true;
+        e.visuals=e.model.GetComponentsInChildren<Renderer>(true);
+        if(e.part && p.Data<4)
+        {
+            var filter=e.model.GetComponent<MeshFilter>();
+            if(filter!=null) e.vertices=filter.sharedMesh.vertices;
+        }
         var item=Object.Instantiate(g.itemProperties);
         e.item=item;
         item.itemName=e.part?PanelLayout.Name((Limb)p.Data):p.Data==1?"Bandage":"Splint";
@@ -269,6 +280,8 @@ internal static class Native
         t.SetParent(g.transform,true);
         t.localPosition=Vector3.zero;
         if(!e.part) t.localRotation=Quaternion.identity;
+        e.gripRotation=t.localRotation;
+        e.grounded=false;
     }
     internal static void Motion(Packet p)
     {
@@ -286,6 +299,72 @@ internal static class Native
         if(arms!=null) arms.forceRenderingOff=off;
         view=null; player=arms=null;
     }
+    // The game disables individual renderers on PocketItem. An inactive
+    // child can be skipped entirely when EquipItem enumerates the mesh list.
+    static void Refresh(Entry e)
+    {
+        var g=e.prop!;
+        var holder=g.playerHeldBy;
+        bool current=holder==null || holder.currentlyHeldObjectServer==null || holder.currentlyHeldObjectServer==g;
+        bool show=TraumaState.ShowProp(g.isPocketed,g.isHeld,current);
+        if(e.visible!=show || g.isHeld)
+        {
+            if(!e.model.activeSelf) e.model.SetActive(true);
+            foreach(var r in e.visuals)
+                if(r!=null && r.enabled!=show) r.enabled=show;
+            e.visible=show;
+        }
+        if(g.isHeld || g.isPocketed || !g.reachedFloorTarget)
+        {
+            if(e.grounded) { e.model.transform.localPosition=Vector3.zero; e.model.transform.localRotation=e.gripRotation; }
+            e.grounded=false;
+            return;
+        }
+        if(!show || e.grounded || e.vertices==null || e.vertices.Length==0) return;
+        var t=e.model.transform;
+        var up=Vector3.up;
+        int mask=StartOfRound.Instance.collidersAndRoomMaskAndDefault;
+        RaycastHit hit=default;
+        float nearest=1.1f;
+        foreach(var candidate in Physics.RaycastAll(g.transform.position+up*.22f,-up,nearest,mask,QueryTriggerInteraction.Ignore))
+        {
+            if(candidate.distance>=nearest || candidate.normal.y<.55f || candidate.transform.IsChildOf(g.transform)
+                || candidate.collider.GetComponentInParent<GrabbableObject>()!=null) continue;
+            nearest=candidate.distance;hit=candidate;
+        }
+        if(hit.collider==null) return;
+        // Settle a bent limb on its actual support plane instead of the
+        // bounding capsule. Minimize thickness about both horizontal axes.
+        var rot=t.rotation;
+        var scale=t.lossyScale;
+        float Height(Quaternion q,out float bottom)
+        {
+            var axis=Vector3.Scale(Quaternion.Inverse(q)*hit.normal,scale);
+            float top=float.MinValue;
+            bottom=float.MaxValue;
+            foreach(var point in e.vertices)
+            {
+                float h=Vector3.Dot(axis,point);
+                bottom=Mathf.Min(bottom,h);top=Mathf.Max(top,h);
+            }
+            return top-bottom;
+        }
+        float best=Height(rot,out float low);
+        foreach(float angle in new[]{45f,22.5f,11.25f,5.625f,2.8f})
+        {
+            var start=rot;
+            for(int x=-1;x<=1;x++) for(int z=-1;z<=1;z++)
+            {
+                if(x==0 && z==0) continue;
+                var q=Quaternion.Euler(x*angle,0,z*angle)*start;
+                var extent=Height(q,out var baseY);
+                if(extent<best){best=extent;rot=q;low=baseY;}
+            }
+        }
+        t.SetPositionAndRotation(hit.point+hit.normal*(.004f-low),rot);
+        e.grounded=true;
+    }
+
     internal static void Tick(PlayerControllerB? owner,TraumaState body,FieldSession field)
     {
         dead.Clear();
@@ -296,7 +375,7 @@ internal static class Native
             if(e.prop==null || !e.prop.IsSpawned || e.model==null) {dead.Add(row.Key);continue;}
             if(!e.flying)
             {
-                if(e.model.activeSelf==e.prop.isPocketed) e.model.SetActive(!e.prop.isPocketed);
+                Refresh(e);
                 continue;
             }
             if(!e.prop.IsServer)
@@ -344,10 +423,16 @@ internal static class Native
         if(owner!=null && (third || body.Crawling))
         {
             Hide(owner.thisPlayerModel);Hide(owner.thisPlayerModelLOD1);Hide(owner.thisPlayerModelLOD2);
-            HideHead(owner.headCostumeContainer);
-            HideHead(owner.headCostumeContainerLocal);
-            HideHead(owner.localVisor);
-            HideHead(owner.playerGlobalHead);
+            if(third)
+            {
+                HideHead(owner.headCostumeContainerLocal);
+                HideHead(owner.localVisor);
+            }
+            else
+            {
+                HideHead(owner.headCostumeContainer);
+                HideHead(owner.playerGlobalHead);
+            }
         }
         if(!third || owner==null || body.Terminal || owner.gameplayCamera==null) return;
         view=owner.gameplayCamera.transform;

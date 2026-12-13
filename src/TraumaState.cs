@@ -11,6 +11,17 @@ internal enum Care { None, Bandage, Leg, Arm, Ship, Wake }
 // Pure game rules. A single instance belongs to the local player for one outing.
 internal sealed class TraumaState
 {
+    internal static int Grip(Report state) => (state & Report.LostArms) switch
+    {
+        Report.LostArms => -1,
+        Report.LostRightArm => 0,
+        _ => 1
+    };
+    internal static bool ShowProp(bool pocketed,bool held,bool current) =>
+        !pocketed && (!held || current);
+    internal static float Support(float floor,float lowest) =>
+        Math.Clamp(floor+.003f-lowest,-1.15f,.6f);
+
     private readonly Condition[] limbs = new Condition[5];
     private float bleedingTimer;
     private int pulsesLeft;
