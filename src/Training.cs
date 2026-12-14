@@ -28,7 +28,7 @@ internal static class Training
             if(!World.CreateDummy(p)){notify("Find clear ground");return true;}
             Active=true;
             Reset();
-            notify("Training / aim to inspect / F5-F9 / Alt 1-5");
+            notify("Training / aim to inspect / F5-F9 / Alt 1-0");
             return true;
         }
         if(!Active) return false;

@@ -28,7 +28,7 @@ internal sealed partial class FieldSession
     internal static Rescue Select(Report state,bool crouch)
     {
         if(crouch || (state&Report.Down)!=0 || (state&Report.LostLegs)==Report.LostLegs) return Rescue.Drag;
-        if((state&(Report.Leg|Report.LostLegs))!=0) return Rescue.Support;
+        if((state&(Report.Leg|Report.LostLegs|Report.Pelvis))!=0) return Rescue.Support;
         return Rescue.Carry;
     }
     internal void Transition(bool now,bool leaving)
@@ -133,12 +133,12 @@ internal sealed partial class FieldSession
         if ((state & (Report.Active | Report.Down | Report.Head)) != Report.Active ||
             (state & Report.LostArms) == Report.LostArms || p.isHoldingObject || p.isGrabbingObjectAnimation ||
             p.isClimbingLadder || p.inSpecialInteractAnimation || p.inVehicleAnimation) return false;
-        return !patient || (state & (Report.Loss | Report.Leg | Report.Arm)) == 0;
+        return !patient || (state & (Report.Loss | Report.Leg | Report.Arm | Report.Pelvis)) == 0;
     }
 
     private bool ValidPatient(ulong id) => members.TryGetValue(id, out var patient) &&
         (patient.State & (Report.Active | Report.Head)) == Report.Active &&
-        Time.time-patient.Seen<=3.5f && (patient.State & (Report.Loss | Report.Down | Report.Leg)) != 0 && World.Alive(id) && TraumaWorld.CanMove(id);
+        Time.time-patient.Seen<=3.5f && (patient.State & (Report.Loss | Report.Down | Report.Leg | Report.Pelvis)) != 0 && World.Alive(id) && TraumaWorld.CanMove(id);
 
     private void TryLift(ulong sender, Packet request)
     {

@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.25.0")]
+[BepInPlugin(Id, "Lethal Trauma", "0.26.0")]
 public sealed class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -105,7 +105,7 @@ public sealed class Plugin : BaseUnityPlugin
             Instance = this;
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.25.0 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.26.0 loaded.");
         }
         catch (Exception ex)
         {
@@ -257,7 +257,14 @@ public sealed class Plugin : BaseUnityPlugin
         var contact=DamageContext.Current;
         var lossTarget=InjuryRules.Pick(Body,cause,contact,Body.Consecutive(contact.Source,loss,Time.time),lossDamage.Value,random);
         if(lossTarget is Limb limb) RemoveLimb(limb);
-        else Apply(impact, loss);
+        else
+        {
+            Apply(impact,loss);
+            var trauma=RegionalInjuries.FromDamage(cause,fall,contact.Zone,loss);
+            Body.Injure(trauma);
+            if((trauma&Report.Internal)!=0) Notify("Internal bleeding / return to ship");
+            else if(trauma!=0) Notify(RegionalInjuries.Summary(trauma));
+        }
         if (loss >= 40 || (previousHp > 20 && player.health <= 20))
         {
             var reason = cause == CauseOfDeath.Blast ? Blackout.Blast : impact == Impact.Fall ? Blackout.Fall :
@@ -299,6 +306,22 @@ public sealed class Plugin : BaseUnityPlugin
         if(keys[Key.LeftAlt].isPressed && keys[Key.F3].wasPressedThisFrame) atmosphere.Diagnostic=!atmosphere.Diagnostic;
         if (!testMode.Value || StartOfRound.Instance.connectedPlayersAmount != 0) return;
         if(owner!=null && Training.Input(owner,keys,t=>Notify(t))) return;
+        if(keys[Key.LeftAlt].isPressed)
+        {
+            if(keys.f8Key.wasPressedThisFrame) { Body.Life.SyncWater(.2f); return; }
+            Report injury=keys[Key.Digit6].wasPressedThisFrame?Report.Concussion:
+                keys[Key.Digit7].wasPressedThisFrame?Report.Ribs:
+                keys[Key.Digit8].wasPressedThisFrame?Report.Lung:
+                keys[Key.Digit9].wasPressedThisFrame?Report.Pelvis:
+                keys[Key.Digit0].wasPressedThisFrame?Report.Internal:0;
+            if(injury!=0)
+            {
+                bool practice=owner!=null && Training.Aim(owner);
+                (practice?Training.Patient:Body).Injure(injury);
+                Notify((practice?"Training / ":"Self / ")+(injury==Report.Internal?"Internal bleeding":RegionalInjuries.Summary(injury)));
+                return;
+            }
+        }
         if (!keys[Key.LeftAlt].isPressed && keys[Key.F3].wasPressedThisFrame) Native.Toggle();
         if (keys[Key.LeftAlt].isPressed && keys[Key.Digit1].wasPressedThisFrame) RemoveLimb(Limb.LeftLeg);
         else if (keys[Key.LeftAlt].isPressed && keys[Key.Digit2].wasPressedThisFrame) RemoveLimb(Limb.RightLeg);
@@ -395,7 +418,7 @@ public sealed class Plugin : BaseUnityPlugin
         }
         bool breath = life.Tick(Time.deltaTime, !busy && KeyDown(keys, breatheKey.Value),
             !busy && KeyDown(keys, blinkKey.Value), p.isSprinting && Body.CanRun, submerged,
-            autoBreathe.Value || busy, airSeconds.Value, Interval, Body.Legs + Body.Arms, Body.Bleeding);
+            autoBreathe.Value || busy, airSeconds.Value/Body.BreathCost, Interval, Body.Legs + Body.Arms, Body.Bleeding);
         if(breath) { effects.Inhale(p); field.Breathe(); }
         if (before != Blackout.None && !life.Down) Notify("Recovered / " + PanelLayout.Reason(before));
         if (life.Down) Body.Cancel();
@@ -655,7 +678,7 @@ public sealed class Plugin : BaseUnityPlugin
         if (!p.isHoldingObject && Body.Capacity > 0)
         {
             if (TraumaWorld.AimedPart(p) > 0) prompt = "[E] Grab limb";
-            else if (target != null && (report & (Report.Loss | Report.Down | Report.Leg)) != 0 && (report & Report.Head) == 0)
+            else if (target != null && (report & (Report.Loss | Report.Down | Report.Leg | Report.Pelvis)) != 0 && (report & Report.Head) == 0)
                 prompt = "["+liftKey.Value+"] "+(link.Passenger(target.actualClientId,out _)?"Join stretcher":FieldSession.Select(report,p.isCrouching).ToString())+" / " + target.playerUsername + (offer != Care.None ? "   ["+otherKey.Value+"] Treat" : "");
         }
         if (!hold || releaseToContinue) { Body.Cancel(); return; }

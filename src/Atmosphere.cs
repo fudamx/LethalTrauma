@@ -21,7 +21,7 @@ internal sealed class Atmosphere
     readonly List<Material> materials=new();
     int triangles;
     internal bool Diagnostic;
-    internal string Status="LT 0.25.0 | Waiting for player";
+    internal string Status="LT 0.26.0 | Waiting for player";
     Mesh? lower;
     SuitEdges? seams;
     readonly List<Vector3> pose=new();
@@ -96,7 +96,7 @@ internal sealed class Atmosphere
         bool moving=player.moveInputVector.sqrMagnitude>.01f && !life.Down;
         bool sprint=player.isSprinting && body.CanRun && moving;
         float effort=moving?((sprint?0:body.Crawling?24:11)+Mathf.Clamp((player.carryWeight-1)*21,0,24)):0;
-        float injury=body.FeltPain*15+body.Shock*32+body.Bleeding*6+life.Missing*4+Mathf.Clamp((60-player.health)*.25f,0,15);
+        float injury=((body.Regional&Report.Concussion)!=0?14f:0)+body.FeltPain*15+body.Shock*32+body.Bleeding*6+life.Missing*4+Mathf.Clamp((60-player.health)*.25f,0,15);
         if(Time.time>=scan)
         {
             scan=Time.time+.35f; alone=true; threat=0;
@@ -180,12 +180,12 @@ internal sealed class Atmosphere
     {
         var skin=p.thisPlayerModel;var cam=p.gameplayCamera;
         if(skin==null || skin.sharedMesh==null || cam==null)
-        {Status="LT 0.25.0 | No suit or camera";return;}
+        {Status="LT 0.26.0 | No suit or camera";return;}
         if(Native.Third || b.LostLegs==2 || b.Carried || b.Terminal || b.Life.Down ||
            p.isPlayerDead || p.inVehicleAnimation || p.isClimbingLadder)
-        {Status="LT 0.25.0 | Legs hidden by player state";return;}
+        {Status="LT 0.26.0 | Legs hidden by player state";return;}
         if(Vector3.Dot(cam.transform.forward,Vector3.down)<.12f)
-        {Status="LT 0.25.0 | Look down";return;}
+        {Status="LT 0.26.0 | Look down";return;}
         if(lower==null){lower=new Mesh();lower.MarkDynamic();}
         if(indices!=null && lower.subMeshCount>indices.Length) lower.subMeshCount=indices.Length;
         skin.GetSharedMaterials(materials);
@@ -239,7 +239,7 @@ internal sealed class Atmosphere
         for(int i=0;i<indices.Length;i++) lower!.SetTriangles(indices[i],i,false);
         int layer=0;
         while(layer<32 && (cam.cullingMask&(1<<layer))==0) layer++;
-        if(layer==32){Status="LT 0.25.0 | Empty camera mask";return;}
+        if(layer==32){Status="LT 0.26.0 | Empty camera mask";return;}
         var matrix=skin.transform.localToWorldMatrix;
         int draws=0;
         if(!b.Crawling)
@@ -291,7 +291,7 @@ internal sealed class Atmosphere
                     total++;
                     if(v.z>cam.nearClipPlane && v.z<cam.farClipPlane && v.x>=0 && v.x<=1 && v.y>=0 && v.y<=1) inside++;
                 }
-            Status=$"LT 0.25.0 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
+            Status=$"LT 0.26.0 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
         }
     }
 

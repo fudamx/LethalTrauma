@@ -171,7 +171,7 @@ internal static partial class Visor
         line.fontSize=canvas.rect.height*.019f;
         line.color=b.Life.Air<.25f || b.Bleeding>0 ? new Color32(255,73,30,222):new Color32(255,132,48,192);
         var hint=b.Treatment!=Care.None ? "" :
-            message!="" ? message : b.Bleeding>0 ? "Bleeding" : "";
+            message!="" ? message : (b.Regional&Report.Internal)!=0?"Internal bleeding":b.Bleeding>0 ? "Bleeding" : "";
         line.text=$"Air {b.Life.AirGauge} [{inhale}]    Blink {b.Life.EyeCue} [{blink}]\n{b.Life.PulseText}\n{hint}";
         Visible=true;
     }

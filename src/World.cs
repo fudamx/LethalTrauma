@@ -65,7 +65,7 @@ internal static partial class World
             if (q == null || q == p || !q.isPlayerControlled || q.isPlayerDead) continue;
             Report state = link.Read(q.actualClientId);
             if ((state & Report.Active) == 0 || !WithinReach(p.actualClientId, q.actualClientId)) continue;
-            if (rescue && ((state & (Report.Loss | Report.Down | Report.Leg)) == 0 || (state & Report.Head) != 0)) continue;
+            if (rescue && ((state & (Report.Loss | Report.Down | Report.Leg | Report.Pelvis)) == 0 || (state & Report.Head) != 0)) continue;
             var target = q.transform.position + Vector3.up * ((state & (Report.Down | Report.LostLegs | Report.Prone)) != 0 ? .27f : q.isCrouching ? .75f : 1.18f);
             var toward = target - view.position;
             float dot = Vector3.Dot(view.forward, toward.normalized);

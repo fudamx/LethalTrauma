@@ -150,6 +150,10 @@ internal abstract class PanelLayout
         Label(54, 12, 118, 20, health + " HP", Text, true);
         Bars(204,24,314,8,Math.Min(100,Math.Max(0,health))*.01f, health <= 30 ? Danger : Good,32);
         Silhouette(body);
+        if((state&Report.Concussion)!=0) Box(91,94,22,10,Danger);
+        if((state&(Report.Ribs|Report.Lung))!=0) Box(81,132,42,6,Danger);
+        if((state&Report.Internal)!=0) Box(87,169,30,7,Danger);
+        if((state&Report.Pelvis)!=0) Box(84,181,36,7,Danger);
         if(remote)
         {
             int m=body.Reading;
@@ -170,6 +174,12 @@ internal abstract class PanelLayout
         {
             Label(204,250,314,16,ActionName(body.Treatment),Good);
             Box(204,281,(int)(314*body.Progress),4,Good);
+        }
+        else if((state&RegionalInjuries.Mask)!=0)
+        {
+            Label(204,248,314,14,RegionalInjuries.Summary(state),Accent,true);
+            Label(204,273,314,13,(state&Report.Internal)!=0?"Internal bleeding / return to ship":
+                (state&RegionalInjuries.Mask)==Report.Concussion?"Rest / temporary symptoms":"Return to ship for treatment",Danger);
         }
         else
         {
