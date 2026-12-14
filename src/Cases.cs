@@ -131,3 +131,17 @@ internal sealed class Cases
         return lbs;
     }
 }
+
+internal static class StockCode
+{
+    internal static int Encode(MedicalKit? kit,Supply kind)=>kit!=null?4096+kit.Pack():
+        MedicalKit.Accepts(kind)?(int)kind:0;
+    internal static bool Valid(int code)
+    {
+        if(code>=256 && code<=260) return true;
+        if(code<4096) return code>0 && code<=(int)Supply.Monitor;
+        if(code>8191) return false;
+        for(int i=0;i<4;i++) if(((code>>(3*i))&7)>(int)Supply.Monitor) return false;
+        return true;
+    }
+}

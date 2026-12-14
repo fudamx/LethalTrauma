@@ -1,0 +1,424 @@
+using System;
+using System.Collections.Generic;
+using BepInEx.Configuration;
+using GameNetcodeStuff;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.Rendering;
+using Object=UnityEngine.Object;
+
+namespace LethalTrauma;
+
+internal sealed partial class FieldSession
+{
+    partial void ReplayTraces(ulong id)
+    {
+        if(Plugin.Instance!=null) foreach(var trace in Plugin.Instance.trails.Recent()) Reply(id,trace);
+    }
+    partial void ReceiveTrace(Packet p)=>Plugin.Instance?.trails.Receive(p);
+}
+
+public sealed partial class Plugin
+{
+    internal readonly Trails trails=new();
+    ConfigEntry<Key> wipeKey=null!;
+    partial void SetupStains()
+    {
+        wipeKey=Config.Bind("Controls","WipeVisor",Key.H,"Hold to wipe the visor with a free hand.");
+        trails.scale=Config.Bind("Comfort","BloodIntensity",1f,new ConfigDescription("Local stains and fabric damage. Zero hides them.",new AcceptableValueRange<float>(0,1))).Value;
+        trails.scent=Config.Bind("Trauma","BloodScent",true,"Host allows idle Thumpers to investigate fresh blood.").Value;
+    }
+    partial void ClearStains()=>trails.Clear();
+    partial void UpdateStains(PlayerControllerB? player,FieldSession session)
+    {
+        bool wipe=player!=null && !Busy(player) && !grid.Open && !Body.Occupied && !Body.Carried &&
+            KeyDown(Keyboard.current,wipeKey.Value,true) && TraceRules.CanWipe(Body.State(),player.isHoldingObject) &&
+            !player.twoHanded && !player.isClimbingLadder && !player.inSpecialInteractAnimation;
+        trails.Tick(player,Body,session,wipe);
+        if(player!=null && trails.wiping>0 && !Native.Third)
+            rig.Wipe(player,player.isHoldingObject || Body.Lost(Limb.RightArm)!=0,trails.wiping);
+    }
+}
+
+internal sealed class Trails
+{
+    internal float scale=1,glass,wiping;
+    internal bool LocalWear(PlayerControllerB player,out Anatomy damage,out float soil)
+    {
+        damage=default;soil=0;
+        if(scale==0 || !crew.TryGetValue(player,out var w)) return false;
+        damage=w.damage;soil=w.soil;
+        return damage.Any || soil>0;
+    }
+    internal bool scent;
+    sealed class Wear
+    {
+        internal Vector3 last;
+        internal float next,distance,soil,gloves;
+        internal bool left,started;
+        internal int steps;
+        internal Report prior;
+        internal Anatomy damage;
+        internal readonly SuitMarks marks=new();
+    }
+    sealed class Spot
+    {
+        internal Packet packet;
+        internal Print kind;
+        internal Vector3 point,normal;
+        internal Quaternion turn;
+        internal float age,size;
+        internal bool ship,outdoors;
+        internal Vector3 World(Transform deck)=>ship?deck.TransformPoint(point):point;
+    }
+    readonly List<Spot> spots=new();
+    readonly Dictionary<PlayerControllerB,Wear> crew=new();
+    readonly List<PlayerControllerB> gone=new();
+    readonly Dictionary<Print,Mesh> shapes=new();
+    static readonly int[] colors={0x8d1210,0x70110D,0x53150F,0x351B15};
+    float nextScan,nextScent;
+    bool leaving;
+    internal void Clear()
+    {
+        foreach(var shape in shapes.Values) Object.Destroy(shape);
+        shapes.Clear();spots.Clear();crew.Clear();gone.Clear();
+        glass=wiping=nextScan=nextScent=0;
+    }
+
+    // One procedural mesh per print type, shared by every player.
+    internal Mesh Shape(Print type)
+    {
+        if(shapes.TryGetValue(type,out var mesh)) return mesh;
+        var vertices=new List<Vector3>();var indices=new List<int>();
+        void Oval(float x,float z,float w,float h,float noise=0)
+        {
+            int start=vertices.Count;
+            vertices.Add(new Vector3(x,0,z));
+            for(int i=0;i<16;i++)
+            {
+                float a=i*Mathf.PI/8, r=1+noise*Mathf.Sin(7*a+.7f);
+                vertices.Add(new Vector3(x+w*r*Mathf.Sin(a),0,z+h*r*Mathf.Cos(a)));
+                indices.Add(start);indices.Add(start+1+i);indices.Add(start+1+(i+1)%16);
+            }
+        }
+        switch(type)
+        {
+            case Print.Palm:
+                Oval(0,-.024f,.046f,.049f,.12f);
+                for(int i=0;i<4;i++) Oval((i-1.5f)*.023f,.048f,.0095f,.045f-.006f*Math.Abs(i-1),.1f);
+                Oval(.052f,.004f,.013f,.028f);break;
+            case Print.Boot:
+                Oval(0,-.073f,.044f,.04f,.08f);
+                for(int i=0;i<5;i++) Oval(0,.01f+i*.022f,.049f-.002f*i,.009f,.12f);
+                break;
+            case Print.Tear:
+                // Raised, uneven cloth lips on either side of the slit.
+                for(int i=0;i<=10;i++)
+                {
+                    float z=(i-5)*.009f,x=.004f*Mathf.Sin(i*2.7f);
+                    float width=.002f+.011f*Mathf.Sin(i*Mathf.PI/10);
+                    vertices.Add(new Vector3(x-width,.003f*(i%2),z));
+                    vertices.Add(new Vector3(x,-.001f,z));
+                    vertices.Add(new Vector3(x+width,.003f*((i+1)%2),z));
+                    if(i==0) continue;
+                    for(int j=0;j<2;j++)
+                    {
+                        int a=(i-1)*3+j;
+                        indices.AddRange(new[]{a,a+3,a+1,a+1,a+3,a+4});
+                    }
+                }
+                break;
+            default:
+                Oval(0,0,.048f,.055f,.26f);
+                for(int i=0;i<7;i++) Oval(.069f*Mathf.Cos(i*4),.072f*Mathf.Sin(i*4),.004f+i*.0008f,.006f);
+                break;
+        }
+        mesh=new Mesh {name="LT "+type};
+        mesh.SetVertices(vertices);mesh.SetTriangles(indices,0);mesh.RecalculateNormals();
+        return shapes[type]=mesh;
+    }
+    internal void Draw(Print type,Vector3 position,Quaternion rotation,float size,int tint,int layer=0,Camera? camera=null)
+    {
+        if(scale<=0 || size<=0) return;
+        var material=World.Surface(tint);
+        if(material!=null) Graphics.DrawMesh(Shape(type),Matrix4x4.TRS(position,rotation,Vector3.one*(size*Mathf.Sqrt(scale))),
+            material,layer,camera,0,null,ShadowCastingMode.Off,false);
+    }
+    internal IEnumerable<Packet> Recent()
+    {
+        for(int i=Math.Max(0,spots.Count-48);i<spots.Count;i++)
+        {
+            var packet=spots[i].packet;
+            packet.Peer=(ulong)(spots[i].age*100);
+            yield return packet;
+        }
+    }
+    internal void Receive(Packet p)
+    {
+        if(p.Data<0 || p.Data>(int)Print.Boot || StartOfRound.Instance==null) return;
+        var deck=StartOfRound.Instance.elevatorTransform;
+        bool ship=(p.Stock&1)!=0;
+        var at=ship?deck.TransformPoint(p.Point):p.Point;
+        if(!Physics.Raycast(at+Vector3.up*.4f,Vector3.down,out var hit,1.15f,
+            StartOfRound.Instance.collidersAndRoomMaskAndDefault & ~(1<<2),QueryTriggerInteraction.Ignore) || hit.normal.y<.46f) return;
+        if(spots.Count>=TraceRules.Limit) spots.RemoveAt(0);
+        var normal=ship?deck.InverseTransformDirection(hit.normal):hit.normal;
+        spots.Add(new Spot{packet=p,age=p.Peer*.01f,point=ship?deck.InverseTransformPoint(hit.point):hit.point,
+            normal=normal,ship=ship,outdoors=(p.Stock&2)!=0,kind=(Print)p.Data,
+            turn=Quaternion.FromToRotation(Vector3.up,normal)*Quaternion.Euler(0,p.Arg,0),
+            size=p.Data==(int)Print.Pool?2.3f:p.Data==(int)Print.Drop?.52f:1});
+    }
+    static void PrintAt(PlayerControllerB p,FieldSession link,Print type,Vector3 offset)
+    {
+        var deck=StartOfRound.Instance.elevatorTransform;
+        bool ship=p.isInHangarShipRoom || p.isInElevator;
+        var pos=p.transform.position+offset;
+        var forward=ship?deck.InverseTransformDirection(p.transform.forward):p.transform.forward;
+        link.EmitTrace(new Packet {Op=Op.Trace,Actor=p.actualClientId,Point=ship?deck.InverseTransformPoint(pos):pos,
+            Data=(int)type,Stock=ship?1:p.isInsideFactory?0:2,Arg=Mathf.RoundToInt(Mathf.Atan2(forward.x,forward.z)*Mathf.Rad2Deg)});
+    }
+    void Sense(Transform deck)
+    {
+        if(!scent || spots.Count==0 || Time.time<nextScent) return;
+        nextScent=Time.time+4;
+        var enemies=RoundManager.Instance?.SpawnedEnemies;
+        if(enemies==null) return;
+        foreach(var enemy in enemies)
+        {
+            if(enemy is not CrawlerAI || enemy.isEnemyDead || !enemy.IsOwner || enemy.currentBehaviourStateIndex!=0 ||
+                enemy.agent==null || !enemy.agent.isOnNavMesh) continue;
+            for(int i=spots.Count-1;i>=0;i--)
+            {
+                var s=spots[i];
+                if(s.ship || s.outdoors!=enemy.isOutside || !TraceRules.Fresh(s.age,s.kind)) continue;
+                var point=s.World(deck);
+                if((point-enemy.transform.position).sqrMagnitude>64) continue;
+                if(enemy.SetDestinationToPosition(point,true)) break;
+            }
+        }
+    }
+    void Track(PlayerControllerB p,Wear w,Report state,FieldSession link,bool wet,bool rain,bool local)
+    {
+        var deck=StartOfRound.Instance.elevatorTransform;
+        var pos=p.isInElevator || p.isInHangarShipRoom?deck.InverseTransformPoint(p.transform.position):p.transform.position;
+        float d=w.started?Vector3.Distance(w.last,pos):0;
+        w.started=true;w.last=pos;
+        if(d>2){w.distance=0;d=0;}
+        bool bleed=(state&Report.Blood)!=0;
+        bool crawl=TraceRules.Crawl(state);
+        if(bleed && ((w.prior&Report.Blood)==0 || (state&~w.prior&Report.Loss)!=0))
+        {
+            w.soil=Mathf.Max(w.soil,.5f);
+            if((state&Report.LostLegs)!=0) w.damage.Record(Site.Pelvis,Lesion.Fracture);
+            if((state&Report.LostArms)!=0) w.damage.Record(Site.Chest,Lesion.Fracture);
+            if(local) glass=Mathf.Min(1,glass+((state&Report.Heavy)!=0?.8f:.35f));
+        }
+        w.prior=state;
+        float dt=Time.deltaTime;
+        w.soil=TraceRules.Soil(w.soil,dt,wet,bleed,rain);
+        w.gloves=TraceRules.Soil(w.gloves,dt,wet,bleed && (crawl || (state&Report.Treating)!=0),rain);
+        if(wet){w.steps=0;if(local) glass=Mathf.Max(0,glass-dt*.6f);return;}
+        if(!link.HostTraces) return;
+        bool carried=link.Passenger(p.actualClientId,out _);
+        if(bleed && Time.time>=w.next)
+        {
+            bool moving=d>.0005f || carried;
+            w.next=Time.time+TraceRules.Interval(state,moving);
+            PrintAt(p,link,moving?Print.Drop:Print.Pool,p.transform.right*(w.left?.045f:-.045f));
+        }
+        if(carried || (state&(Report.Down|Report.Head))!=0 || !p.isInHangarShipRoom && p.thisController!=null && p.IsOwner && !p.thisController.isGrounded) return;
+        w.distance+=d;
+        if(w.distance<(crawl?.36f:.55f)) return;
+        w.distance=0;w.left=!w.left;
+        for(int i=spots.Count-1;i>=0;i--)
+        {
+            var s=spots[i];
+            if(!TraceRules.Fresh(s.age,s.kind) || (p.transform.position-s.World(deck)).sqrMagnitude>.16f) continue;
+            if(crawl) w.gloves=1; else w.steps=4;
+            break;
+        }
+        if(crawl && w.gloves>.12f && (state&Report.LostArms)!=Report.LostArms)
+        {
+            if(!TraceRules.HasHand(state,w.left)) w.left=!w.left;
+            PrintAt(p,link,Print.Palm,p.transform.forward*.52f+p.transform.right*(w.left?-.25f:.25f));
+            w.gloves=Mathf.Max(0,w.gloves-.13f);
+        }
+        else if(!crawl && w.steps>0)
+        {
+            w.steps--;
+            PrintAt(p,link,Print.Boot,p.transform.right*(w.left?-.105f:.105f));
+        }
+    }
+    internal void Tick(PlayerControllerB? owner,TraumaState body,FieldSession link,bool wipe)
+    {
+        var round=StartOfRound.Instance;
+        if(round==null) return;
+        if(round.shipIsLeaving)
+        {
+            if(!leaving) Clear();
+            leaving=true;return;
+        }
+        leaving=false;
+        var deck=round.elevatorTransform;
+        if(deck==null || round.allPlayerScripts==null) return;
+        bool rain=round.currentLevel?.currentWeather is LevelWeatherType.Rainy or LevelWeatherType.Stormy;
+        for(int i=spots.Count-1;i>=0;i--)
+        {
+            var s=spots[i];
+            s.age=TraceRules.Age(s.age,Time.deltaTime,s.outdoors,rain);
+            if(s.age>=100){spots.RemoveAt(i);continue;}
+            var rot=s.ship?deck.rotation*s.turn:s.turn;
+            Draw(s.kind,s.World(deck)+rot*Vector3.up*.005f,rot,s.size*Mathf.Clamp01((100-s.age)/18),colors[TraceRules.Dry(s.age)]);
+        }
+        if(link.HostTraces) Sense(deck);
+        if(Time.time>=nextScan)
+        {
+            nextScan=Time.time+1;
+            foreach(var pair in crew) if(pair.Key==null || pair.Key.isPlayerDead || !pair.Key.isPlayerControlled) gone.Add(pair.Key!);
+            foreach(var old in gone) crew.Remove(old);
+            gone.Clear();
+        }
+        if(owner==null) glass=wiping=0;
+        foreach(var p in round.allPlayerScripts)
+        {
+            if(p==null || p.isPlayerDead || !p.isPlayerControlled || p.thisPlayerModel==null) continue;
+            bool self=p==owner;
+            var state=self?body.State():link.Read(p.actualClientId);
+            if((state&Report.Active)==0) continue;
+            if(!crew.TryGetValue(p,out var w)) crew[p]=w=new Wear();
+            var chart=self?body.Details:link.Details(p.actualClientId);
+            if((state&Report.Injured)==0 && (w.prior&Report.Injured)!=0 && !chart.Any)
+                w.damage=default;
+            bool outside=!p.isInsideFactory && !p.isInHangarShipRoom && !p.isInElevator;
+            Track(p,w,state,link,p.isUnderwater,rain && outside,self);
+            if(self)
+            {
+                if(wipe && glass>0)
+                {
+                    wiping=Mathf.Min(1,wiping+Time.deltaTime*1.35f);
+                    if(wiping>=1){glass=wiping=0;w.gloves=1;}
+                }
+                else wiping=0;
+            }
+            if(scale<=0 || (state&Report.Head)!=0) continue;
+            for(int i=0;i<(int)Site.None;i++) w.damage.Record((Site)i,chart[(Site)i]);
+            if((state&Report.Down)!=0) continue;
+            if(!w.damage.Any && w.soil==0 && w.gloves==0) continue;
+            w.marks.Draw(this,p,state,w.damage,w.soil,w.gloves,self && !Native.Third);
+        }
+    }
+}
+
+// Capture contact points on the posed suit once, then follow their closest joint.
+// The first-person sleeve rig has independent bones and may lack readable weights.
+internal sealed class SuitMarks
+{
+    readonly struct Anchor
+    {
+        internal readonly Transform joint;
+        readonly Vector3 pos;
+        readonly Quaternion rot;
+        internal Anchor(Transform bone,Vector3 point,Vector3 normal)
+        {
+            joint=bone;pos=bone.InverseTransformPoint(point);
+            rot=Quaternion.Inverse(bone.rotation)*Quaternion.FromToRotation(Vector3.up,normal);
+        }
+        internal void Paint(Trails t,Print type,float size,int color,int layer,Camera? camera,float lift)
+        {
+            if(joint==null) return;
+            var turn=joint.rotation*rot;
+            t.Draw(type,joint.TransformPoint(pos)+turn*Vector3.up*lift,turn,size,color,layer,camera);
+        }
+    }
+    readonly Anchor[] anchors=new Anchor[(int)Site.None];
+    Mesh? source;
+    bool sleeves;
+    void Bind(PlayerControllerB player,SkinnedMeshRenderer skin,bool arms)
+    {
+        source=skin.sharedMesh;sleeves=arms;
+        Array.Clear(anchors,0,anchors.Length);
+        var bones=skin.bones;
+        var mesh=new Mesh();
+        try
+        {
+            Rig.Bake(skin,mesh);
+            var vertices=mesh.vertices;
+            var normals=mesh.normals;
+            var segments=Rig.Classify(skin,player.playerBodyAnimator,vertices);
+            var weights=source.isReadable?source.boneWeights:null;
+            var best=new float[anchors.Length];
+            for(int i=0;i<best.Length;i++) best[i]=float.MaxValue;
+            var matrix=skin.transform.localToWorldMatrix;
+            var normalMatrix=matrix.inverse.transpose;
+            var basis=player.transform;
+            var names=Array.ConvertAll(bones,b=>b==null?"":b.name.ToLowerInvariant());
+            for(int i=0;i<vertices.Length && i<normals.Length;i++)
+            {
+                var point=matrix.MultiplyPoint3x4(vertices[i]);
+                int k=-1;
+                if(weights!=null && weights.Length==vertices.Length) k=weights[i].boneIndex0;
+                else
+                {
+                    float min=float.MaxValue;
+                    for(int j=0;j<bones.Length;j++) if(bones[j]!=null)
+                    {
+                        float distance=(point-bones[j].position).sqrMagnitude;
+                        if(distance<min){k=j;min=distance;}
+                    }
+                }
+                if((uint)k>=(uint)bones.Length || bones[k]==null) continue;
+                var normal=normalMatrix.MultiplyVector(normals[i]).normalized;
+                if(normal.sqrMagnitude<.9f) continue;
+                var local=basis.InverseTransformPoint(point);
+                var name=names[k];
+                Site site;
+                if(segments[i]==Report.Head) site=Site.Head;
+                else if(segments[i]==0)
+                {
+                    if(arms) continue;
+                    site=local.y<.95f?Site.Pelvis:local.y<1.17f?Site.Abdomen:local.y<1.47f?Site.Chest:Site.Neck;
+                }
+                else
+                {
+                    var limb=segments[i] switch {Report.LostLeftLeg=>Limb.LeftLeg,Report.LostRightLeg=>Limb.RightLeg,
+                        Report.LostLeftArm=>Limb.LeftArm,_=>Limb.RightArm};
+                    int part=name.Contains("hand") || name.Contains("finger") || name.Contains("foot") || name.Contains("toe")?2:
+                        name.Contains("lower") || name.Contains("forearm") || name.Contains("shin")?1:0;
+                    site=Anatomy.Part(limb,part);
+                }
+                var facing=arms && player.gameplayCamera!=null?(player.gameplayCamera.transform.position-point).normalized:basis.forward;
+                float score=1-Vector3.Dot(normal,facing)+.65f*(point-bones[k].position).sqrMagnitude;
+                if(score>=best[(int)site]) continue;
+                best[(int)site]=score;
+                anchors[(int)site]=new Anchor(bones[k],point,normal);
+            }
+        }
+        finally { Object.Destroy(mesh); }
+    }
+
+    internal void Draw(Trails t,PlayerControllerB p,Report state,Anatomy damage,float soil,float gloves,bool first)
+    {
+        var skin=first?p.thisPlayerModelArms:p.thisPlayerModel;
+        if(skin==null || skin.sharedMesh==null) return;
+        if(source!=skin.sharedMesh || sleeves!=first) Bind(p,skin,first);
+        var camera=first?p.gameplayCamera:null;
+        int layer=first?skin.gameObject.layer:0;
+        for(int i=0;i<anchors.Length;i++)
+        {
+            var site=(Site)i;
+            if(i<12 && (state&TraumaState.Flag((Limb)(i/3)))!=0) continue;
+            var lesion=damage[site];
+            bool glove=site==Site.LeftHand || site==Site.RightHand;
+            bool spill=site==Site.Abdomen && !damage.Any;
+            if(lesion==0 && !glove && !spill) continue;
+            var anchor=anchors[(int)(site switch{Site.Eye or Site.Ear=>Site.Head,Site.Lung=>Site.Chest,_=>site})];
+            float stain=glove?Mathf.Max(gloves,soil*.6f):soil;
+            if(stain>.03f) anchor.Paint(t,Print.Drop,(glove?.52f:.95f)*Mathf.Sqrt(stain),0x6B100E,layer,camera,.004f);
+            if(lesion!=0)
+            {
+                anchor.Paint(t,Print.Tear,.45f+.13f*(int)lesion,0x9E7354,layer,camera,.006f);
+                if(lesion>=Lesion.Fracture) anchor.Paint(t,Print.Tear,.75f,0x241815,layer,camera,.008f);
+            }
+        }
+    }
+}

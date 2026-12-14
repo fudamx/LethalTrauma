@@ -6,7 +6,26 @@ namespace LethalTrauma;
 internal static partial class Visor
 {
     static TextMeshProUGUI? line;
-    static Texture2D? mist,scratches;
+    static Texture2D? mist,scratches,spatter;
+    static Texture2D Spatter()
+    {
+        const int w=512,h=288;
+        var tex=new Texture2D(w,h,TextureFormat.RGBA32,false);
+        var pixels=new Color32[w*h];
+        var rng=new System.Random(271);
+        for(int i=0;i<125;i++)
+        {
+            int x=rng.Next(w),y=rng.Next(h),radius=i<15?rng.Next(5,15):rng.Next(1,4);
+            if(System.Math.Abs(x-w/2)<74 && System.Math.Abs(y-h/2)<58) continue;
+            for(int v=-radius*2;v<=radius;v++) for(int u=-radius;u<=radius;u++)
+            {
+                if((uint)(x+u)>=w || (uint)(y+v)>=h) continue;
+                float d=(u*u+v*v*(v<0?.45f:1f))/(radius*radius);
+                if(d<1) pixels[(y+v)*w+x+u]=new Color32(101,12,8,(byte)(200-95*d));
+            }
+        }
+        tex.SetPixels32(pixels);tex.Apply(false,true);return tex;
+    }
     static Transform? wrist;
     static SkinnedMeshRenderer? armMesh;
     static int side=-1;
@@ -51,6 +70,18 @@ internal static partial class Visor
         var rect=new Rect(0,0,Screen.width,Screen.height);
         try
         {
+            var trail=Plugin.Instance?.trails;
+            if(trail!=null && trail.glass*trail.scale>.01f)
+            {
+                if(spatter==null) spatter=Spatter();
+                GUI.color=new Color(1,1,1,trail.glass*trail.scale);
+                float left=trail.wiping;
+                if((b.State()&Report.LostRightArm)==0 && GameNetworkManager.Instance.localPlayerController?.isHoldingObject!=true)
+                    left=0;
+                float width=1-trail.wiping;
+                GUI.DrawTextureWithTexCoords(new Rect(left*Screen.width,0,width*Screen.width,Screen.height),
+                    spatter,new Rect(left,0,width,1));
+            }
             if(b.Life.Fog>.015f)
             {
                 if(mist==null) mist=Overlay(false);
@@ -116,6 +147,7 @@ internal static partial class Visor
     {
         Hide();
         EndMenu();
+        if(spatter!=null) Object.Destroy(spatter);
         if(mist!=null) Object.Destroy(mist);
         if(scratches!=null) Object.Destroy(scratches);
         if(readout!=null) Object.Destroy(readout.gameObject);

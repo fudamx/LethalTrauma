@@ -22,6 +22,8 @@ foreach (Match loop in Regex.Matches(source, @"foreach \(var name in new\[\] \{(
 hooks.Add(("Terminal","Start"));
 hooks.Add(("Terminal","SetItemSales"));
 hooks.Add(("ItemDropship","OpenShipDoorsOnServer"));
+hooks.Add(("GameNetworkManager","SaveItemsInShip"));
+hooks.Add(("StartOfRound","LoadShipGrabbableItems"));
 int errors = 0;
 void Check(bool valid, string description)
 {
@@ -31,7 +33,7 @@ void Check(bool valid, string description)
 
 const string player = "PlayerControllerB", coil = "SpringManAI", bag = "BeltBagItem", grab = "GrabbableObject";
 var methods = new Dictionary<(string type, string name), MethodDefinition>();
-Check(hooks.Count == 40, $"unique game methods targeted by this release: {hooks.Count}");
+Check(hooks.Count == 42, $"unique game methods targeted by this release: {hooks.Count}");
 foreach (var key in hooks.OrderBy(h => h.type).ThenBy(h => h.name))
 {
     var hits = game.Types.Where(t => t.Name == key.type).SelectMany(t => t.Methods)
@@ -53,6 +55,15 @@ foreach(Match m in Regex.Matches(contacts,@"(?<="")\w+(?:\.\w+)?(?="")"))
     if(hits.Length==1) methods[(type,name)]=hits[0];
 }
 if (errors > 0) return 1;
+var saving=methods[("GameNetworkManager","SaveItemsInShip")].Body.Instructions;
+Check(saving.Count(i=>i.Operand is MethodReference m && m.Name=="get_transform" &&
+    i.Previous.OpCode==OpCodes.Ldelem_Ref && i.Next.Operand is MethodReference pos && pos.Name=="get_position")==1,
+    "one cargo capture per stored position");
+var loading=methods[("StartOfRound","LoadShipGrabbableItems")].Body.Instructions;
+Check(loading.Select((op,i)=>(op,i)).Count(x=>x.i>=6 && x.op.Operand is GenericInstanceMethod m &&
+    m.Name=="GetComponent" && m.GenericArguments[0].Name=="GrabbableObject" &&
+    loading[x.i-5].OpCode==OpCodes.Ldelem_Any && loading[x.i-6].OpCode==OpCodes.Ldloc_S)==1,
+    "restored grabbable uses the saved position index");
 var delivery=methods[("ItemDropship","OpenShipDoorsOnServer")].Body.Instructions;
 var prefab=delivery.FirstOrDefault(x=>x.Operand is FieldReference f && f.Name=="spawnPrefab");
 var spawn=delivery.FirstOrDefault(x=>x.Operand is MethodReference m && m.Name=="Spawn" && m.DeclaringType.Name=="NetworkObject");

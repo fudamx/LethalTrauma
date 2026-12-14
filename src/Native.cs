@@ -7,7 +7,7 @@ using Object=UnityEngine.Object;
 
 namespace LethalTrauma;
 
-internal static class Native
+internal static partial class Native
 {
     private sealed class Entry
     {
@@ -25,7 +25,7 @@ internal static class Native
         internal Vector3 launch,landing,previousDeck;
         internal Quaternion initial,rest;
         internal float start, next;
-        internal Item? item;
+        internal Item? item,original;
     }
     private static readonly Dictionary<ulong,Entry> table=new();
     private static readonly List<ulong> dead=new();
@@ -170,6 +170,7 @@ internal static class Native
         }
         var item=Object.Instantiate(g.itemProperties);
         e.item=item;
+        e.original=g.itemProperties;
         item.itemName=e.part?PanelLayout.Name((Limb)p.Data):MedicalKit.Name((Supply)p.Data);
         if(!e.part) item.itemIcon=SupplyImages.Get((Supply)p.Data);
         item.weight=1f+(e.part?5f:MedicalKit.BasePounds((Supply)p.Data))/105f;

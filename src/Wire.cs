@@ -7,7 +7,7 @@ namespace LethalTrauma;
 
 internal sealed class Wire
 {
-    private const string Channel = "lt.survival.lethaltrauma/v9";
+    private const string Channel = "lt.survival.lethaltrauma/v10";
     // One operation, two client IDs, an object ID, three int fields, one Vector3 and two packed anatomy words.
     private const int Bytes = 4 + 24 + 12 + 12 + 16;
     private readonly NetworkManager? net = NetworkManager.Singleton;

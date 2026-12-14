@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace LethalTrauma;
 
-internal enum Op { Status, Begin, Complete, Drop, Pickup, Inventory, Treated, Spawn, Taken, Rejected, Convert, Move, Part, Lift, Release, CarryState, Motion, Inhale }
+internal enum Op { Status, Begin, Complete, Drop, Pickup, Inventory, Treated, Spawn, Taken, Rejected, Convert, Move, Part, Lift, Release, CarryState, Motion, Inhale, Trace }
 internal struct Packet
 {
     internal Anatomy Detail;
@@ -202,6 +202,7 @@ internal sealed partial class FieldSession
             entry.State &= ~entry.Awaiting;
             if (fresh)
             {
+                if(sender!=Id) ReplayTraces(sender);
                 SendTransfers(sender);
                 foreach (var kit in CasesByItem.Live()) Reply(sender, Snapshot(kit));
                 foreach (var existing in drops.Values)
@@ -351,8 +352,14 @@ internal sealed partial class FieldSession
         World.Remove(number);
     }
 
+    partial void ReplayTraces(ulong id);
+    partial void ReceiveTrace(Packet p);
+    internal bool HostTraces=>wire.Server;
+    internal void EmitTrace(Packet p) { if(wire.Server) Announce(p); }
+
     private void Client(Packet p)
     {
+        if(p.Op==Op.Trace){ ReceiveTrace(p); return; }
         if(p.Op==Op.Inhale)
         {
             var source=World.Player(p.Actor);

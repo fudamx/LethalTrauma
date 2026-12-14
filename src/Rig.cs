@@ -795,6 +795,34 @@ internal sealed class Rig
         }
     }
 
+    Transform? wipingHand;
+    SkinnedMeshRenderer? wipingRig;
+    bool wipeLeft;
+    internal void Wipe(PlayerControllerB player,bool left,float phase)
+    {
+        bool local=!Native.Third;
+        var skin=local?player.thisPlayerModelArms:player.thisPlayerModel;
+        if(skin==null || player.gameplayCamera==null) return;
+        if(wipingRig!=skin || wipingHand==null || left!=wipeLeft)
+        {
+            wipingRig=skin;wipeLeft=left;wipingHand=null;
+            foreach(var bone in skin.bones)
+            {
+                if(bone==null) continue;
+                string name=bone.name.ToLowerInvariant().Replace("mixamorig:","").Replace("_","").Replace(".","");
+                if(name==(left?"handl":"handr") || name==(left?"lefthand":"righthand"))
+                {wipingHand=bone;break;}
+            }
+        }
+        var hand=wipingHand;
+        if(hand==null || hand.parent==null || hand.parent.parent==null) return;
+        var frame=player.gameplayCamera.transform;
+        var side=frame.right*(left?-1:1);
+        var target=frame.position+frame.forward*.24f+side*(.21f-.42f*phase)-frame.up*.065f;
+        Reach(hand.parent.parent,hand.parent,hand,Vector3.Lerp(hand.position,target,
+            Mathf.Clamp01(5*Mathf.Min(phase,1-phase))),side-frame.up);
+    }
+
     void HeldPose(PlayerControllerB p,bool local,Report lost)
     {
         var item=Cases.Held(p);
@@ -947,6 +975,13 @@ internal sealed class Rig
                 var thigh=m.legs[3*i]=root.Find("thigh"+suffix);
                 var shin=m.legs[3*i+1]=thigh==null?null:thigh.Find("shin"+suffix);
                 m.legs[3*i+2]=shin==null?null:shin.Find("foot"+suffix);
+                if(m.legs[3*i+2]==null && p.playerBodyAnimator!=null && p.playerBodyAnimator.isHuman)
+                {
+                    var animator=p.playerBodyAnimator;
+                    m.legs[3*i]=animator.GetBoneTransform(i==0?HumanBodyBones.LeftUpperLeg:HumanBodyBones.RightUpperLeg);
+                    m.legs[3*i+1]=animator.GetBoneTransform(i==0?HumanBodyBones.LeftLowerLeg:HumanBodyBones.RightLowerLeg);
+                    m.legs[3*i+2]=animator.GetBoneTransform(i==0?HumanBodyBones.LeftFoot:HumanBodyBones.RightFoot);
+                }
             }
             m.root=root;
         }

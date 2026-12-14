@@ -25,7 +25,7 @@ internal sealed class Atmosphere
     float nextDiagnostic;
     internal string Performance=>frames.Summary;
     internal bool Diagnostic;
-    internal string Status="LT 0.26.9 | Waiting for player";
+    internal string Status="LT 0.27.0 | Waiting for player";
     Mesh? lower;
     SuitEdges? seams;
     readonly List<Vector3> pose=new();
@@ -206,16 +206,38 @@ internal sealed class Atmosphere
         Object.Destroy(go,clip.length/audio.pitch+.1f);
     }
 
+    readonly int[] suitPoints=new int[(int)Site.None];
+    readonly float[] quality=new float[(int)Site.None];
+    void SelectPoints(Report[] mask,Vector3[] vertices,Transform skin,Transform basis)
+    {
+        ArrayFill();
+        var local=basis.worldToLocalMatrix*skin.localToWorldMatrix;
+        foreach(int j in used)
+        {
+            var v=local.MultiplyPoint3x4(vertices[j]);
+            bool leg=(mask[j]&Report.LostLegs)!=0;
+            Site site=leg?Anatomy.Part(mask[j]==Report.LostLeftLeg?Limb.LeftLeg:Limb.RightLeg,
+                v.y<.18f?2:v.y<.52f?1:0):v.y<.95f?Site.Pelvis:v.y<1.17f?Site.Abdomen:Site.Chest;
+            float y=leg?((int)site%3==0?.7f:(int)site%3==1?.34f:.12f):site==Site.Pelvis?.87f:site==Site.Abdomen?1.06f:1.24f;
+            float score=v.z-Mathf.Abs(v.y-y)-.5f*Mathf.Abs(Mathf.Abs(v.x)-(leg?.13f:.06f));
+            if(score>quality[(int)site]) {quality[(int)site]=score;suitPoints[(int)site]=j;}
+        }
+        void ArrayFill()
+        {
+            for(int i=0;i<suitPoints.Length;i++){suitPoints[i]=-1;quality[i]=float.NegativeInfinity;}
+        }
+    }
+
     void Legs(PlayerControllerB p,TraumaState b)
     {
         var skin=p.thisPlayerModel;var cam=p.gameplayCamera;
         if(skin==null || skin.sharedMesh==null || cam==null)
-        {Status="LT 0.26.9 | No suit or camera";return;}
+        {Status="LT 0.27.0 | No suit or camera";return;}
         if(Native.Third || b.LostLegs==2 || b.Carried || b.Terminal || b.Life.Down ||
            p.isPlayerDead || p.inVehicleAnimation || p.isClimbingLadder)
-        {Status="LT 0.26.9 | Legs hidden by player state";return;}
+        {Status="LT 0.27.0 | Legs hidden by player state";return;}
         if(Vector3.Dot(cam.transform.forward,Vector3.down)<.12f)
-        {Status="LT 0.26.9 | Look down";return;}
+        {Status="LT 0.27.0 | Look down";return;}
         if(lower==null){lower=new Mesh();lower.MarkDynamic();}
         if(indices!=null && lower.subMeshCount>indices.Length) lower.subMeshCount=indices.Length;
         skin.GetSharedMaterials(materials);
@@ -268,6 +290,7 @@ internal sealed class Atmosphere
                 Debug.Log($"[LT legs] {skin.name} triangles={count} missing={lost} camera={cam.cullingMask}");
                 triangles=count;
                 GeometryIndex.Collect(indices,visible,used);
+                SelectPoints(mask,baked,skin.transform,p.transform);
                 seams=lost==0?null:new SuitEdges(lower.vertices,indices);
                 if(count>0) break;
             }
@@ -276,7 +299,7 @@ internal sealed class Atmosphere
         for(int i=0;i<indices.Length;i++) lower!.SetTriangles(indices[i],i,false);
         int layer=0;
         while(layer<32 && (cam.cullingMask&(1<<layer))==0) layer++;
-        if(layer==32){Status="LT 0.26.9 | Empty camera mask";return;}
+        if(layer==32){Status="LT 0.27.0 | Empty camera mask";return;}
         var matrix=skin.transform.localToWorldMatrix;
         int draws=0;
         if(!b.Crawling)
@@ -309,7 +332,7 @@ internal sealed class Atmosphere
             lower.SetVertices(pose);
             lower.RecalculateBounds();
         }
-        else if(seams!=null && seams.Count>0)
+        if(seams!=null && seams.Count>0)
         {
             lower.GetVertices(pose);
             seams.Close(pose);
@@ -326,6 +349,24 @@ internal sealed class Atmosphere
             Graphics.DrawMesh(lower,matrix,material,layer,cam,i,null,ShadowCastingMode.Off,true);
             draws++;
         }
+        var trails=Plugin.Instance?.trails;
+        if(trails!=null && trails.LocalWear(p,out var chart,out float soil))
+        {
+            lower.GetVertices(pose);
+            for(int i=0;i<suitPoints.Length;i++)
+            {
+                int j=suitPoints[i];
+                if((uint)j>=(uint)pose.Count) continue;
+                var site=(Site)i;
+                var grade=chart[site];
+                if(grade==0 && (chart.Any || site!=Site.Abdomen)) continue;
+                var pt=matrix.MultiplyPoint3x4(pose[j]);
+                var n=(cam.transform.position-pt).normalized;
+                var rot=Quaternion.FromToRotation(Vector3.up,n);
+                if(soil>.03f) trails.Draw(Print.Drop,pt+n*.006f,rot,.88f*Mathf.Sqrt(soil),0x6B100E,layer,cam);
+                if(grade!=0) trails.Draw(Print.Tear,pt+n*.01f,rot,.52f+.12f*(int)grade,0x331A13,layer,cam);
+            }
+        }
         if(Diagnostic && Time.unscaledTime>=nextDiagnostic)
         {
             nextDiagnostic=Time.unscaledTime+.25f;
@@ -339,7 +380,7 @@ internal sealed class Atmosphere
                     total++;
                     if(v.z>cam.nearClipPlane && v.z<cam.farClipPlane && v.x>=0 && v.x<=1 && v.y>=0 && v.y<=1) inside++;
                 }
-            Status=$"LT 0.26.9 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
+            Status=$"LT 0.27.0 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
         }
     }
 

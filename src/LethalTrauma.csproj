@@ -3,7 +3,7 @@
     <TargetFramework>netstandard2.1</TargetFramework>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
-    <Version>0.26.9</Version>
+    <Version>0.27.0</Version>
     <NuGetLockFilePath Condition="'$(ManagedDir)' != ''">$(MSBuildProjectDirectory)/obj/local.packages.lock.json</NuGetLockFilePath>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
@@ -14,7 +14,7 @@
   </ItemGroup>
   <ItemGroup Condition="'$(ManagedDir)' != ''">
     <!-- Local game references are never distributed with the plugin. -->
-    <Reference Include="$(ManagedDir)/Assembly-CSharp.dll;$(ManagedDir)/Unity.RenderPipelines*.dll;$(ManagedDir)/UnityEngine*.dll;$(ManagedDir)/Unity.InputSystem.dll;$(ManagedDir)/Unity.Netcode.Runtime.dll;$(ManagedDir)/Unity.Collections.dll;$(ManagedDir)/Unity.TextMeshPro.dll">
+    <Reference Include="$(ManagedDir)/Assembly-CSharp.dll;$(ManagedDir)/Assembly-CSharp-firstpass.dll;$(ManagedDir)/Unity.RenderPipelines*.dll;$(ManagedDir)/UnityEngine*.dll;$(ManagedDir)/Unity.InputSystem.dll;$(ManagedDir)/Unity.Netcode.Runtime.dll;$(ManagedDir)/Unity.Collections.dll;$(ManagedDir)/Unity.TextMeshPro.dll">
       <Private>false</Private>
     </Reference>
   </ItemGroup>

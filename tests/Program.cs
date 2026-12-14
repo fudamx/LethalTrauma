@@ -53,6 +53,39 @@ Check(BoneNames.CanMaskSleeve(Report.LostLeftArm,14,14) && BoneNames.CanMaskSlee
 Check(!BoneNames.CanMaskSleeve(Report.LostLeftArm,29,0) && !BoneNames.CanMaskSleeve(Report.LostArms,14,14),"reject invalid sleeve mapping");
 Check(BoneNames.Waist(.1f)==0 && BoneNames.Waist(.7f) is >0 and <1 && BoneNames.Waist(1.1f)==1,"smooth hip projection");
 {
+    Check(StockCode.Encode(null,Supply.Empty)==0 && !StockCode.Valid(0),"vanilla cargo unchanged");
+    Check(StockCode.Valid(256) && StockCode.Valid(260) && !StockCode.Valid(261),"saved part range");
+    Check(!StockCode.Valid(4096+7) && !StockCode.Valid(8192),"reject malformed cargo");
+    var cargoKit=new MedicalKit(12);
+    var restoredKit=new MedicalKit(15);
+    int valid=0;
+    for(int bits=0;bits<4096;bits++)
+    {
+        if(!StockCode.Valid(bits+4096)) continue;
+        cargoKit.Load(bits);
+        restoredKit.Load(StockCode.Encode(cargoKit,Supply.Empty)-4096);
+        if(restoredKit.Pack()!=bits) throw new Exception("case persistence mismatch");
+        valid++;
+    }
+    Check(valid==1296,"all four-slot combinations survive ID reassignment");
+    foreach(Supply kind in Enum.GetValues<Supply>())
+        if(MedicalKit.Accepts(kind)) Check(StockCode.Valid(StockCode.Encode(null,kind)),"save loose "+kind);
+    Check(TraceRules.CanWipe(Report.LostRightArm,false) && !TraceRules.CanWipe(Report.LostRightArm,true),"one free hand wipes");
+    Check(!TraceRules.CanWipe(Report.LostArms,false) && !TraceRules.CanWipe(Report.Down,false),"wipe requires consciousness and a hand");
+    Check(!TraceRules.HasHand(Report.LostLeftArm,true) && TraceRules.HasHand(Report.LostLeftArm,false),"no print for absent arm");
+    Check(TraceRules.Crawl(Report.Prone) && TraceRules.Crawl(Report.LostRightLeg),"both crawl modes leave palm prints");
+    Check(TraceRules.Interval(Report.Heavy,true)<TraceRules.Interval(Report.Blood,true),"heavy bleeding shortens trail spacing");
+    Check(TraceRules.Dry(0)==0 && TraceRules.Dry(40)==2 && TraceRules.Dry(70)==3,"blood darkens with age");
+    Check(TraceRules.Age(0,10,true,true)>100 && TraceRules.Age(0,10,false,true)==10,"rain only removes exposed marks");
+    Check(TraceRules.Soil(1,2,true,true,false)==0 && TraceRules.Soil(0,1,false,true,false)>0,"water cleans even during bleeding");
+    Check(!TraceRules.Fresh(22,Print.Drop) && !TraceRules.Fresh(0,Print.Boot) && TraceRules.Fresh(1,Print.Palm),"shoe transfer and scent require fresh primary traces");
+    var neck=new TraumaState();
+    neck.Detail(Site.Neck,Lesion.Bruise);
+    float mild=neck.BreathCost;
+    neck.Detail(Site.Neck,Lesion.Fracture);
+    Check(neck.BreathCost>mild && (neck.State()&Report.Internal)!=0,"severe neck injury changes breathing and circulation");
+}
+{
     var crawlTest=new TraumaState {Prone=true};
     float intact=crawlTest.Speed;
     crawlTest.Hit(Impact.Blow,30,true,20,20,0);
@@ -859,7 +892,7 @@ Tick();
     patient.Detail(Site.LeftShin,Lesion.Fracture);
     patient.Injure(Report.Ribs);
     patientLink.Publish(patient.State());Tick();
-    Check(plugin.Body.ExamDetails[Site.LeftShin]==Lesion.Fracture && plugin.Body.ExamDetails[Site.Chest]==Lesion.Fracture,"remote chart survives v9 wire");
+    Check(plugin.Body.ExamDetails[Site.LeftShin]==Lesion.Fracture && plugin.Body.ExamDetails[Site.Chest]==Lesion.Fracture,"remote chart survives v10 wire");
     patient.Detail(Site.LeftShin,Lesion.Shattered);patientLink.Publish(patient.State());Tick();
     Check(plugin.Body.ExamDetails[Site.LeftShin]==Lesion.Shattered,"detail refresh without report change");
     var stock=Give(local,Supply.Splint);

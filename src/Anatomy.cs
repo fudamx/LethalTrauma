@@ -117,6 +117,7 @@ internal sealed partial class TraumaState
         Details.Record(site,kind);
         if(site==Site.Eye) Blur=Math.Max(Blur,kind==Lesion.Bruise?24:60);
         if(site==Site.Ear) Ring=Math.Max(Ring,kind==Lesion.Bruise?18:50);
+        if(site==Site.Neck && kind>=Lesion.Fracture) Injure(Report.Internal);
         if(site==Site.Abdomen && kind>=Lesion.Fracture) Injure(Report.Internal);
         Pain=Math.Max(Pain,.12f*(int)kind);
         Cancel();

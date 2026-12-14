@@ -26,7 +26,7 @@ internal sealed partial class TraumaState
     private float bleedingTimer;
     internal Report Regional {get;private set;}
     float concussion;
-    internal float BreathCost=>1f+(Details[Site.Neck]!=0?.22f:0)+((Regional&Report.Ribs)!=0?.16f:0)+((Regional&Report.Lung)!=0?.38f:0);
+    internal float BreathCost=>1f+(Details[Site.Neck]>=Lesion.Fracture?.38f:Details[Site.Neck]!=0?.22f:0)+((Regional&Report.Ribs)!=0?.16f:0)+((Regional&Report.Lung)!=0?.38f:0);
     internal void Injure(Report flags)
     {
         flags&=RegionalInjuries.Mask;

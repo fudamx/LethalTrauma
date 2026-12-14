@@ -8,8 +8,8 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.26.9")]
-public sealed class Plugin : BaseUnityPlugin
+[BepInPlugin(Id, "Lethal Trauma", "0.27.0")]
+public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
     internal static Plugin? Instance;
@@ -25,6 +25,10 @@ public sealed class Plugin : BaseUnityPlugin
     private bool inOrbit;
     private int catalogCount = -1;
     private FieldSession? field;
+    partial void RestoreCargo(FieldSession session);
+    partial void UpdateStains(PlayerControllerB? player,FieldSession session);
+    partial void ClearStains();
+    partial void SetupStains();
     private Harmony? patches;
     private ConfigEntry<int> legDamage = null!, armDamage = null!, woundDamage = null!, airSeconds = null!;
     private ConfigEntry<Key> statusKey = null!, careKey = null!, otherKey = null!, breatheKey = null!, blinkKey = null!;
@@ -72,6 +76,7 @@ public sealed class Plugin : BaseUnityPlugin
         BeatGain=LocalVolume("HeartbeatVolume");
         RingGain=LocalVolume("RingingVolume");
         GlareScale=Config.Bind("Comfort","Glare",1f,new ConfigDescription("Brightness surge when leaving darkness. Zero disables the surge.",new AcceptableValueRange<float>(0,1))).Value;
+        SetupStains();
         nativeHud=Config.Bind("Interface","NativePanels",true,"Use the game HUD for inspection and the medical bag. Set false for the overlay.");
         liftKey = Config.Bind("Controls", "Carry", Key.Y, "Lift or put down a casualty or separated part.");
         Body.Life.BaseBlackout=Config.Bind("Trauma","BlackoutSeconds",18f,new ConfigDescription("Base blackout duration.",new AcceptableValueRange<float>(1f,90f))).Value;
@@ -112,7 +117,7 @@ public sealed class Plugin : BaseUnityPlugin
             Instance = this;
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.26.9 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.27.0 loaded.");
         }
         catch (Exception ex)
         {
@@ -131,6 +136,7 @@ public sealed class Plugin : BaseUnityPlugin
         if (ReferenceEquals(Instance, this)) Instance = null;
         grid.Close();
         atmosphere.Clear();
+        ClearStains();
         slotHud.Clear();
         rig.Close();
         Crawl(null);
@@ -169,6 +175,7 @@ public sealed class Plugin : BaseUnityPlugin
         owner = player;
         pendingDeath = null;
         atmosphere.Clear();
+
         slotHud.Clear();
         rig.Close();
         Body.Reset();
@@ -398,6 +405,7 @@ public sealed class Plugin : BaseUnityPlugin
             BindPlayer(null);
             field?.Close();
             field = null;
+            ClearStains();
             Storage.Clear();
             lobby = round;
             catalogCount = -1;
@@ -432,6 +440,7 @@ public sealed class Plugin : BaseUnityPlugin
         }
         // A dead host still has to arbitrate first aid for the rest of the crew.
         field ??= new FieldSession(Body, new Wire(), text => Notify(text), Storage);
+        RestoreCargo(field);
         if (p == null) { field.Publish(Report.None); return; }
 
         var keys = Keyboard.current;
@@ -796,6 +805,7 @@ public sealed class Plugin : BaseUnityPlugin
             rig.Apply(owner, Body, field);
             Native.Tick(owner, Body, field);
             atmosphere.After(owner,Body,field);
+            UpdateStains(owner,field);
             if(owner!=null && showHud && !Body.Terminal && !Body.Life.Down)
                 Visor.Show(Body, Time.time<noticeUntil ? message : prompt, breatheKey.Value.ToString(),blinkKey.Value.ToString());
         }
