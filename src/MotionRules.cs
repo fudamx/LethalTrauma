@@ -3,6 +3,17 @@ namespace LethalTrauma;
 
 internal static class MotionRules
 {
+    internal static void Stagger(ref float x,ref float y,float tilt)
+    {
+        if(tilt<=0 || y==0) return;
+        // A positive helmet roll leans to the left. Never move an idle player.
+        float angle=.22f*tilt*tilt*Math.Sign(y);
+        float c=(float)Math.Cos(angle),s=(float)Math.Sin(angle);
+        float old=x;
+        x=old*c-y*s;
+        y=old*s+y*c;
+    }
+
     internal static float Approach(float current,float target,float rate,float dt) =>
         current+(target-current)*(1f-(float)Math.Exp(-rate*Math.Max(0,dt)));
     internal static float Limp(Report state)

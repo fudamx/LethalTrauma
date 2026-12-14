@@ -92,7 +92,15 @@ internal static class MovementHook
     {
         var b = Plugin.StateFor(player);
         // Vanilla divides crouching speed by 1.5 after this read.
-        return b == null ? original : original * b.Speed * (b.Crawling && player.isCrouching ? 1.5f : 1f);
+        return b == null ? original : original * b.Speed * (1-.32f*b.Life.HeadTilt) * (b.Crawling && player.isCrouching ? 1.5f : 1f);
+    }
+
+    private static void Balance(PlayerControllerB player)
+    {
+        var b=Plugin.StateFor(player);
+        if(b==null || b.Immobile || b.Crawling || b.Occupied || player.isClimbingLadder ||
+            player.inVehicleAnimation || player.inSpecialInteractAnimation) return;
+        MotionRules.Stagger(ref player.moveInputVector.x,ref player.moveInputVector.y,b.Life.HeadTilt);
     }
 
     private static float Sprint(float original, PlayerControllerB player) =>
@@ -110,10 +118,19 @@ internal static class MovementHook
         var sprint = AccessTools.Method(typeof(MovementHook), nameof(Sprint));
         var wants = AccessTools.Method(typeof(MovementHook), nameof(WantsSprint));
         int sprintWindow=0;
+        bool readingMove=false;
         int speedSites = 0, sprintSites = 0;
         foreach (var code in instructions)
         {
             yield return code;
+            if(code.opcode==OpCodes.Ldstr && code.operand as string=="Move") readingMove=true;
+            if(readingMove && code.opcode==OpCodes.Stfld && code.operand is FieldInfo move &&
+               move.DeclaringType==typeof(PlayerControllerB) && move.Name=="moveInputVector")
+            {
+                readingMove=false;
+                yield return new CodeInstruction(OpCodes.Ldarg_0);
+                yield return new CodeInstruction(OpCodes.Call,AccessTools.Method(typeof(MovementHook),nameof(Balance)));
+            }
             // v81 reads the action directly before setting its sprint flags.
             if(code.opcode==OpCodes.Ldstr && code.operand as string=="Sprint") sprintWindow=6;
             if(sprintWindow>0 && --sprintWindow>0 && code.operand is MethodInfo read &&

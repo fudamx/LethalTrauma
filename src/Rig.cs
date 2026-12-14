@@ -506,13 +506,15 @@ internal sealed class Rig
             float upper=Vector3.Distance(fore.position,arm.position);
             float lower=Vector3.Distance(hand.position,fore.position);
             if(upper<.01f || lower<.01f) continue;
-            var target=arm.position+forward*(.28f+.24f*stroke)+outward*.09f;
+            // Reach in front of the shoulder, then pull the body over a bent elbow.
+            float length=upper+lower;
+            var target=arm.position+forward*length*(.70f+.21f*stroke)+outward*.055f;
             float floor=p.transform.position.y;
             if(Physics.Raycast(target+Vector3.up*.45f,Vector3.down,out var contact,1.15f,
                 StartOfRound.Instance.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore) &&
                 contact.normal.y>.55f && Mathf.Abs(contact.point.y-floor)<.36f)
                 floor=contact.point.y;
-            target.y=floor+.055f+.105f*lift;
+            target.y=floor+.053f+.058f*lift;
             if(holding)
             {
                 target=arm.position+forward*.39f+outward*.12f;
@@ -521,8 +523,21 @@ internal sealed class Rig
             var dir=(target-arm.position).normalized;
             float d=Mathf.Clamp((target-arm.position).magnitude,Mathf.Abs(upper-lower)+.001f,upper+lower-.001f);
             float along=(upper*upper-lower*lower+d*d)/(2*d);
-            var elbow=Vector3.ProjectOnPlane(outward-forward*.55f-Vector3.up*.35f,dir).normalized;
-            var armDirection=dir*along+elbow*Mathf.Sqrt(Mathf.Max(0,upper*upper-along*along));
+            var elbow=Vector3.ProjectOnPlane(outward-forward*.18f-Vector3.up*.54f,dir).normalized;
+            float bend=Mathf.Sqrt(Mathf.Max(0,upper*upper-along*along));
+            if(!holding && bend>.001f)
+            {
+                // Pick the point on the elbow circle nearest the sleeve's floor height.
+                var up=Vector3.ProjectOnPlane(Vector3.up,dir);
+                if(up.sqrMagnitude>.001f)
+                {
+                    float vertical=Mathf.Clamp((floor+.085f+.04f*lift-arm.position.y-dir.y*along)/(bend*up.magnitude),-1,1);
+                    var across=Vector3.Cross(dir,up).normalized;
+                    if(Vector3.Dot(across,outward)<0) across=-across;
+                    elbow=across*Mathf.Sqrt(1-vertical*vertical)+up.normalized*vertical;
+                }
+            }
+            var armDirection=dir*along+elbow*bend;
             var foreDirection=dir*d-armDirection;
             Save(arm);
             arm.rotation = Quaternion.FromToRotation(fore.position-arm.position,armDirection)*arm.rotation;
@@ -844,7 +859,7 @@ internal sealed class Rig
     void CrawlView(PlayerControllerB p,Transform camera)
     {
         var start=camera.position;
-        var destination=p.transform.position+Vector3.up*.51f;
+        var destination=p.transform.position+Vector3.up*.39f;
         var delta=destination-start;
         camera.position=destination;
         // The v81 arms and camera are sibling rigs. Translate both by the
@@ -877,9 +892,9 @@ internal sealed class Rig
             normal=hit.normal;
         forward=Vector3.ProjectOnPlane(forward,normal).normalized;
         var axis=chest==null?Vector3.up:(chest.position-root.position).normalized;
-        var turn=Quaternion.FromToRotation(axis,(forward+normal*(.095f+bob)).normalized);
-        root.SetPositionAndRotation(p.transform.position-forward*.24f+normal*.26f+p.transform.right*(sway*.024f-roll*.0025f),
-            Quaternion.AngleAxis(sway*3f+roll,forward)*turn*root.rotation);
+        var turn=Quaternion.FromToRotation(axis,(forward+normal*(.025f+bob)).normalized);
+        root.SetPositionAndRotation(p.transform.position-forward*.24f+normal*.20f+p.transform.right*(sway*.024f-roll*.0025f),
+            Quaternion.AngleAxis(sway*5f+roll,forward)*turn*root.rotation);
         if(neck!=null)
         {
             Save(neck);
@@ -1000,41 +1015,9 @@ internal sealed class Rig
                 frame.rotation=Quaternion.AngleAxis(-m.yaw*.018f,view.up)*frame.rotation;
             }
         }
-        Brace(p,local,state,mask);
+        // The game raises both sleeves near walls. Don't override one wrist.
         return 0;
     }
-
-    void Brace(PlayerControllerB p,bool local,Report state,int mask)
-    {
-        if(p.isHoldingObject || p.isGrabbingObjectAnimation || p.playerBodyAnimator==null) return;
-        if(!Physics.Raycast(p.transform.position+Vector3.up*(p.isCrouching?.82f:1.32f),p.transform.forward,
-            out var hit,.59f,mask,QueryTriggerInteraction.Ignore) || Mathf.Abs(hit.normal.y)>.45f) return;
-        if(!reach.TryGetValue(p.playerBodyAnimator,out var arms)) reach[p.playerBodyAnimator]=arms=ArmBones(p,p.playerBodyAnimator);
-        int i=(state&Report.LostLeftArm)==0?0:3;
-        if(i==3 && (state&Report.LostRightArm)!=0) return;
-        var a=arms[i];var b=arms[i+1];var c=arms[i+2];
-        if(local && !Native.Third && p.thisPlayerModelArms!=null)
-        {
-            var skin=p.thisPlayerModelArms;
-            if(!braceHands.TryGetValue(skin,out var hands))
-            {
-                hands=new Transform?[2];
-                foreach(var bone in skin.bones)
-                    if(bone!=null)
-                    {
-                        if(bone.name=="hand.L" || bone.name=="LeftHand") hands[0]=bone;
-                        if(bone.name=="hand.R" || bone.name=="RightHand") hands[1]=bone;
-                    }
-                braceHands[skin]=hands;
-            }
-            c=hands[i/3];b=c==null?null:c.parent;a=b==null?null:b.parent;
-        }
-        if(a==null || b==null || c==null || !b.IsChildOf(a) || !c.IsChildOf(b)) return;
-        var side=p.transform.right*(i==0?-1:1);
-        var target=hit.point+hit.normal*.05f+Vector3.ProjectOnPlane(side,hit.normal)*.16f;
-        Reach(a,b,c,Vector3.Lerp(c.position,target,Mathf.InverseLerp(.59f,.42f,hit.distance)),side-Vector3.up);
-    }
-    readonly Dictionary<SkinnedMeshRenderer,Transform?[]> braceHands=new();
 
     void CrawlPose(PlayerControllerB p,Transform root,Report lost,Stride cycle)
     {
@@ -1087,13 +1070,34 @@ internal sealed class Rig
         float draw=(1+Mathf.Sin(phase))*.5f*cycle.weight;
         float lift=Mathf.Max(0,Mathf.Cos(phase))*cycle.weight;
         float length=Vector3.Distance(thigh.position,knee.position)+Vector3.Distance(knee.position,foot.position);
-        var target=thigh.position+back*(length*(.965f-.23f*draw))+lateral*(.08f+.09f*draw);
+        var target=thigh.position+back*(length*(.945f-.29f*draw))+lateral*(.13f+.14f*draw);
         float floor=p.transform.position.y;
         if(Physics.Raycast(target+Vector3.up*.45f,Vector3.down,out var hit,1.25f,
             StartOfRound.Instance.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore)
             && hit.normal.y>.55f) floor=hit.point.y;
-        target.y=floor+.125f+.085f*lift;
+        target.y=floor+.094f+.053f*lift;
         Reach(thigh,knee,foot,target,lateral-Vector3.up*.12f);
+    }
+
+    readonly Dictionary<SkinnedMeshRenderer,(Mesh source,bool[] trunk)> supportMasks=new();
+
+    bool[] SupportMask(SkinnedMeshRenderer skin)
+    {
+        var source=skin.sharedMesh;
+        if(supportMasks.TryGetValue(skin,out var cached) && cached.source==source) return cached.trunk;
+        var weights=source.isReadable?source.boneWeights:System.Array.Empty<BoneWeight>();
+        var bones=skin.bones;
+        var spine=System.Array.ConvertAll(bones,b=>b!=null && MotionRules.Torso(b.name.ToLowerInvariant()));
+        var mask=new bool[weights.Length];
+        int count=0;
+        for(int i=0;i<weights.Length;i++)
+        {
+            int k=weights[i].boneIndex0;
+            if((uint)k<(uint)spine.Length && spine[k]) {mask[i]=true;count++;}
+        }
+        if(count<12) mask=System.Array.Empty<bool>();
+        supportMasks[skin]=(source,mask);
+        return mask;
     }
 
     void Ground(PlayerControllerB p, Transform root)
@@ -1111,10 +1115,12 @@ internal sealed class Rig
             StartOfRound.Instance.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore) && hit.normal.y>.65f)
             {floor=hit.point.y;normal=hit.normal;}
         heights.Clear();
+        var trunk=SupportMask(skin);
         var matrix=basis.worldToLocalMatrix*skin.transform.localToWorldMatrix;
         skins.TryGetValue(skin,out var cut);
         for(int i=0;i<points.Count;i++)
         {
+            if(i<trunk.Length && !trunk[i]) continue;
             if(cut!=null && i<cut.Torso.Length && !cut.Torso[i]) continue;
             var local=matrix.MultiplyPoint3x4(points[i]);
             if(Mathf.Abs(local.x)<.26f && local.z>-.46f && local.z<.56f)
@@ -1181,14 +1187,15 @@ internal sealed class Rig
                     eye=p.gameplayCamera;
                     UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering+=BeforeCamera;
                 }
-                var trunk=p.thisPlayerModel!=null?p.thisPlayerModel.rootBone:null;
-                if(trunk!=null && trunk!=p.transform && trunk.IsChildOf(p.transform) && !cam.IsChildOf(trunk) &&
+                // Keep the pelvis and feet centred. Only the upper spine slumps.
+                var trunk=p.thisPlayerModel!=null && p.thisPlayerModel.rootBone!=null?
+                    p.thisPlayerModel.rootBone.Find("spine.001/spine.002"):null;
+                if(!body.Crawling && trunk!=null && trunk!=p.transform && trunk.IsChildOf(p.transform) && !cam.IsChildOf(trunk) &&
                     (p.playerCollider==null || !p.playerCollider.transform.IsChildOf(trunk)) && (lost&Report.LostLegs)==0)
                 {
                     Save(trunk);
-                    var tilt=Quaternion.AngleAxis(lean*15f,p.transform.forward);
-                    var hip=p.transform.position+Vector3.up*.92f;
-                    trunk.SetPositionAndRotation(hip+tilt*(trunk.position-hip),tilt*trunk.rotation);
+                    trunk.rotation=Quaternion.AngleAxis(lean*7f,p.transform.forward)*
+                        Quaternion.AngleAxis(lean*9f,p.transform.right)*trunk.rotation;
                 }
             }
             bool down=p==owner?body.Life.Down:(link.Read(id)&Report.Down)!=0;
@@ -1378,11 +1385,12 @@ internal sealed class Rig
         spiral.Clear();
         corpses.Clear();
         reach.Clear();leftHands.Clear();
-        strides.Clear(); motion.Clear(); braceHands.Clear();
+        strides.Clear(); motion.Clear();
         foreach(var fall in falls.Values) fall.Dispose();
         falls.Clear();
         foreach(var sample in samples.Values) Object.Destroy(sample);
         samples.Clear();
+        supportMasks.Clear();
         measured.Clear();
         seen.Clear();
     }

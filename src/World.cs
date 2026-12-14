@@ -315,71 +315,147 @@ internal static partial class World
 internal static partial class World
 {
     static GameObject? dummy;
-    static Renderer[] dummyRenderers=System.Array.Empty<Renderer>();
-    static readonly GameObject[] segments=new GameObject[5];
+    static Mesh? snapshot;
+    static MeshRenderer? suit;
+    static Material[] fabric=System.Array.Empty<Material>();
+    static Vector3[] originalPose=System.Array.Empty<Vector3>(), visiblePose=System.Array.Empty<Vector3>();
+    static int[][] surfaces=System.Array.Empty<int[]>();
+    static int[] faces=System.Array.Empty<int>();
+    static Report[] zones=System.Array.Empty<Report>();
+    static Report hidden;
+    static bool lying;
     internal static void RemoveDummy()
     {
         if(dummy!=null) Object.Destroy(dummy);
-        dummy=null;
-        dummyRenderers=System.Array.Empty<Renderer>();
-        System.Array.Clear(segments,0,5);
+        if(snapshot!=null) Object.Destroy(snapshot);
+        dummy=null; snapshot=null; suit=null;
+        originalPose=visiblePose=System.Array.Empty<Vector3>();
+        faces=System.Array.Empty<int>();
+        surfaces=System.Array.Empty<int[]>();
+        fabric=System.Array.Empty<Material>();
+        zones=System.Array.Empty<Report>();
+        hidden=Report.None; lying=false;
     }
+
     internal static bool CreateDummy(PlayerControllerB p)
     {
-        if(!Floor(p,out var at)) return false;
-        dummy=new GameObject("LT training patient");
-        if(p.isInHangarShipRoom || p.isInElevator) dummy.transform.SetParent(StartOfRound.Instance.elevatorTransform,false);
-        dummy.transform.SetPositionAndRotation(at-Vector3.up*.065f,p.transform.rotation*Quaternion.Euler(0,180,0));
-        const int cloth=0xC95A21, rubber=0x232527, tape=0xE2B74A;
-        void Section(GameObject root,float y,float width,float height,float depth,int color)=>
-            Part(root,PrimitiveType.Sphere,Vector3.up*y,new Vector3(width,height,depth),color);
-        Section(dummy,1.12f,.51f,.79f,.35f,cloth);
-        Part(dummy,PrimitiveType.Cube,Vector3.up*.93f,new Vector3(.45f,.085f,.32f),rubber);
-        Part(dummy,PrimitiveType.Cube,new Vector3(0,1.26f,.17f),new Vector3(.19f,.048f,.025f),tape);
-        Part(dummy,PrimitiveType.Cube,new Vector3(0,1.26f,.17f),new Vector3(.048f,.19f,.025f),tape);
-        for(int i=0;i<5;i++)
+        var skin=p.thisPlayerModel;
+        if(!Floor(p,out var at) || skin==null || skin.sharedMesh==null) return false;
+        RemoveDummy();
+        try
         {
-            var obj=segments[i]=new GameObject("Training "+(Limb)i);
-            obj.transform.SetParent(dummy.transform,false);
-            if(i==4)
-            {
-                Section(obj,1.63f,.38f,.4f,.38f,rubber);
-                Part(obj,PrimitiveType.Sphere,new Vector3(0,1.65f,.098f),new Vector3(.36f,.225f,.26f),0x344E54);
-                continue;
-            }
-            bool leg=i<2;
-            obj.transform.localPosition=Vector3.right*((i%2==0?1:-1)*(leg?.125f:.303f));
-            float y=leg?.51f:1.04f, w=leg?.215f:.16f;
-            Section(obj,y,w,leg?.94f:.79f,w,cloth);
-            Section(obj,y-.24f,w*.9f,.082f,w*.9f,tape);
-            Section(obj,leg?.10f:.70f,w,.2f,leg?.34f:w,rubber);
+            // Snapshot only the suit. Never instantiate another controller or network identity.
+            snapshot=new Mesh();
+            Rig.Bake(skin,snapshot);
+            originalPose=snapshot.vertices;
+            zones=Rig.Classify(skin,p.playerBodyAnimator,originalPose);
+            var matrix=p.transform.worldToLocalMatrix*skin.transform.localToWorldMatrix;
+            var normals=snapshot.normals;
+            var normalMatrix=matrix.inverse.transpose;
+            for(int i=0;i<originalPose.Length;i++)
+                originalPose[i]=matrix.MultiplyPoint3x4(originalPose[i]);
+            for(int i=0;i<normals.Length;i++)
+                normals[i]=normalMatrix.MultiplyVector(normals[i]).normalized;
+            snapshot.normals=normals;
+            surfaces=new int[snapshot.subMeshCount][];
+            for(int i=0;i<surfaces.Length;i++) surfaces[i]=snapshot.GetTriangles(i);
+            fabric=skin.sharedMaterials;
+            dummy=new GameObject("LT training patient");
+            if(p.isInHangarShipRoom || p.isInElevator) dummy.transform.SetParent(StartOfRound.Instance.elevatorTransform,false);
+            dummy.transform.SetPositionAndRotation(at-Vector3.up*.065f,p.transform.rotation*Quaternion.Euler(0,180,0));
+            anchor=dummy.transform.localPosition; standingRotation=dummy.transform.localRotation;
+            dummy.AddComponent<MeshFilter>().sharedMesh=snapshot;
+            suit=dummy.AddComponent<MeshRenderer>();
+            RebuildPatient();
+            if(faces.Length>0) return true;
         }
-        dummyRenderers=dummy.GetComponentsInChildren<Renderer>();
-        return true;
+        catch(System.Exception error){Debug.LogWarning("[LT patient] "+error);}
+        RemoveDummy();
+        return false;
     }
+
+    static void RebuildPatient()
+    {
+        if(snapshot==null || suit==null) return;
+        var kept=new int[surfaces.Length][];
+        for(int i=0;i<surfaces.Length;i++)
+        {
+            var indices=surfaces[i];
+            var list=new List<int>(indices.Length);
+            for(int j=0;j<indices.Length;j+=3)
+            {
+                int a=indices[j],b=indices[j+1],c=indices[j+2];
+                if(((zones[a]|zones[b]|zones[c])&hidden)!=0) continue;
+                list.Add(a);list.Add(b);list.Add(c);
+            }
+            kept[i]=list.ToArray();
+        }
+        visiblePose=(Vector3[])originalPose.Clone();
+        var seams=hidden==Report.None?null:new SuitEdges(visiblePose,kept);
+        seams?.Close(visiblePose);
+        snapshot.vertices=visiblePose;
+        snapshot.subMeshCount=kept.Length+(seams!=null && seams.Count>0?1:0);
+        for(int i=0;i<kept.Length;i++) snapshot.SetTriangles(kept[i],i,false);
+        var materials=(Material[])fabric.Clone();
+        if(seams!=null && seams.Count>0)
+        {
+            snapshot.SetTriangles(seams.Faces,kept.Length,false);
+            System.Array.Resize(ref materials,snapshot.subMeshCount);
+            materials[kept.Length]=Surface(0x543126)??fabric[0];
+        }
+        suit.sharedMaterials=materials;
+        faces=snapshot.triangles;
+        snapshot.RecalculateBounds();
+        var t=suit.transform;
+        t.localRotation=standingRotation*Quaternion.Euler(lying?-90:0,0,0);
+        var pose=Quaternion.Euler(lying?-90:0,0,0);
+        float bottom=float.PositiveInfinity;
+        foreach(int i in faces) bottom=Mathf.Min(bottom,(pose*visiblePose[i]).y);
+        if(faces.Length>0) t.localPosition=anchor+standingRotation*(Vector3.forward*(lying?.9f:0)-Vector3.up*bottom);
+    }
+    static Quaternion standingRotation;
+    static Vector3 anchor;
+
     internal static void PoseDummy(TraumaState patient)
     {
         if(dummy==null) return;
-        for(int i=0;i<5;i++) segments[i].SetActive(patient.Lost((Limb)i)==0);
+        Report missing=Report.None;
+        for(int i=0;i<5;i++) if(patient.Lost((Limb)i)!=0) missing|=TraumaState.Flag((Limb)i);
         bool prone=patient.Life.Down || patient.Terminal || patient.LostLegs>0;
-        var t=dummy.transform;
-        var forward=Vector3.ProjectOnPlane(t.right,Vector3.up);
-        var facing=Quaternion.LookRotation(Vector3.Cross(forward,Vector3.up));
-        bool wasProne=t.up.y<.5f;
-        if(wasProne==prone) return;
-        if(prone) Effects.Fall(t.position);
-        t.position+=(facing*Vector3.forward*(-.95f)+Vector3.up*.2f)*(prone?1:-1);
-        t.rotation=facing*Quaternion.Euler(prone?90:0,0,0);
+        if(prone==lying && missing==hidden) return;
+        if(prone && !lying) Effects.Fall(dummy.transform.position);
+        lying=prone; hidden=missing;
+        RebuildPatient();
     }
+
     internal static bool AimDummy(PlayerControllerB p)
     {
-        if(dummy==null || p.gameplayCamera==null) return false;
+        if(dummy==null || suit==null || p.gameplayCamera==null) return false;
         var view=p.gameplayCamera.transform;
         var ray=new Ray(view.position,view.forward);
-        foreach(var renderer in dummyRenderers)
-            if(renderer!=null && renderer.gameObject.activeInHierarchy &&
-                renderer.bounds.IntersectRay(ray,out float distance) && distance<=2.8f &&
-                Clear(view.position,ray.GetPoint(distance))) return true;
-        return false;
+        if(!suit.bounds.IntersectRay(ray,out float entry) || entry>2.8f) return false;
+        // Intersect visible triangles so aiming through a missing limb still targets self.
+        var inverse=dummy.transform.worldToLocalMatrix;
+        var origin=inverse.MultiplyPoint3x4(ray.origin);
+        var dir=inverse.MultiplyVector(ray.direction);
+        float nearest=float.PositiveInfinity;
+        for(int j=0;j<faces.Length;j+=3)
+        {
+            var a=visiblePose[faces[j]];
+            var u=visiblePose[faces[j+1]]-a;
+            var v=visiblePose[faces[j+2]]-a;
+            var h=Vector3.Cross(dir,v);
+            float det=Vector3.Dot(u,h);
+            if(Mathf.Abs(det)<1e-8f) continue;
+            var delta=origin-a;
+            float b=Vector3.Dot(delta,h)/det;
+            if(b<0 || b>1) continue;
+            var q=Vector3.Cross(delta,u);
+            float c=Vector3.Dot(dir,q)/det;
+            if(c<0 || b+c>1) continue;
+            float d=Vector3.Dot(v,q)/det;
+            if(d>0 && d<nearest) nearest=d;
+        }
+        return nearest<=2.8f && Clear(ray.origin,ray.GetPoint(nearest));
     }
 }

@@ -22,7 +22,7 @@ internal sealed class Atmosphere
     readonly List<Material> materials=new();
     int triangles;
     internal bool Diagnostic;
-    internal string Status="LT 0.26.2 | Waiting for player";
+    internal string Status="LT 0.26.3 | Waiting for player";
     Mesh? lower;
     SuitEdges? seams;
     readonly List<Vector3> pose=new();
@@ -191,12 +191,12 @@ internal sealed class Atmosphere
     {
         var skin=p.thisPlayerModel;var cam=p.gameplayCamera;
         if(skin==null || skin.sharedMesh==null || cam==null)
-        {Status="LT 0.26.2 | No suit or camera";return;}
+        {Status="LT 0.26.3 | No suit or camera";return;}
         if(Native.Third || b.LostLegs==2 || b.Carried || b.Terminal || b.Life.Down ||
            p.isPlayerDead || p.inVehicleAnimation || p.isClimbingLadder)
-        {Status="LT 0.26.2 | Legs hidden by player state";return;}
+        {Status="LT 0.26.3 | Legs hidden by player state";return;}
         if(Vector3.Dot(cam.transform.forward,Vector3.down)<.12f)
-        {Status="LT 0.26.2 | Look down";return;}
+        {Status="LT 0.26.3 | Look down";return;}
         if(lower==null){lower=new Mesh();lower.MarkDynamic();}
         if(indices!=null && lower.subMeshCount>indices.Length) lower.subMeshCount=indices.Length;
         skin.GetSharedMaterials(materials);
@@ -257,7 +257,7 @@ internal sealed class Atmosphere
         for(int i=0;i<indices.Length;i++) lower!.SetTriangles(indices[i],i,false);
         int layer=0;
         while(layer<32 && (cam.cullingMask&(1<<layer))==0) layer++;
-        if(layer==32){Status="LT 0.26.2 | Empty camera mask";return;}
+        if(layer==32){Status="LT 0.26.3 | Empty camera mask";return;}
         var matrix=skin.transform.localToWorldMatrix;
         int draws=0;
         if(!b.Crawling)
@@ -270,13 +270,22 @@ internal sealed class Atmosphere
             var forward=p.transform.forward;
             var eyeOffset=Vector3.ProjectOnPlane(cam.transform.position-origin,Vector3.up);
             var shoe=Vector3.ClampMagnitude(eyeOffset+forward*.07f,.26f);
-            var waist=eyeOffset-forward*.155f;
+            var waist=eyeOffset-forward*.19f;
+            var eye=cam.transform;
+            var downEdge=cam.ViewportPointToRay(new Vector3(.5f,0,0)).direction;
+            float slope=Vector3.Dot(downEdge,eye.up)/Mathf.Max(.1f,Vector3.Dot(downEdge,eye.forward));
+            float height=Mathf.Max(.6f,eye.position.y-origin.y);
             foreach(int j in used)
             {
                 var point=matrix.MultiplyPoint3x4(pose[j]);
                 float t=BoneNames.Waist(point.y-origin.y);
-                float clearance=Mathf.InverseLerp(.46f,.08f,cam.transform.position.y-point.y);
-                pose[j]+=inverse.MultiplyVector(Vector3.Lerp(shoe,waist,t)-forward*(.20f*clearance));
+                // Tuck the shoulder/neck opening below the visor even at high FOV.
+                var shift=Vector3.Lerp(shoe,waist,t);
+                float blend=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.49f,.73f,(point.y-origin.y)/height));
+                var relative=point+shift-eye.position;
+                float limit=slope*Mathf.Max(.1f,Vector3.Dot(relative,eye.forward))-.055f;
+                shift+=eye.up*(Mathf.Min(0,limit-Vector3.Dot(relative,eye.up))*blend);
+                pose[j]+=inverse.MultiplyVector(shift);
             }
             lower.SetVertices(pose);
             lower.RecalculateBounds();
@@ -310,7 +319,7 @@ internal sealed class Atmosphere
                     total++;
                     if(v.z>cam.nearClipPlane && v.z<cam.farClipPlane && v.x>=0 && v.x<=1 && v.y>=0 && v.y<=1) inside++;
                 }
-            Status=$"LT 0.26.2 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
+            Status=$"LT 0.26.3 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
         }
     }
 

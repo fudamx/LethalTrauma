@@ -40,6 +40,19 @@ Check(BoneNames.Sleeve("spine.003")==0,"never collapse shared sleeve root");
 Check(BoneNames.CanMaskSleeve(Report.LostLeftArm,14,14) && BoneNames.CanMaskSleeve(Report.LostRightArm,14,14),"retain animated side");
 Check(!BoneNames.CanMaskSleeve(Report.LostLeftArm,29,0) && !BoneNames.CanMaskSleeve(Report.LostArms,14,14),"reject invalid sleeve mapping");
 Check(BoneNames.Waist(.1f)==0 && BoneNames.Waist(.7f) is >0 and <1 && BoneNames.Waist(1.1f)==1,"smooth hip projection");
+{
+    float lateral=0,forwardInput=0;
+    MotionRules.Stagger(ref lateral,ref forwardInput,1);
+    Check(lateral==0 && forwardInput==0,"no drift at rest");
+    forwardInput=1;
+    MotionRules.Stagger(ref lateral,ref forwardInput,0);
+    Check(lateral==0 && forwardInput==1,"normal walk after recovery");
+    MotionRules.Stagger(ref lateral,ref forwardInput,1);
+    Check(lateral<-.2f && forwardInput>.97f && Math.Abs(lateral*lateral+forwardInput*forwardInput-1)<.00001f,"lean follows movement without speed gain");
+    lateral=0;forwardInput=-1;
+    MotionRules.Stagger(ref lateral,ref forwardInput,.5f);
+    Check(lateral<0 && lateral>-.06f && forwardInput<0,"backpedal follows lean");
+}
 Check(MotionRules.Torso("spine.003") && !MotionRules.Torso("spine.004") && !MotionRules.Torso("head"),"chest included without neck and helmet");
 Check(MotionRules.Limp(Report.BrokenLL)==1 && MotionRules.Limp(Report.BrokenRL)==-1,"mirror limp across legs");
 Check(MotionRules.Limp(TraumaState.SupportBit(Limb.LeftLeg)) is >0 and <1,"splint reduces gait asymmetry");
