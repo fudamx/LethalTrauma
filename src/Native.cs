@@ -427,7 +427,11 @@ internal static partial class Native
         {
             var e=table[id];e.joint?.End();
             if(e.item!=null) Object.Destroy(e.item);
-            if(e.model!=null) TraumaWorld.DisposeModel(e.model);
+            if(e.model!=null)
+            {
+                if(e.part) TraumaWorld.Release(e.packet.Arg,e.model);
+                else TraumaWorld.DisposeModel(e.model);
+            }
             table.Remove(id);
         }
         // Bake before disabling the local renderers, including the first frame of a new loss.

@@ -132,31 +132,59 @@ internal sealed partial class Rig
 
             var parents=new int[bones.Length];
             for(int j=0;j<bones.Length;j++) parents[j]=bones[j]==null?-1:System.Array.IndexOf(bones,bones[j].parent);
+            bool weighted=weights!=null && weights.Length==verts.Length;
+            var axes=new List<(Vector3 start,Vector3 axis,float inv,int label)>();
+            if(!weighted)
+                for(int j=0;j<bones.Length;j++)
+                {
+                    var b=bones[j];
+                    if(b==null || b.parent==null) continue;
+                    var start=b.parent.position;
+                    var axis=b.position-start;
+                    int parent=parents[j];
+                    int label=parent>=0 && flags[parent]!=flags[j] && flags[j]!=Report.Head?parent:j;
+                    axes.Add((start,axis,1/Mathf.Max(.00001f,axis.sqrMagnitude),label));
+                }
+            var matrix=skin.transform.localToWorldMatrix;
             for(int i=0;i<verts.Length;i++)
             {
                 int index=-1;
                 if(weights!=null && weights.Length==verts.Length) index=weights[i].boneIndex0;
                 else
                 {
-                    var pt=skin.transform.TransformPoint(verts[i]);
+                    var pt=matrix.MultiplyPoint3x4(verts[i]);
                     float best=float.MaxValue;
-                    for(int j=0;j<bones.Length;j++)
+                    foreach(var line in axes)
                     {
-                        var b=bones[j];
-                        if(b==null || b.parent==null) continue;
-                        var u=pt-b.parent.position;
-                        var axis=b.position-b.parent.position;
-                        float dist=(u-axis*Mathf.Clamp01(Vector3.Dot(u,axis)/Mathf.Max(.00001f,axis.sqrMagnitude))).sqrMagnitude;
-                        if(dist<best)
-                        {
-                            best=dist;
-                            int parent=parents[j];
-                            index=parent>=0 && flags[parent]!=flags[j] && flags[j]!=Report.Head?parent:j;
-                        }
+                        var u=pt-line.start;
+                        float dist=(u-line.axis*Mathf.Clamp01(Vector3.Dot(u,line.axis)*line.inv)).sqrMagnitude;
+                        if(dist<best){best=dist;index=line.label;}
                     }
                 }
                 Report segment=index<0 || index>=flags.Length?Report.None:flags[index];
                 labels[i]=segment;
+            }
+            // Use one transverse boundary for both sides of the hip cut.
+            // Dominant skin weights alone include a pointed flap of trousers.
+            if(weighted && skin.rootBone!=null)
+            {
+                var bind=skin.sharedMesh.bindposes;
+                var rest=skin.sharedMesh.vertices;
+                if(bind.Length==bones.Length && rest.Length==labels.Length)
+                foreach(bool left in new[]{true,false})
+                {
+                    string suffix=left?".L":".R";
+                    int hip=System.Array.FindIndex(bones,t=>t!=null && t.name=="thigh"+suffix);
+                    int knee=System.Array.FindIndex(bones,t=>t!=null && t.name=="shin"+suffix);
+                    if(hip<0 || knee<0) continue;
+                    var origin=bind[hip].inverse.MultiplyPoint3x4(Vector3.zero);
+                    var axis=bind[knee].inverse.MultiplyPoint3x4(Vector3.zero)-origin;
+                    if(axis.sqrMagnitude<.00001f) continue;
+                    var leg=left?Report.LostLeftLeg:Report.LostRightLeg;
+                    for(int i=0;i<labels.Length;i++)
+                        if(labels[i]==leg && Vector3.Dot(rest[i]-origin,axis)<.095f*axis.sqrMagnitude)
+                            labels[i]=Report.None;
+                }
             }
             return labels;
     }

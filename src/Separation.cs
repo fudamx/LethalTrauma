@@ -43,7 +43,7 @@ internal sealed partial class Trails
         internal bool outside;
     }
     readonly List<Jet> jets=new();
-    readonly List<Drop> spray=new(192);
+    readonly List<Drop> spray=new(384);
     Mesh? bead;
     AudioClip? cry,crack;
 
@@ -93,6 +93,10 @@ internal sealed partial class Trails
         if(!voice) return;
         if(cry==null) cry=Clip(true);
         AudioSource.PlayClipAtPoint(cry,pos,.62f);
+    }
+    internal void Forget(Transform model)
+    {
+        foreach(var jet in jets) if(jet.part==model) jet.part=null;
     }
     void ResetSpray()
     {
@@ -180,10 +184,11 @@ internal sealed partial class Trails
         if(p.CaseId!=Cases.NoId && anchor==null) return;
         var normal=SeverRules.Decode(p.Detail.Low).normalized;
         if(normal.sqrMagnitude<.9f) return;
-        if(spots.Count>=TraceRules.Limit) spots.RemoveAt(0);
-        spots.Add(new Spot{packet=p,kind=Print.Drop,point=p.Point,normal=normal,anchor=anchor,age=p.Peer*.01f,
-            turn=Quaternion.FromToRotation(Vector3.up,normal)*Quaternion.Euler(0,p.Arg,0),
-            ship=(p.Stock&1)!=0,outdoors=(p.Stock&2)!=0,size=.55f+(p.Arg%8)*.16f});
+
+        var spot=Rent();
+        spot.packet=p;spot.kind=Print.Drop;spot.point=p.Point;spot.normal=normal;spot.anchor=anchor;
+        spot.age=p.Peer*.01f;spot.turn=Quaternion.FromToRotation(Vector3.up,normal)*Quaternion.Euler(0,p.Arg,0);
+        spot.ship=(p.Stock&1)!=0;spot.outdoors=(p.Stock&2)!=0;spot.size=1.1f+(p.Arg%8)*.16f;
     }
     void Strike(RaycastHit hit,FieldSession link,bool outside)
     {
@@ -205,7 +210,7 @@ internal sealed partial class Trails
     }
     void Emit(Jet j,bool part,float pressure)
     {
-        if(spray.Count>=192) return;
+        if(spray.Count>=384) return;
         var source=part?j.Outlet:j.Stump;
         var p=j.player;
         var root=j.enemy!=null?j.enemy.transform:p.transform;
@@ -213,10 +218,37 @@ internal sealed partial class Trails
             j.limb==Limb.Head?Vector3.up:(int)j.limb<2?Vector3.down:
             root.right*(j.limb==Limb.LeftArm?-1:1);
         var jitter=new Vector3(j.Noise(),j.Noise(),j.Noise());
-        float speed=.28f+pressure*(part?3.5f:6.3f);
-        var dir=(outward+jitter*.36f+j.impulse*(part?.38f:.18f)).normalized;
+        float speed=TraceRules.JetSpeed(pressure,part);
+        var dir=(outward+jitter*(pressure>.5f?.115f:.33f)+j.impulse*(part?.38f:.18f)).normalized;
         spray.Add(new Drop{pos=source+dir*.035f,velocity=dir*speed+Vector3.up*pressure,
-            width=.009f+.006f*(1+j.Noise()),outside=j.enemy!=null?j.enemy.isOutside:!p.isInsideFactory && !p.isInHangarShipRoom});
+            width=.023f+.009f*(1+j.Noise()),outside=j.enemy!=null?j.enemy.isOutside:!p.isInsideFactory && !p.isInHangarShipRoom});
+    }
+    int warm;
+    void Warm(PlayerControllerB? owner)
+    {
+        if(warm==0)
+            while(spots.Count+pool.Count<TraceRules.Limit) pool.Push(new Spot());
+        else if(warm<=5) Shape((Print)(warm-1));
+        else if(warm==6) PrepareBead();
+        else if(warm==7 && crack==null) crack=Clip(false);
+        else if(warm==8 && cry==null) cry=Clip(true);
+        else if(warm==9) BloodArt.Cap();
+        else if(warm>=10 && warm<15)
+        {
+            if(owner==null || owner.thisPlayerModel==null) return;
+            TraumaWorld.Prepare(owner,(Limb)(warm-10));
+        }
+        else if(warm>=15) return;
+        warm++;
+    }
+    void PrepareBead()
+    {
+        if(bead==null)
+        {
+            bead=new Mesh{name="LT droplet",vertices=new[]{Vector3.up,Vector3.down,Vector3.left,Vector3.right,Vector3.forward,Vector3.back},
+                triangles=new[]{0,4,3,0,3,5,0,5,2,0,2,4,1,3,4,1,5,3,1,2,5,1,4,2}};
+            bead.RecalculateNormals();
+        }
     }
     void Spray(FieldSession link,PlayerControllerB? owner,TraumaState body)
     {
@@ -238,7 +270,7 @@ internal sealed partial class Trails
                 }
                 if(j.age<18 && j.age>=j.next)
                 {
-                    float pressure=SeverRules.Pulse(j.age,135);
+                    float pressure=TraceRules.Pressure(j.age,135);
                     Emit(j,false,pressure);
                     if(j.part!=null && j.age<7) Emit(j,true,pressure);
                     j.next=j.age+(j.age<1.8f?.021f:.23f+.028f*j.age);
@@ -252,13 +284,14 @@ internal sealed partial class Trails
             if(!active && j.age>10){jets.RemoveAt(i);continue;}
             j.age+=dt;
             int m=j.player==owner?body.Monitor:link.Reading(j.player.actualClientId);
-            float pulse=SeverRules.Pulse(j.age,m&255);
+            float pulse=TraceRules.Pressure(j.age,m&255);
+            if(!active && j.age>=.15f) j.next=j.age;
             if(!j.player.isUnderwater && (active || j.age<.15f || j.limb==Limb.Head && j.age<2.8f))
             {
                 while(j.age>=j.next)
                 {
                     Emit(j,false,pulse);
-                    j.next+=j.age<1.8f?1/(22+60*pulse):.32f;
+                    j.next+=j.age<1.8f?1/(65+95*pulse):.32f;
                 }
             }
             else j.next=j.age;
@@ -266,16 +299,11 @@ internal sealed partial class Trails
                 while(j.age>=j.nextPart)
                 {
                     Emit(j,true,pulse);
-                    j.nextPart+=j.age<1.8f?1/(13+35*pulse):.53f;
+                    j.nextPart+=j.age<1.8f?1/(35+50*pulse):.53f;
                 }
         }
         if(spray.Count==0) return;
-        if(bead==null)
-        {
-            bead=new Mesh{name="LT droplet",vertices=new[]{Vector3.up,Vector3.down,Vector3.left,Vector3.right,Vector3.forward,Vector3.back},
-                triangles=new[]{0,4,3,0,3,5,0,5,2,0,2,4,1,3,4,1,5,3,1,2,5,1,4,2}};
-            bead.RecalculateNormals();
-        }
+        PrepareBead();
         var mat=World.Surface(BloodArt.Shade(1));
         for(int i=spray.Count-1;i>=0;i--)
         {
@@ -284,15 +312,20 @@ internal sealed partial class Trails
             var path=d.velocity*dt;
             bool hit=Physics.Raycast(d.pos,path.normalized,out var contact,path.magnitude,
                 StartOfRound.Instance.collidersAndRoomMaskAndDefault | (1<<6),QueryTriggerInteraction.Ignore);
-            if(link.HostTraces && HitHand(d.pos,hit?contact.point-d.pos:path,link)){spray.RemoveAt(i);continue;}
+            if(link.HostTraces && HitHand(d.pos,hit?contact.point-d.pos:path,link)){spray[i]=spray[spray.Count-1];spray.RemoveAt(spray.Count-1);continue;}
             if(hit || d.age>1.8f)
             {
                 if(hit && link.HostTraces) Strike(contact,link,d.outside);
-                spray.RemoveAt(i);continue;
+                spray[i]=spray[spray.Count-1];spray.RemoveAt(spray.Count-1);continue;
             }
             d.pos+=path;spray[i]=d;
-            if(scale>0 && mat!=null) Graphics.DrawMesh(bead,Matrix4x4.TRS(d.pos,Quaternion.FromToRotation(Vector3.up,d.velocity),
-                new Vector3(1,1+d.velocity.magnitude*.22f,1)*d.width*scale),mat,0,null,0,null,ShadowCastingMode.Off,false);
+            if(scale>0 && mat!=null)
+            {
+                var tail=d.velocity*Mathf.Min(.048f,d.age);
+                float radius=d.width*scale;
+                Graphics.DrawMesh(bead,Matrix4x4.TRS(d.pos-tail*.5f,Quaternion.FromToRotation(Vector3.up,d.velocity),
+                    new Vector3(radius,radius+tail.magnitude*.5f,radius)),mat,0,null,0,null,ShadowCastingMode.Off,false);
+            }
         }
     }
     internal void React(Rig rig,PlayerControllerB? owner,FieldSession link)

@@ -55,7 +55,8 @@ internal sealed partial class Trails
     internal bool scent;
     sealed class Wear
     {
-        internal Vector3 last;
+        internal Vector3 last,stamp;
+        internal bool tracking,aboard;
         internal float next,distance,soil;
         internal readonly float[] gloves=new float[2];
         internal Transform?[]? hands;
@@ -76,7 +77,19 @@ internal sealed partial class Trails
         internal Transform? anchor;
         internal Vector3 World(Transform deck)=>anchor!=null?anchor.TransformPoint(point):ship?deck.TransformPoint(point):point;
     }
-    readonly List<Spot> spots=new();
+    readonly List<Spot> spots=new(TraceRules.Limit);
+    readonly Stack<Spot> pool=new(TraceRules.Limit);
+    void Recycle(int i)
+    {
+        var old=spots[i];old.anchor=null;pool.Push(old);spots.RemoveAt(i);
+    }
+    Spot Rent()
+    {
+        if(spots.Count>=TraceRules.Limit) Recycle(0);
+        var spot=pool.Count>0?pool.Pop():new Spot();
+        spots.Add(spot);
+        return spot;
+    }
     readonly Dictionary<PlayerControllerB,Wear> crew=new();
     readonly List<PlayerControllerB> gone=new();
     readonly Dictionary<Print,Mesh> shapes=new();
@@ -87,7 +100,7 @@ internal sealed partial class Trails
     {
         ResetSpray();
         foreach(var shape in shapes.Values) Object.Destroy(shape);
-        shapes.Clear();spots.Clear();crew.Clear();gone.Clear();
+        shapes.Clear();while(spots.Count>0) Recycle(spots.Count-1);warm=0;crew.Clear();gone.Clear();
         glass=wiping=nextScan=nextScent=0;
     }
 
@@ -169,12 +182,13 @@ internal sealed partial class Trails
         var at=ship?deck.TransformPoint(p.Point):p.Point;
         if(!Physics.Raycast(at+Vector3.up*.4f,Vector3.down,out var hit,1.15f,
             StartOfRound.Instance.collidersAndRoomMaskAndDefault & ~(1<<2),QueryTriggerInteraction.Ignore) || hit.normal.y<.46f) return;
-        if(spots.Count>=TraceRules.Limit) spots.RemoveAt(0);
+
         var normal=ship?deck.InverseTransformDirection(hit.normal):hit.normal;
-        spots.Add(new Spot{packet=p,age=p.Peer*.01f,point=ship?deck.InverseTransformPoint(hit.point):hit.point,
-            normal=normal,ship=ship,outdoors=(p.Stock&2)!=0,kind=(Print)p.Data,
-            turn=Quaternion.FromToRotation(Vector3.up,normal)*Quaternion.Euler(0,p.Arg,0),
-            size=p.Data==(int)Print.Pool?3.9f:p.Data==(int)Print.Drop?1.05f:1});
+        var spot=Rent();
+        spot.packet=p;spot.age=p.Peer*.01f;spot.point=ship?deck.InverseTransformPoint(hit.point):hit.point;
+        spot.normal=normal;spot.ship=ship;spot.outdoors=(p.Stock&2)!=0;spot.kind=(Print)p.Data;
+        spot.turn=Quaternion.FromToRotation(Vector3.up,normal)*Quaternion.Euler(0,p.Arg,0);
+        spot.size=spot.kind==Print.Pool?5.8f:spot.kind==Print.Drop?3.5f:1;
     }
     static void PrintAt(PlayerControllerB p,FieldSession link,Print type,Vector3 offset)
     {
@@ -225,14 +239,37 @@ internal sealed partial class Trails
         float dt=Time.deltaTime;
         w.soil=TraceRules.Soil(w.soil,dt,wet,bleed,rain);
         Touch(p,w,state,wet,deck);
+        if(wet || !bleed) w.tracking=false;
         if(wet){w.steps=0;if(local) glass=Mathf.Max(0,glass-dt*.6f);return;}
         if(!link.HostTraces) return;
         bool carried=link.Passenger(p.actualClientId,out _);
-        if(bleed && Time.time>=w.next)
+        if(bleed)
         {
-            bool moving=d>.0005f || carried;
-            w.next=Time.time+TraceRules.Interval(state,moving);
-            PrintAt(p,link,moving?Print.Drop:Print.Pool,p.transform.right*(w.left?.045f:-.045f));
+            bool aboard=p.isInElevator || p.isInHangarShipRoom;
+            var delta=pos-w.stamp;
+            float length=delta.magnitude;
+            if(!w.tracking || aboard!=w.aboard || length>=2)
+            {
+                w.tracking=true;w.aboard=aboard;w.stamp=pos;
+                PrintAt(p,link,Print.Drop,Vector3.zero);
+                w.next=Time.time+.45f;
+            }
+            else if(length>=TraceRules.Step)
+            {
+                var step=delta.normalized*TraceRules.Step;
+                int samples=TraceRules.Samples(length);
+                for(int n=0;n<samples;n++)
+                {
+                    w.stamp+=step;
+                    PrintAt(p,link,Print.Drop,aboard?deck.TransformPoint(w.stamp)-p.transform.position:w.stamp-pos);
+                }
+                w.next=Time.time+.45f;
+            }
+            else if(Time.time>=w.next)
+            {
+                PrintAt(p,link,Print.Pool,Vector3.zero);
+                w.next=Time.time+TraceRules.Interval(state,false);
+            }
         }
         if(carried || (state&(Report.Down|Report.Head))!=0 || !p.isInHangarShipRoom && p.thisController!=null && p.IsOwner && !p.thisController.isGrounded) return;
         w.distance+=d;
@@ -274,13 +311,14 @@ internal sealed partial class Trails
         leaving=false;
         var deck=round.elevatorTransform;
         if(deck==null || round.allPlayerScripts==null) return;
+        Warm(owner);
         bool rain=round.currentLevel?.currentWeather is LevelWeatherType.Rainy or LevelWeatherType.Stormy;
         for(int i=spots.Count-1;i>=0;i--)
         {
             var s=spots[i];
             s.age=TraceRules.Age(s.age,Time.deltaTime,s.outdoors,rain);
-            if(s.age>=100){spots.RemoveAt(i);continue;}
-            if(s.anchor is not null && s.anchor==null){spots.RemoveAt(i);continue;}
+            if(s.age>=100){Recycle(i);continue;}
+            if(s.anchor is not null && s.anchor==null){Recycle(i);continue;}
             var rot=s.anchor!=null?s.anchor.rotation*s.turn:s.ship?deck.rotation*s.turn:s.turn;
             Draw(s.kind,s.World(deck)+rot*Vector3.up*.005f,rot,s.size*Mathf.Clamp01((100-s.age)/18),BloodArt.Shade(fade[TraceRules.Dry(s.age)]));
         }

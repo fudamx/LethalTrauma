@@ -107,10 +107,66 @@ internal static class TraumaWorld
 
     // Snapshot the posed suit before hiding the lost bones. Keep the source UVs
     // and submeshes. Some Unity builds strip CPU-readable skin weight buffers.
+    sealed class Layout
+    {
+        internal bool[] selected=null!;
+        internal int[][] surfaces=null!;
+        internal SuitEdges seams=null!;
+    }
+    static readonly Dictionary<(Mesh,Limb),Layout> layouts=new();
+    static readonly Stack<GameObject> ready=new();
+    static readonly Stack<Mesh> buffers=new();
+    static GameObject Shell()
+    {
+        var obj=new GameObject("LT spare");
+        obj.SetActive(false);
+        obj.AddComponent<MeshFilter>();
+        obj.AddComponent<MeshRenderer>();
+        return obj;
+    }
+    internal static void Prepare(PlayerControllerB player,Limb limb)
+    {
+        var obj=Shell();
+        buffers.Push(new Mesh());
+        var skin=player.thisPlayerModel;
+        if(skin!=null && skin.sharedMesh!=null && skin.sharedMesh.isReadable &&
+            !layouts.ContainsKey((skin.sharedMesh,limb)))
+            Extract(obj,player.transform,player.playerBodyAnimator,limb,skin,false);
+        var filter=obj.GetComponent<MeshFilter>();
+        if(filter.sharedMesh!=null) buffers.Push(filter.sharedMesh);
+        filter.sharedMesh=null;
+        ready.Push(obj);
+    }
+    // A native pickup can outlive its visual. Only detached, settled shells
+    // without physics components may be used for another network object.
+    internal static void Release(int id,GameObject model)
+    {
+        if(pieces.TryGetValue(id,out var old) && old.Model==model) pieces.Remove(id);
+        if(ready.Count>=8 || model.transform.childCount!=0 || model.GetComponent<Rigidbody>()!=null ||
+           model.GetComponent<Collider>()!=null || !model.TryGetComponent<MeshFilter>(out var filter) || filter.sharedMesh==null)
+        {DisposeModel(model);return;}
+        Plugin.Instance?.trails.Forget(model.transform);
+        model.SetActive(false);
+        model.transform.SetParent(null,false);
+        model.transform.localScale=Vector3.one;
+        model.layer=0;
+        var renderer=model.GetComponent<MeshRenderer>();
+        renderer.forceRenderingOff=false;renderer.enabled=true;
+        if(buffers.Count<8) buffers.Push(filter.sharedMesh);
+        else Object.Destroy(filter.sharedMesh);
+        filter.sharedMesh=null;
+        ready.Push(model);
+    }
     internal static void DisposeModel(GameObject model)
     {
         var filter=model.GetComponent<MeshFilter>();
-        if(filter!=null && filter.sharedMesh!=null) Object.Destroy(filter.sharedMesh);
+        if(filter!=null && filter.sharedMesh!=null)
+        {
+            var mesh=filter.sharedMesh;
+            filter.sharedMesh=null;
+            if(buffers.Count<8 && model.name.StartsWith("LT_")) buffers.Push(mesh);
+            else Object.Destroy(mesh);
+        }
         Object.Destroy(model);
     }
     private static bool Snapshot(GameObject model,PlayerControllerB p,Limb limb)
@@ -128,39 +184,48 @@ internal static class TraumaWorld
     internal static bool Extract(GameObject model,Transform root,Animator animator,Limb limb,SkinnedMeshRenderer skin,bool geometric)
     {
         if(skin==null || skin.sharedMesh==null) return false;
-        var mesh=new Mesh();
+        var mesh=buffers.Count>0?buffers.Pop():new Mesh();
         try
         {
             Rig.Bake(skin,mesh);
             var vertices=mesh.vertices;
-            var segments=Rig.Classify(skin,animator,vertices,geometric);
-            var selected=new bool[vertices.Length];
-            var flag=TraumaState.Flag(limb);
+            var key=(skin.sharedMesh,limb);
+            bool cache=!geometric && skin.sharedMesh.isReadable && layouts.Count<64;
+            if(!cache || !layouts.TryGetValue(key,out var layout))
+            {
+                var labels=Rig.Classify(skin,animator,vertices,geometric);
+                var flag=TraumaState.Flag(limb);
+                var faces=new int[mesh.subMeshCount][];
+                var used=new bool[vertices.Length];
+                int total=0;
+                for(int sub=0;sub<faces.Length;sub++)
+                {
+                    var tris=mesh.GetTriangles(sub);
+                    var kept=new List<int>();
+                    for(int i=0;i<tris.Length;i+=3)
+                    {
+                        int a=tris[i],b=tris[i+1],c=tris[i+2];
+                        if(labels[a]!=flag || labels[b]!=flag || labels[c]!=flag) continue;
+                        kept.Add(a);kept.Add(b);kept.Add(c);
+                        used[a]=used[b]=used[c]=true;
+                    }
+                    faces[sub]=kept.ToArray();
+                    total+=kept.Count;
+                }
+                if(total<36){Object.Destroy(mesh);return false;}
+                layout=new Layout{surfaces=faces,selected=used,seams=new SuitEdges(vertices,faces)};
+                if(cache) layouts[key]=layout;
+            }
+            var selected=layout.selected;
+            var seams=layout.seams;
+            var matrix=skin.transform.localToWorldMatrix;
             Vector3 sum=Vector3.zero;
             int count=0;
             for(int i=0;i<vertices.Length;i++)
-            {
-                vertices[i]=skin.transform.TransformPoint(vertices[i]);
-                if(segments[i]!=flag) continue;
-                selected[i]=true;sum+=vertices[i];count++;
-            }
-            if(count<15) {Object.Destroy(mesh);return false;}
+                if(selected[i]) {vertices[i]=matrix.MultiplyPoint3x4(vertices[i]);sum+=vertices[i];count++;}
+            if(count<15){Object.Destroy(mesh);return false;}
             var centre=sum/count;
-            int total=0;
-            var surfaces=new int[mesh.subMeshCount][];
-            for(int sub=0;sub<mesh.subMeshCount;sub++)
-            {
-                var tris=mesh.GetTriangles(sub);
-                var kept=new List<int>();
-                for(int i=0;i<tris.Length;i+=3)
-                    if(selected[tris[i]] && selected[tris[i+1]] && selected[tris[i+2]])
-                    {kept.Add(tris[i]);kept.Add(tris[i+1]);kept.Add(tris[i+2]);}
-                surfaces[sub]=kept.ToArray();
-                mesh.SetTriangles(kept,sub);
-                total+=kept.Count;
-            }
-            if(total<36) {Object.Destroy(mesh);return false;}
-            var seams=new SuitEdges(vertices,surfaces);
+            for(int sub=0;sub<layout.surfaces.Length;sub++) mesh.SetTriangles(layout.surfaces[sub],sub,false);
             for(int i=0;i<vertices.Length;i++) vertices[i]=selected[i]?vertices[i]-centre:Vector3.zero;
             seams.Close(vertices);
             mesh.vertices=vertices;
@@ -195,8 +260,8 @@ internal static class TraumaWorld
             }
             if(seams.Count>0) new CapSurface().Apply(mesh,seams.Faces,mesh.subMeshCount-1);
             model.transform.position=centre;
-            model.AddComponent<MeshFilter>().sharedMesh=mesh;
-            model.AddComponent<MeshRenderer>().sharedMaterials=mats.ToArray();
+            (model.GetComponent<MeshFilter>()??model.AddComponent<MeshFilter>()).sharedMesh=mesh;
+            (model.GetComponent<MeshRenderer>()??model.AddComponent<MeshRenderer>()).sharedMaterials=mats.ToArray();
             return true;
         }
         catch(System.Exception ex){Object.Destroy(mesh);Debug.LogWarning("LT suit fallback: "+ex.Message);return false;}
@@ -211,7 +276,11 @@ internal static class TraumaWorld
                 if(candidate!=null && candidate.actualClientId==owner) {p=candidate;break;}
         var start = p == null ? end : p.transform.position + Vector3.up *
             (limb == Limb.Head ? 1.58f : (int)limb < 2 ? .67f : 1.22f);
-        var model = new GameObject("LT_" + limb);
+        var model=ready.Count>0?ready.Pop():Shell();
+        if(model==null) model=Shell();
+        model.name="LT_"+limb;
+        model.transform.rotation=Quaternion.identity;
+        model.SetActive(true);
         model.transform.position = animate ? start : end;
         var piece = new Piece { Owner=owner, Limb=limb, Model=model, Start=start, End=end,
             Born=Time.time - (animate ? 0f : 5f), Facing=p == null ? Quaternion.identity : p.transform.rotation };
@@ -222,6 +291,12 @@ internal static class TraumaWorld
             piece.Start=model.transform.position;
             if(!animate) model.transform.position=end;
             return;
+        }
+        if(limb==Limb.Head)
+        {
+            Object.Destroy(model);
+            model=piece.Model=new GameObject("LT_Head");
+            model.transform.SetPositionAndRotation(animate?start:end,piece.Facing);
         }
         Debug.LogWarning($"[LT part] {limb} fallback, model section unavailable");
         // Original low-poly protective clothing and helmet, built from Unity primitives.
@@ -332,6 +407,9 @@ internal static class TraumaWorld
     {
         foreach (var piece in pieces.Values) if (piece.Model != null) DisposeModel(piece.Model);
         pieces.Clear();
+        layouts.Clear();
+        while(ready.Count>0) Object.Destroy(ready.Pop());
+        while(buffers.Count>0) Object.Destroy(buffers.Pop());
         foreach(var frame in stretchers.Values) if(frame!=null) Object.Destroy(frame);
         stretchers.Clear();
     }

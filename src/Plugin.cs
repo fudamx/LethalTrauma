@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.27.1")]
+[BepInPlugin(Id, "Lethal Trauma", "0.27.2")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -117,7 +117,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             Instance = this;
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.27.1 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.27.2 loaded.");
         }
         catch (Exception ex)
         {

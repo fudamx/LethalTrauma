@@ -4,6 +4,10 @@ namespace LethalTrauma;
 internal enum Print { Drop, Pool, Palm, Boot, Tear }
 internal static class TraceRules
 {
+    internal const float Step=.135f;
+    internal static int Samples(float distance)=>distance>=2 || distance<Step?0:(int)(distance/Step);
+    internal static float JetSpeed(float pulse,bool detached)=>.42f+(detached?7:12)*pulse;
+    internal static float Pressure(float age,float bpm)=>age>=1.8f?0:.53f+.47f*SeverRules.Pulse(age,bpm);
     internal const int Limit=320;
     internal static float Age(float age,float dt,bool exposed,bool rain)=>age+Math.Max(0,dt)*(exposed && rain?12:1);
     internal static int Dry(float age)=>age<12?0:age<32?1:age<65?2:3;

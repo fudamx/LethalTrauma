@@ -52,6 +52,23 @@ Check(BoneNames.Sleeve("spine.003")==0,"never collapse shared sleeve root");
 Check(BoneNames.CanMaskSleeve(Report.LostLeftArm,14,14) && BoneNames.CanMaskSleeve(Report.LostRightArm,14,14),"retain animated side");
 Check(!BoneNames.CanMaskSleeve(Report.LostLeftArm,29,0) && !BoneNames.CanMaskSleeve(Report.LostArms,14,14),"reject invalid sleeve mapping");
 Check(BoneNames.Waist(.1f)==0 && BoneNames.Waist(.7f) is >0 and <1 && BoneNames.Waist(1.1f)==1,"smooth hip projection");
+Check(TraceRules.Samples(.01f)==0 && TraceRules.Samples(2)==0,"no trail on jitter or teleport");
+Check(TraceRules.Step<2*.048f*.74f*3.5f,"fresh stamps overlap at smallest radius");
+foreach(int fps272 in new[]{15,30,60,144})
+{
+    float carry272=0;
+    int stamps272=0;
+    for(int tick272=0;tick272<fps272;tick272++)
+    {
+        carry272+=8f/fps272;
+        int n272=TraceRules.Samples(carry272);
+        stamps272+=n272;
+        carry272-=n272*TraceRules.Step;
+    }
+    Check(stamps272==59 && carry272<TraceRules.Step,"distance trail at "+fps272+" fps");
+}
+Check(TraceRules.JetSpeed(TraceRules.Pressure(.25f,120),false)>6 && TraceRules.JetSpeed(TraceRules.Pressure(0,120),false)>12,"continuous pressure between pulses");
+Check(TraceRules.JetSpeed(TraceRules.Pressure(1.8f,120),false)<1,"jet returns to drip");
 Check(SeverRules.Pulse(0,120)==1 && SeverRules.Pulse(.25f,120)==0 && SeverRules.Pulse(.5f,120)>.6f,"arterial pulse");
 Check(SeverRules.Pulse(1.8f,180)==0 && SeverRules.Pulse(6,140)==0,"drip after burst");
 Check(SeverRules.Drain(2,0)>SeverRules.Drain(1,0) && SeverRules.Drain(1,0)>SeverRules.Drain(1,3) && SeverRules.Drain(0,1)==0,"blood loss scales with wounds");
