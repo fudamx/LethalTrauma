@@ -394,7 +394,7 @@ namespace LethalTrauma
     internal sealed class Atmosphere
     {
         public void NearbyBreath(PlayerControllerB p){}
-        public bool Diagnostic;public string Status="";
+        public bool Diagnostic;public string Status="",Performance="";
         public void Clear(){}
         public void Update(PlayerControllerB p,TraumaState b){}
         public void After(PlayerControllerB? p,TraumaState b,FieldSession f){}

@@ -24,6 +24,13 @@ Check(!BoneNames.InvalidMask(2863,2863,true,Report.LostArms),"both sleeves can d
     Check(PanelLayout.Priority(Report.Blood|Report.Leg,true,"U")=="[LMB] Bandage","bleeding takes priority over splint");
     Check(PanelLayout.Priority(Report.Down,true,"K")=="[K] Revive","custom wake binding");
     Check(PanelLayout.Priority(Report.Leg|TraumaState.FractureBit(Limb.RightLeg),true,"U")=="[LMB] Splint right leg","inspection matches automatic splint side");
+    var window=new FrameWindow();
+    Check(!window.Add(float.NaN) && !window.Add(0),"ignore invalid frame samples");
+    for(int i=0;i<95;i++) window.Add(.02f);
+    for(int i=0;i<4;i++) window.Add(.021f);
+    Check(window.Add(.021f) && window.Summary.Contains("100 frames") && window.Summary.Contains("p95 20"),"p95 excludes slowest five percent");
+    window.Add(.5f); window.Reset();
+    Check(window.Summary=="" && !window.Add(1.6f),"diagnostic sessions do not share timings");
     var vitals=new Vitals();
     Check(vitals.PulseText=="Pulse 72 BPM","resting pulse is visible");
     vitals.Pulse=155.6f;

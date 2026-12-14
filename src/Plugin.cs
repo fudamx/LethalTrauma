@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.26.8")]
+[BepInPlugin(Id, "Lethal Trauma", "0.26.9")]
 public sealed class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -112,7 +112,7 @@ public sealed class Plugin : BaseUnityPlugin
             Instance = this;
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.26.8 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.26.9 loaded.");
         }
         catch (Exception ex)
         {
@@ -809,7 +809,11 @@ public sealed class Plugin : BaseUnityPlugin
         float dim=Math.Max(Body.Life.Hypoxia,Body.Life.Recovery*.58f);
         if(dim>0) panel.Dim(dim);
         if(Body.Sight>0) panel.Impaired(Body.Sight,Body.Blur>0);
-        if(atmosphere.Diagnostic) GUI.Box(new Rect(8,50,Math.Min(620,Screen.width-16),32),atmosphere.Status);
+        if(atmosphere.Diagnostic)
+        {
+            GUI.Box(new Rect(8,50,Math.Min(620,Screen.width-16),32),atmosphere.Status);
+            GUI.Box(new Rect(8,82,Math.Min(620,Screen.width-16),28),atmosphere.Performance);
+        }
         if (!Visor.MenuVisible && showHud && (!inOrbit || !Visor.Visible || showPanel || grid.Open || Time.time < noticeUntil))
         {
             panel.Draw(Body, owner.health, owner.isInHangarShipRoom && !owner.isInsideFactory,

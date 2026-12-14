@@ -21,8 +21,11 @@ internal sealed class Atmosphere
     ChromaticAberration? aberration;
     readonly List<Material> materials=new();
     int triangles;
+    readonly FrameWindow frames=new();
+    float nextDiagnostic;
+    internal string Performance=>frames.Summary;
     internal bool Diagnostic;
-    internal string Status="LT 0.26.8 | Waiting for player";
+    internal string Status="LT 0.26.9 | Waiting for player";
     Mesh? lower;
     SuitEdges? seams;
     readonly List<Vector3> pose=new();
@@ -207,12 +210,12 @@ internal sealed class Atmosphere
     {
         var skin=p.thisPlayerModel;var cam=p.gameplayCamera;
         if(skin==null || skin.sharedMesh==null || cam==null)
-        {Status="LT 0.26.8 | No suit or camera";return;}
+        {Status="LT 0.26.9 | No suit or camera";return;}
         if(Native.Third || b.LostLegs==2 || b.Carried || b.Terminal || b.Life.Down ||
            p.isPlayerDead || p.inVehicleAnimation || p.isClimbingLadder)
-        {Status="LT 0.26.8 | Legs hidden by player state";return;}
+        {Status="LT 0.26.9 | Legs hidden by player state";return;}
         if(Vector3.Dot(cam.transform.forward,Vector3.down)<.12f)
-        {Status="LT 0.26.8 | Look down";return;}
+        {Status="LT 0.26.9 | Look down";return;}
         if(lower==null){lower=new Mesh();lower.MarkDynamic();}
         if(indices!=null && lower.subMeshCount>indices.Length) lower.subMeshCount=indices.Length;
         skin.GetSharedMaterials(materials);
@@ -273,7 +276,7 @@ internal sealed class Atmosphere
         for(int i=0;i<indices.Length;i++) lower!.SetTriangles(indices[i],i,false);
         int layer=0;
         while(layer<32 && (cam.cullingMask&(1<<layer))==0) layer++;
-        if(layer==32){Status="LT 0.26.8 | Empty camera mask";return;}
+        if(layer==32){Status="LT 0.26.9 | Empty camera mask";return;}
         var matrix=skin.transform.localToWorldMatrix;
         int draws=0;
         if(!b.Crawling)
@@ -323,8 +326,9 @@ internal sealed class Atmosphere
             Graphics.DrawMesh(lower,matrix,material,layer,cam,i,null,ShadowCastingMode.Off,true);
             draws++;
         }
-        if(Diagnostic)
+        if(Diagnostic && Time.unscaledTime>=nextDiagnostic)
         {
+            nextDiagnostic=Time.unscaledTime+.25f;
             int inside=0,total=0;
             lower.GetVertices(pose);
             var verts=pose;
@@ -335,13 +339,18 @@ internal sealed class Atmosphere
                     total++;
                     if(v.z>cam.nearClipPlane && v.z<cam.farClipPlane && v.x>=0 && v.x<=1 && v.y>=0 && v.y<=1) inside++;
                 }
-            Status=$"LT 0.26.8 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
+            Status=$"LT 0.26.9 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
         }
     }
 
     internal void After(PlayerControllerB? owner,TraumaState body,FieldSession field)
     {
         if(owner==null) return;
+        if(Diagnostic)
+        {
+            if(frames.Add(Time.unscaledDeltaTime)) Debug.Log($"[LT frame] {Performance} | {Status}");
+        }
+        else frames.Reset();
         Legs(owner,body);
         foreach(var p in StartOfRound.Instance.allPlayerScripts)
         {
@@ -361,7 +370,7 @@ internal sealed class Atmosphere
         if(color!=null) Object.Destroy(color);
         if(profile!=null) Object.Destroy(profile);
         if(probe!=null) Object.Destroy(probe);
-        materials.Clear();Diagnostic=false;
+        materials.Clear();Diagnostic=false;frames.Reset();nextDiagnostic=0;
         if(lower!=null) Object.Destroy(lower);
         foreach(var clip in sounds.Values) if(clip!=null) Object.Destroy(clip);
         if(heartbeat!=null) { heartbeat.Stop(); Object.Destroy(heartbeat); heartbeat=null; }

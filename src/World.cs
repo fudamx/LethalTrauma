@@ -106,17 +106,25 @@ internal static partial class World
         int result = 0;
         float best = -5f;
         if (p.gameplayCamera == null) return 0;
-        var view = p.gameplayCamera.transform;
-        foreach (var row in floorItems)
+        if(floorItems.Count==0 || Player(p.actualClientId)!=p) return 0;
+        var centre=Centre(p);
+        var view=p.gameplayCamera.transform;
+        var origin=view.position;
+        var forward=view.forward;
+        foreach(var row in floorItems)
         {
-            if (row.Value == null || !Native.Free(row.Value)) continue;
-            var point = row.Value.transform.position;
-            if (!WithinReach(p.actualClientId, point)) continue;
-            var offset = point - view.position;
-            float dot = Vector3.Dot(view.forward, offset.normalized);
-            if (aimed && dot < .98f) continue;
-            float score = dot - .08f * offset.magnitude;
-            if (score > best) { result = row.Key; best = score; }
+            if(row.Value==null) continue;
+            var point=row.Value.transform.position;
+            if((point-centre).sqrMagnitude>8.41f) continue;
+            var offset=point-origin;
+            float distance=offset.magnitude;
+            float dot=distance>1e-5f?Vector3.Dot(forward,offset/distance):0;
+            if(aimed && dot<.98f) continue;
+            float score=dot-.08f*distance;
+            // Do the component lookup and obstruction test only for a possible winner.
+            if(score<=best || !Native.Free(row.Value) || !Clear(centre,point)) continue;
+            result=row.Key;
+            best=score;
         }
         return result;
     }
