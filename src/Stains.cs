@@ -74,6 +74,7 @@ internal sealed partial class Trails
         internal Quaternion turn;
         internal float age,size;
         internal int layer,style;
+        internal bool impact;
         internal bool ship,outdoors;
         internal Transform? anchor;
         internal Vector3 World(Transform deck)=>anchor!=null?anchor.TransformPoint(point):ship?deck.TransformPoint(point):point;
@@ -83,39 +84,43 @@ internal sealed partial class Trails
     {
         if(s.anchor!=other.anchor || s.ship!=other.ship || Vector3.Dot(s.normal,other.normal)<.97f) return false;
         var diff=s.point-other.point;
-        float radius=.10f*(Mathf.Max(s.size,3.5f)+Mathf.Max(other.size,3.5f));
+        float radius=.092f*(s.size+other.size);
         return diff.sqrMagnitude<=radius*radius && Mathf.Abs(Vector3.Dot(diff,s.normal))<=.012f;
     }
     void StackSpot(Spot s,bool vary=true)
     {
         if(vary) Vary(s);
-        int occupied=0,oldest=0;
-        for(int i=spots.Count-2;i>=0;i--)
+        var pool=s.impact?splashes:paths;
+        var marks=pool.active;
+        int occupied=0,nearest=-1;
+        float best=float.MaxValue;
+        for(int i=marks.Count-2;i>=0;i--)
         {
-            var other=spots[i];
+            var other=marks[i];
             if(!Overlap(s,other)) continue;
             occupied|=1<<other.layer;
-            oldest=other.layer;
+            float range=(other.point-s.point).sqrMagnitude;
+            if(range<best){best=range;nearest=i;}
         }
         s.layer=TraceRules.NextDepth(occupied);
         if(s.layer>=0) return;
-        // A wide new pool can overlap several otherwise disjoint marks on one layer.
-        s.layer=oldest;
-        for(int i=spots.Count-2;i>=0;i--)
-            if(spots[i].layer==oldest && Overlap(s,spots[i])) Recycle(i);
+        // Saturated patch: refresh the closest existing mark of this stream.
+        // Never retire neighbours just to open up a depth slot.
+        var existing=marks[nearest];
+        existing.age=Mathf.Min(existing.age,s.age);
+        marks.RemoveAt(nearest);marks.Insert(marks.Count-1,existing);
+        s.anchor=null;
+        pool.Return(marks.Count-1);
     }
-    readonly List<Spot> spots=new(TraceRules.Limit);
-    readonly Stack<Spot> pool=new(TraceRules.Limit);
+    readonly MarkPool<Spot> paths=new(),splashes=new();
+    int MarkCount=>paths.active.Count+splashes.active.Count;
+    Spot Mark(int i)=>i<paths.active.Count?paths.active[i]:splashes.active[i-paths.active.Count];
     void Recycle(int i)
     {
-        var old=spots[i];old.anchor=null;pool.Push(old);spots.RemoveAt(i);
-    }
-    Spot Rent()
-    {
-        if(spots.Count>=TraceRules.Limit) Recycle(0);
-        var spot=pool.Count>0?pool.Pop():new Spot();
-        spots.Add(spot);
-        return spot;
+        var pool=i<paths.active.Count?paths:splashes;
+        if(pool==splashes) i-=paths.active.Count;
+        pool.active[i].anchor=null;
+        pool.Return(i);
     }
     readonly Dictionary<PlayerControllerB,Wear> crew=new();
     readonly List<PlayerControllerB> gone=new();
@@ -130,7 +135,7 @@ internal sealed partial class Trails
         wetMaterials.Clear();
         for(int i=0;i<films.Length;i++){films[i]?.Clear();films[i]=null;}
         foreach(var shape in shapes.Values) Object.Destroy(shape);
-        shapes.Clear();while(spots.Count>0) Recycle(spots.Count-1);warm=0;crew.Clear();gone.Clear();
+        shapes.Clear();while(MarkCount>0) Recycle(MarkCount-1);warm=0;crew.Clear();gone.Clear();
         glass=wiping=nextScan=nextScent=0;
     }
 
@@ -196,6 +201,7 @@ internal sealed partial class Trails
         // HDRP Lit uses the scene probe atlas and sky fallback automatically.
         // Keep the dielectric specular response separate from the suit palette.
         var mat=new Material(source){name="LT blood "+stage};
+        if(style>=0 && SystemInfo.supportsInstancing) mat.enableInstancing=true;
         float gloss=TraceRules.Gloss(stage);
         if(mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness",gloss);
         if(mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness",gloss);
@@ -216,12 +222,30 @@ internal sealed partial class Trails
         if(material!=null) Graphics.DrawMesh(style>=0?Pattern(style).mesh:Shape(type),Matrix4x4.TRS(position,rotation,Vector3.one*(size*Mathf.Sqrt(scale))),
             material,layer,camera,0,null,ShadowCastingMode.Off,false);
     }
+    // Submit repeated puddle meshes in batches. Footprints and gloves keep their own materials.
+    sealed class Batch
+    {
+        internal readonly Matrix4x4[] poses=new Matrix4x4[256];
+        internal int count;
+    }
+    readonly Batch?[] batches=new Batch?[20];
+    void Flush(int index)
+    {
+        var batch=batches[index];
+        if(batch==null || batch.count==0) return;
+        int style=index/4;
+        var mat=BloodMaterial(index%4,style);
+        if(mat!=null) Graphics.DrawMeshInstanced(Pattern(style).mesh,0,mat,batch.poses,batch.count,
+            null,ShadowCastingMode.Off,false,0,null,LightProbeUsage.Off);
+        batch.count=0;
+    }
     internal IEnumerable<Packet> Recent()
     {
-        for(int i=Math.Max(0,spots.Count-48);i<spots.Count;i++)
+        foreach(var pool in new[]{paths,splashes})
+        for(int i=Math.Max(0,pool.active.Count-48);i<pool.active.Count;i++)
         {
-            var packet=spots[i].packet;
-            packet.Peer=(ulong)(spots[i].age*100);
+            var packet=pool.active[i].packet;
+            packet.Peer=(ulong)(pool.active[i].age*100);
             yield return packet;
         }
     }
@@ -239,6 +263,7 @@ internal sealed partial class Trails
         {
             // Enlarge the last trail mark in place. Particle impacts have their
             // own collision packets and must never become a player's puddle.
+            var spots=paths.active;
             for(int i=spots.Count-1;i>=0;i--)
             {
                 var old=spots[i];
@@ -247,30 +272,31 @@ internal sealed partial class Trails
                 if((old.packet.Point-p.Point).sqrMagnitude>.0001f) break;
                 old.kind=Print.Pool;old.packet=p;old.age=p.Peer*.01f;
                 old.size=Mathf.Min(5.8f,old.size+.82f);
+                old.style=TraceRules.Style(TraceRules.Seed(p.Point.x,p.Point.y,p.Point.z,p.Arg),false);
                 spots.RemoveAt(i);spots.Add(old);StackSpot(old,false);
                 return;
             }
         }
         var normal=ship?deck.InverseTransformDirection(hit.normal):hit.normal;
-        var spot=Rent();
+        var spot=paths.Rent();spot.impact=false;
         spot.packet=p;spot.age=p.Peer*.01f;spot.point=ship?deck.InverseTransformPoint(hit.point):hit.point;
         spot.normal=normal;spot.ship=ship;spot.outdoors=(p.Stock&2)!=0;spot.kind=(Print)p.Data;
         spot.turn=Quaternion.FromToRotation(Vector3.up,normal)*Quaternion.Euler(0,p.Arg,0);
-        spot.size=spot.kind==Print.Pool?5.8f:spot.kind==Print.Drop?3.5f:1;
+        spot.size=spot.kind==Print.Pool?5.8f:spot.kind==Print.Drop?3.95f:1;
         StackSpot(spot);
     }
-    static void PrintAt(PlayerControllerB p,FieldSession link,Print type,Vector3 offset)
+    static void PrintAt(PlayerControllerB p,FieldSession link,Print type,Vector3 offset,Vector3? heading=null)
     {
         var deck=StartOfRound.Instance.elevatorTransform;
         bool ship=p.isInHangarShipRoom || p.isInElevator;
         var pos=p.transform.position+offset;
-        var forward=ship?deck.InverseTransformDirection(p.transform.forward):p.transform.forward;
+        var forward=heading??(ship?deck.InverseTransformDirection(p.transform.forward):p.transform.forward);
         link.EmitTrace(new Packet {Op=Op.Trace,Actor=p.actualClientId,Point=ship?deck.InverseTransformPoint(pos):pos,
             Data=(int)type,Stock=ship?1:p.isInsideFactory?0:2,Arg=Mathf.RoundToInt(Mathf.Atan2(forward.x,forward.z)*Mathf.Rad2Deg)});
     }
     void Sense(Transform deck)
     {
-        if(!scent || spots.Count==0 || Time.time<nextScent) return;
+        if(!scent || MarkCount==0 || Time.time<nextScent) return;
         nextScent=Time.time+4;
         var enemies=RoundManager.Instance?.SpawnedEnemies;
         if(enemies==null) return;
@@ -278,9 +304,9 @@ internal sealed partial class Trails
         {
             if(enemy is not CrawlerAI || enemy.isEnemyDead || !enemy.IsOwner || enemy.currentBehaviourStateIndex!=0 ||
                 enemy.agent==null || !enemy.agent.isOnNavMesh) continue;
-            for(int i=spots.Count-1;i>=0;i--)
+            for(int i=MarkCount-1;i>=0;i--)
             {
-                var s=spots[i];
+                var s=Mark(i);
                 if(s.ship || s.outdoors!=enemy.isOutside || !TraceRules.Fresh(s.age,s.kind)) continue;
                 var point=s.World(deck);
                 if((point-enemy.transform.position).sqrMagnitude>64) continue;
@@ -316,6 +342,7 @@ internal sealed partial class Trails
         {
             bool aboard=p.isInElevator || p.isInHangarShipRoom;
             var delta=pos-w.stamp;
+            delta.y=0;
             float length=delta.magnitude;
             if(!w.tracking || aboard!=w.aboard || length>=2)
             {
@@ -330,7 +357,8 @@ internal sealed partial class Trails
                 for(int n=0;n<samples;n++)
                 {
                     w.stamp+=step;
-                    PrintAt(p,link,Print.Drop,aboard?deck.TransformPoint(w.stamp)-p.transform.position:w.stamp-pos);
+                    w.stamp.y=pos.y;
+                    PrintAt(p,link,Print.Drop,aboard?deck.TransformPoint(w.stamp)-p.transform.position:w.stamp-pos,step);
                 }
                 w.next=Time.time+.45f;
             }
@@ -344,9 +372,9 @@ internal sealed partial class Trails
         w.distance+=d;
         if(w.distance<(crawl?.36f:.55f)) return;
         w.distance=0;w.left=!w.left;
-        for(int i=spots.Count-1;i>=0;i--)
+        for(int i=MarkCount-1;i>=0;i--)
         {
-            var s=spots[i];
+            var s=Mark(i);
             if(!TraceRules.Fresh(s.age,s.kind) || (p.transform.position-s.World(deck)).sqrMagnitude>.16f) continue;
             if(!crawl) w.steps=4;
             break;
@@ -382,15 +410,30 @@ internal sealed partial class Trails
         if(deck==null || round.allPlayerScripts==null) return;
         Warm(owner);
         bool rain=round.currentLevel?.currentWeather is LevelWeatherType.Rainy or LevelWeatherType.Stormy;
-        for(int i=spots.Count-1;i>=0;i--)
+        for(int i=MarkCount-1;i>=0;i--)
         {
-            var s=spots[i];
+            var s=Mark(i);
             s.age=TraceRules.Age(s.age,Time.deltaTime,s.outdoors,rain);
             if(s.age>=TraceRules.Lifetime){Recycle(i);continue;}
             if(s.anchor is not null && s.anchor==null){Recycle(i);continue;}
+            var center=s.World(deck);
+            if(owner!=null && owner.gameplayCamera!=null && (center-owner.gameplayCamera.transform.position).sqrMagnitude>80*80) continue;
             var rot=s.anchor!=null?s.anchor.rotation*s.turn:s.ship?deck.rotation*s.turn:s.turn;
-            Draw(s.kind,s.World(deck)+rot*Vector3.up*TraceRules.Offset(s.layer),rot,s.size*TraceRules.Fade(s.age),0,stage:TraceRules.Dry(s.age),style:s.style);
+            if(scale<=0) continue;
+            var at=center+rot*Vector3.up*TraceRules.Depth(s.layer,s.impact);
+            float size=s.size*TraceRules.Fade(s.age);
+            int stage=TraceRules.Dry(s.age);
+            if(s.style<0 || !SystemInfo.supportsInstancing)
+                Draw(s.kind,at,rot,size,0,stage:stage,style:s.style);
+            else
+            {
+                int key=s.style*4+stage;
+                var batch=batches[key]??=new Batch();
+                batch.poses[batch.count++]=Matrix4x4.TRS(at,rot,Vector3.one*(size*Mathf.Sqrt(scale)));
+                if(batch.count==batch.poses.Length) Flush(key);
+            }
         }
+        for(int i=0;i<batches.Length;i++) Flush(i);
         Spray(link,owner,body);
         if(link.HostTraces) Sense(deck);
         if(Time.time>=nextScan)
@@ -607,11 +650,13 @@ internal sealed partial class Trails
                     ix.Add(start);ix.Add(start+1+i);ix.Add(start+1+(i+1)%n);
                 }
             }
-            Disc(0,0,style==4?.066f:.052f,style==4?.041f:.053f,72);
-            for(int i=0;i<3+style;i++)
+            bool smear=style>=3;
+            Disc(0,0,smear?.039f:.055f,smear?.087f:.054f,72);
+            for(int i=0;i<(smear?5:9+style);i++)
             {
                 float a=i*2.4f+style;
-                Disc(.084f*Mathf.Cos(a),.081f*Mathf.Sin(a),.0025f+i*.00042f,.0038f,9);
+                if(smear) Disc((i%2==0?1:-1)*(.055f+i*.003f),-.043f+i*.018f,.0016f,.016f+i*.001f,9);
+                else Disc(.084f*Mathf.Cos(a),.081f*Mathf.Sin(a),.0022f+i*.00028f,.0038f,9);
             }
             mesh.SetVertices(v);mesh.SetUVs(0,uv);mesh.SetTriangles(ix,0);
             mesh.RecalculateNormals();mesh.RecalculateTangents();
@@ -623,17 +668,28 @@ internal sealed partial class Trails
                 float r=Mathf.Sqrt(x*x+y*y);
                 float ripple=Mathf.PerlinNoise(x*9+style*3,y*9+17);
                 float clot=Mathf.PerlinNoise(x*4+7,y*4+style*5);
-                float edge=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.58f,.96f,r+.09f*(ripple-.5f)));
-                float ridge=Mathf.Clamp01(1-Mathf.Abs(r-.89f)*12);
-                heights[i]=ridge*.68f+ripple*.22f+clot*clot*clot*.8f;
-                float value=Mathf.Clamp01(.57f+.38f*edge+.13f*ripple-.12f*clot);
-                albedo[i]=new Color(value,value,value,Mathf.Clamp01((1.02f-r)*14+ripple-.52f));
-                packed[i]=new Color(0,1,1,Mathf.Clamp01(1-.67f*edge+.13f*(ripple-.5f)-.09f*clot*clot));
+                float fine=Mathf.PerlinNoise(x*29+23,y*29+style);
+                float lanes=smear?Mathf.PerlinNoise(x*24+style,y*2.7f+11):fine;
+                float noise=.48f*clot+.32f*ripple+.2f*fine-.5f;
+                float radial=r+noise*.29f+(smear?(.5f-lanes)*.22f:0);
+                float edge=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.54f,.95f,radial));
+                float ridge=Mathf.Clamp01(1-Mathf.Abs(radial-.89f)*12);
+                float streak=smear?Mathf.Clamp01((.55f-lanes)*2)*Mathf.Clamp01(.48f-y*.65f):0;
+                float alpha=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.81f,1.035f,radial));
+                alpha*=1-streak*.86f;
+                heights[i]=alpha*(.24f+ridge*.54f+ripple*.18f+clot*clot*clot*.8f+lanes*.16f);
+                float value=Mathf.Clamp01(.72f+.24f*edge+.11f*noise-.10f*clot);
+                // Fixed coverage dithering preserves semi-transparent fringes on opaque HDRP Lit.
+                float grain=(TraceRules.Seed(i%128,i/128,style,17)&255)/255f;
+                float coverage=Mathf.Clamp01(alpha+(grain-.5f)*4*alpha*(1-alpha));
+                albedo[i]=new Color(value,value*(.65f+.35f*edge),value*(.86f+.14f*edge),coverage);
+                packed[i]=new Color(0,1,1,TraceRules.FilmGloss(edge,noise,streak));
             }
             for(int i=0;i<heights.Length;i++)
             {
-                int k=Mathf.Clamp(i,128,heights.Length-129);
-                var dir=new Vector3(heights[k-1]-heights[k+1],heights[k-128]-heights[k+128],1).normalized;
+                int x=i%128;
+                var dir=new Vector3(heights[x==0?i:i-1]-heights[x==127?i:i+1],
+                    heights[i<128?i:i-128]-heights[i>=heights.Length-128?i:i+128],1).normalized;
                 normals[i]=new Color(.5f+.5f*dir.x,.5f+.5f*dir.y,.5f+.5f*dir.z,1);
             }
             void Upload(Texture2D tex,Color32[] data){tex.SetPixels32(data);tex.Apply(true,true);}
@@ -666,8 +722,9 @@ internal sealed partial class Trails
         if(s.kind!=Print.Drop && s.kind!=Print.Pool) return;
         var pt=s.packet.Point;
         int seed=TraceRules.Seed(pt.x,pt.y,pt.z,s.packet.Arg);
-        s.style=seed%5;
+        bool smear=!s.impact && s.kind==Print.Drop;
+        s.style=TraceRules.Style(seed,smear);
         s.size*=.94f+((seed>>8)&255)*.00075f;
-        s.turn*=Quaternion.Euler(0,(seed>>16)%360,0);
+        s.turn*=Quaternion.Euler(0,TraceRules.Spin(seed,smear),0);
     }
 }

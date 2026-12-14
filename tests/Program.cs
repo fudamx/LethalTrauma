@@ -52,10 +52,32 @@ Check(BoneNames.Sleeve("spine.003")==0,"never collapse shared sleeve root");
 Check(BoneNames.CanMaskSleeve(Report.LostLeftArm,14,14) && BoneNames.CanMaskSleeve(Report.LostRightArm,14,14),"retain animated side");
 Check(!BoneNames.CanMaskSleeve(Report.LostLeftArm,29,0) && !BoneNames.CanMaskSleeve(Report.LostArms,14,14),"reject invalid sleeve mapping");
 Check(BoneNames.Waist(.1f)==0 && BoneNames.Waist(.7f) is >0 and <1 && BoneNames.Waist(1.1f)==1,"smooth hip projection");
-Check(TraceRules.Limit==1500 && TraceRules.Lifetime==240,"long lived pool capacity");
-Check(TraceRules.Fade(216)==1 && TraceRules.Fade(228)==.5f && TraceRules.Fade(240)==0,"last 24 seconds fade");
-Check(TraceRules.Samples(.179f)==0 && TraceRules.Samples(.18f)==1 && TraceRules.Samples(.37f)==2,"minimum trail distance");
-Check(TraceRules.Age(0,20,true,true)==TraceRules.Lifetime,"rain washes exposed stains");
+{
+    var trail275=new MarkPool<object>();
+    var spray275=new MarkPool<object>();
+    trail275.Warm();spray275.Warm();
+    var start275=trail275.Rent();
+    for(int i=1;i<TraceRules.Limit;i++) trail275.Rent();
+    for(int i=0;i<TraceRules.Limit*4;i++) spray275.Rent();
+    Check(trail275.active.Count==1500 && spray275.active.Count==1500 && ReferenceEquals(start275,trail275.active[0]),"6000 spray impacts leave 1500 trail marks intact");
+    var splash275=spray275.active[0];
+    for(int i=0;i<3001;i++) trail275.Rent();
+    Check(ReferenceEquals(splash275,spray275.active[0]),"trail saturation preserves spray");
+    Check(TraceRules.Depth(15,false)<TraceRules.Depth(0,true),"independent depth bands");
+    Check(TraceRules.Fade(TraceRules.Age(0,180,true,true))==1,"even exposed marks survive three minutes of rain");
+    Check(TraceRules.FilmGloss(0,0,0)*.91f>.89f && Math.Abs(TraceRules.FilmGloss(1,0,0)*.91f-.35f)<.01f,"wet centre and dry edge");
+    bool valid275=true;
+    for(int i=0;i<500;i++)
+    {
+        int seed=TraceRules.Seed(i,-i,.42f,20);
+        valid275 &= TraceRules.Style(seed,true)>=3 && TraceRules.Style(seed,false)<3 && Math.Abs(TraceRules.Spin(seed,true))<=6;
+    }
+    Check(valid275,"directional smear selection and rotation bounds");
+}
+Check(TraceRules.Limit==1500 && TraceRules.Lifetime==294,"long lived pool capacity");
+Check(TraceRules.Fade(270)==1 && TraceRules.Fade(282)==.5f && TraceRules.Fade(294)==0,"last 24 seconds fade");
+Check(TraceRules.Samples(.209f)==0 && TraceRules.Samples(.21f)==1 && TraceRules.Samples(.43f)==2,"minimum trail distance");
+Check(TraceRules.Age(0,196,true,true)==TraceRules.Lifetime,"rain washes exposed stains");
 {
     var variants274=new bool[5];
     for(int j274=0;j274<100;j274++)
@@ -71,10 +93,10 @@ Check(TraceRules.Age(0,20,true,true)==TraceRules.Lifetime,"rain washes exposed s
     for(int k273=0;k273<16;k273++)
     {
         int slot273=TraceRules.NextDepth(layers273);
-        Check(slot273==k273 && (k273==0 || TraceRules.Offset(k273)>TraceRules.Offset(k273-1)),"progressive stain offset "+k273);
+        Check(slot273==k273 && (k273==0 || TraceRules.Depth(k273,false)>TraceRules.Depth(k273-1,false)),"progressive stain offset "+k273);
         layers273|=1<<slot273;
     }
-    Check(TraceRules.NextDepth(layers273)==-1 && TraceRules.Offset(500)<.008f,"saturated blood depth remains bounded");
+    Check(TraceRules.NextDepth(layers273)==-1 && TraceRules.Depth(500,true)<.008f,"saturated blood depth remains bounded");
     Check(TraceRules.NextDepth(layers273 ^ 32)==5,"reuse gap in overlapping marks");
     Check(TraceRules.Gloss(0)>=.85f && TraceRules.Gloss(0)<=.95f && TraceRules.Gloss(3)<TraceRules.Gloss(1),"fresh blood glossier than dry");
     Check(TraceRules.CrawlVertex(Report.None,Report.LostLegs,true) && !TraceRules.CrawlVertex(Report.Head,Report.LostLegs,true),"crawl torso without helmet or legs");
@@ -94,7 +116,7 @@ foreach(int fps272 in new[]{15,30,60,144})
         stamps272+=n272;
         carry272-=n272*TraceRules.Step;
     }
-    Check(stamps272==44 && carry272<TraceRules.Step,"distance trail at "+fps272+" fps");
+    Check(stamps272==38 && carry272<TraceRules.Step,"distance trail at "+fps272+" fps");
 }
 Check(TraceRules.JetSpeed(TraceRules.Pressure(.25f,120),false)>6 && TraceRules.JetSpeed(TraceRules.Pressure(0,120),false)>12,"continuous pressure between pulses");
 Check(TraceRules.JetSpeed(TraceRules.Pressure(1.8f,120),false)<1,"jet returns to drip");
@@ -135,7 +157,7 @@ foreach(bool cry271 in new[]{true,false})
     Check(TraceRules.Crawl(Report.Prone) && TraceRules.Crawl(Report.LostRightLeg),"both crawl modes leave palm prints");
     Check(TraceRules.Interval(Report.Heavy,true)<TraceRules.Interval(Report.Blood,true),"heavy bleeding shortens trail spacing");
     Check(TraceRules.Dry(0)==0 && TraceRules.Dry(40)==2 && TraceRules.Dry(70)==3,"blood darkens with age");
-    Check(TraceRules.Age(0,10,true,true)>100 && TraceRules.Age(0,10,false,true)==10,"rain only removes exposed marks");
+    Check(TraceRules.Age(0,10,true,true)>10 && TraceRules.Age(0,10,false,true)==10,"rain only removes exposed marks");
     Check(TraceRules.Soil(1,2,true,true,false)==0 && TraceRules.Soil(0,1,false,true,false)>0,"water cleans even during bleeding");
     Check(!TraceRules.Fresh(22,Print.Drop) && !TraceRules.Fresh(0,Print.Boot) && TraceRules.Fresh(1,Print.Palm),"shoe transfer and scent require fresh primary traces");
     var neck=new TraumaState();

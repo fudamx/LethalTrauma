@@ -13,16 +13,20 @@ internal static class TraceRules
         while((occupied&(1<<slot))!=0) slot=(slot+1)%16;
         return slot;
     }
-    internal static float Offset(int layer)=>.0012f+Math.Clamp(layer,0,15)*.0004f;
+    internal static float FilmGloss(float edge,float noise,float streak)=>
+        Math.Clamp(.99f-.61f*edge+.12f*noise-.25f*streak,0,1);
     internal static float Gloss(int stage)=>stage switch {0=>.91f,1=>.69f,2=>.42f,_=>.23f};
     internal static bool CrawlVertex(Report region,Report missing,bool torso)=>
         region==Report.None?torso:(region&Report.Loss)!=0 && (region&missing)==0;
-    internal const float Step=.18f;
+    internal const float Step=.21f;
     internal static int Samples(float distance)=>distance>=2 || distance<Step?0:(int)(distance/Step);
     internal static float JetSpeed(float pulse,bool detached)=>.42f+(detached?7:12)*pulse;
     internal static float Pressure(float age,float bpm)=>age>=1.8f?0:.53f+.47f*SeverRules.Pulse(age,bpm);
     internal const int Limit=1500;
-    internal const float Lifetime=240;
+    internal const float Lifetime=294;
+    internal static float Depth(int slot,bool spray)=>.001f+Math.Clamp(slot,0,15)*.00022f+(spray?.0036f:0);
+    internal static int Style(int seed,bool smear)=>smear?3+seed%2:seed%3;
+    internal static float Spin(int seed,bool smear)=>smear?((seed>>16)%13)-6:(seed>>16)%360;
     internal static float Fade(float age)=>Math.Clamp((Lifetime-age)/24,0,1);
     internal static int Seed(float x,float y,float z,int angle)
     {
@@ -34,7 +38,7 @@ internal static class TraceRules
             return (n^(n>>16))&int.MaxValue;
         }
     }
-    internal static float Age(float age,float dt,bool exposed,bool rain)=>age+Math.Max(0,dt)*(exposed && rain?12:1);
+    internal static float Age(float age,float dt,bool exposed,bool rain)=>age+Math.Max(0,dt)*(exposed && rain?1.5f:1);
     internal static int Dry(float age)=>age<12?0:age<32?1:age<65?2:3;
     internal static bool Crawl(Report s)=>(s&(Report.LostLegs|Report.Prone))!=0;
     internal static bool HasHand(Report s,bool left)=> (s&(left?Report.LostLeftArm:Report.LostRightArm))==0;
@@ -66,4 +70,26 @@ internal static class SeverRules
         (ushort)Component(v.x)|((ulong)(ushort)Component(v.y)<<16)|((ulong)(ushort)Component(v.z)<<32);
     internal static UnityEngine.Vector3 Decode(ulong v)=>new UnityEngine.Vector3{
         x=(short)v*.01f,y=(short)(v>>16)*.01f,z=(short)(v>>32)*.01f};
+}
+
+// Capacity is per stream. Retiring one stream never borrows from the other.
+internal sealed class MarkPool<T> where T:class,new()
+{
+    readonly System.Collections.Generic.Stack<T> free=new(TraceRules.Limit);
+    internal readonly System.Collections.Generic.List<T> active=new(TraceRules.Limit);
+    internal void Warm()
+    {
+        while(active.Count+free.Count<TraceRules.Limit) free.Push(new T());
+    }
+    internal T Rent()
+    {
+        if(active.Count==TraceRules.Limit) Return(0);
+        var mark=free.Count==0?new T():free.Pop();
+        active.Add(mark);
+        return mark;
+    }
+    internal void Return(int index)
+    {
+        free.Push(active[index]);active.RemoveAt(index);
+    }
 }

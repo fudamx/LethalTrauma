@@ -142,9 +142,9 @@ internal sealed partial class Trails
                     if(j.flowing && (point-j.Stump).sqrMagnitude<.0121f ||
                         j.part!=null && j.age<9 && (point-j.Outlet).sqrMagnitude<.0121f){touch=true;break;}
                 }
-                for(int i=spots.Count-1;i>=0 && !touch;i--)
+                for(int i=MarkCount-1;i>=0 && !touch;i--)
                 {
-                    var s=spots[i];
+                    var s=Mark(i);
                     if(s.age>=20) continue;
                     var delta=point-s.World(deck);
                     float radius=.05f+s.size*.05f;
@@ -185,10 +185,10 @@ internal sealed partial class Trails
         var normal=SeverRules.Decode(p.Detail.Low).normalized;
         if(normal.sqrMagnitude<.9f) return;
 
-        var spot=Rent();
+        var spot=splashes.Rent();spot.impact=true;
         spot.packet=p;spot.kind=Print.Drop;spot.point=p.Point;spot.normal=normal;spot.anchor=anchor;
         spot.age=p.Peer*.01f;spot.turn=Quaternion.FromToRotation(Vector3.up,normal)*Quaternion.Euler(0,p.Arg,0);
-        spot.ship=(p.Stock&1)!=0;spot.outdoors=(p.Stock&2)!=0;spot.size=1.1f+(p.Arg%8)*.16f;
+        spot.ship=(p.Stock&1)!=0;spot.outdoors=(p.Stock&2)!=0;spot.size=1.75f+(p.Arg%8)*.21f;
         StackSpot(spot);
     }
     void Strike(RaycastHit hit,FieldSession link,bool outside)
@@ -200,10 +200,11 @@ internal sealed partial class Trails
         bool item=basis!=null && basis!=deck;
         var normal=basis==null?hit.normal:basis.InverseTransformDirection(hit.normal);
         var local=basis==null?hit.point:basis.InverseTransformPoint(hit.point);
+        var spots=splashes.active;
         for(int i=spots.Count-1;i>=0 && i>=spots.Count-16;i--)
         {
             var s=spots[i];
-            if(s.age<.25f && s.anchor==basis && (s.point-local).sqrMagnitude<.0025f && Vector3.Dot(s.normal,normal)>.96f) return;
+            if(s.age<.25f && s.anchor==(item?basis:null) && s.ship==(ship && !item) && (s.point-local).sqrMagnitude<.0025f && Vector3.Dot(s.normal,normal)>.96f) return;
         }
         link.EmitTrace(new Packet{Op=Op.Trace,Stock=4|(ship && !item?1:0)|(outside && !ship?2:0),
             CaseId=item?Cases.Id(prop):Cases.NoId,Point=basis==null?hit.point:basis.InverseTransformPoint(hit.point),
@@ -228,7 +229,7 @@ internal sealed partial class Trails
     void Warm(PlayerControllerB? owner)
     {
         if(warm==0)
-            while(spots.Count+pool.Count<TraceRules.Limit) pool.Push(new Spot());
+            {paths.Warm();splashes.Warm();}
         else if(warm<=5) Shape((Print)(warm-1));
         else if(warm==6) PrepareBead();
         else if(warm==7 && crack==null) crack=Clip(false);
@@ -293,7 +294,7 @@ internal sealed partial class Trails
                 while(j.age>=j.next)
                 {
                     Emit(j,false,pulse);
-                    j.next+=j.age<1.8f?1/(65+95*pulse):.32f;
+                    j.next+=j.age<1.8f?1/(78+110*pulse):.32f;
                 }
             }
             else j.next=j.age;
