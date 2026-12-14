@@ -40,7 +40,7 @@ internal sealed class Effects
 
     public void Inhale(PlayerControllerB p)
     {
-        if (p.gameplayCamera == null) return;
+        if (p.gameplayCamera == null || Plugin.InhaleGain<=0) return;
         int slot=next++%breaths.Length;
         var clip=breaths[slot];
         if(clip==null)
@@ -59,7 +59,7 @@ internal sealed class Effects
             helmet.dopplerLevel=0;
             helmet.reverbZoneMix=0;
         }
-        helmet.PlayOneShot(clip,.088f);
+        helmet.PlayOneShot(clip,.088f*Plugin.InhaleGain);
     }
 
     AudioSource? tinnitus;
@@ -78,6 +78,12 @@ internal sealed class Effects
             tone=AudioClip.Create("LT ringing",data.Length,1,BreathSound.Rate,false);
             tone.SetData(data,0);
         }
+        if(tinnitus!=null && tinnitus.gameObject!=p.gameplayCamera.gameObject)
+        {
+            tinnitus.Stop();
+            Object.Destroy(tinnitus);
+            tinnitus=null;
+        }
         if(tinnitus==null)
         {
             tinnitus=p.gameplayCamera.gameObject.AddComponent<AudioSource>();
@@ -91,7 +97,7 @@ internal sealed class Effects
     {
         var state=p==null?null:Plugin.StateFor(p);
         float hearing=state?.Hearing??0;
-        Ring(p,down?0:hearing);
+        Ring(p,down?0:hearing*Plugin.RingGain);
         float recovery=Mathf.Max(state?.Life.Recovery??0,hearing*.74f);
         if ((!down && recovery<=0) || p == null) { ClearFilters(); return; }
         var listener = p.activeAudioListener;
@@ -105,7 +111,7 @@ internal sealed class Effects
             if(lowPass!=null) lowPass.cutoffFrequency=480+21520*(1-mix)*(1-mix);
             return;
         }
-        if(!down && hearing<=0) return;
+
         ClearFilters();
         lowPass=listener.gameObject.AddComponent<AudioLowPassFilter>();
         if(lowPass!=null)

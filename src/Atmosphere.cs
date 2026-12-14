@@ -22,7 +22,7 @@ internal sealed class Atmosphere
     readonly List<Material> materials=new();
     int triangles;
     internal bool Diagnostic;
-    internal string Status="LT 0.26.6 | Waiting for player";
+    internal string Status="LT 0.26.7 | Waiting for player";
     Mesh? lower;
     SuitEdges? seams;
     readonly List<Vector3> pose=new();
@@ -33,6 +33,7 @@ internal sealed class Atmosphere
     readonly List<int> used=new();
 
     readonly Dictionary<int,AudioClip> sounds=new();
+    AudioSource? heartbeat;
     float nextBeat,scan,threat;
     bool alone;
     AudioClip Sound(int id)
@@ -114,14 +115,29 @@ internal sealed class Atmosphere
         float pressure=life.Surroundings(Time.deltaTime,safe?0:Mathf.InverseLerp(.25f,.025f,luminance),
             safe?0:threat,!safe && alone,body.FeltPain);
         life.Stress(Time.deltaTime,Mathf.Max(StartOfRound.Instance.fearLevel,pressure),bright,sprint,effort,injury);
-        if(!life.Down && life.Pulse>105 && Time.time>=nextBeat)
+        float gain=BreathSound.BeatVolume(life.Pulse,Plugin.BeatGain);
+        if(heartbeat!=null && heartbeat.gameObject!=cam.gameObject)
+        {
+            heartbeat.Stop();
+            Object.Destroy(heartbeat);
+            heartbeat=null;
+        }
+        if(life.Down || gain<=0)
+        {
+            if(heartbeat!=null && heartbeat.isPlaying) heartbeat.Stop();
+        }
+        else if(Time.time>=nextBeat)
         {
             nextBeat=Time.time+60/life.Pulse;
-            var beat=new GameObject("LT internal pulse");
-            var source=beat.AddComponent<AudioSource>();
-            source.spatialBlend=0; source.clip=Sound(-1);
-            source.volume=Mathf.InverseLerp(105,175,life.Pulse)*.24f;
-            source.Play();Object.Destroy(beat,.5f);
+            if(heartbeat==null)
+            {
+                heartbeat=cam.gameObject.AddComponent<AudioSource>();
+                heartbeat.playOnAwake=false;
+                heartbeat.spatialBlend=0;
+                heartbeat.dopplerLevel=0;
+                heartbeat.reverbZoneMix=0;
+            }
+            heartbeat.PlayOneShot(Sound(-1),gain);
         }
         eyes.Update(life.EyesClosed && !life.Down?0:Time.deltaTime,luminance,!player.isUnderwater && !life.Down && !body.Terminal,Plugin.GlareScale);
         adapt=eyes.EV;
@@ -191,12 +207,12 @@ internal sealed class Atmosphere
     {
         var skin=p.thisPlayerModel;var cam=p.gameplayCamera;
         if(skin==null || skin.sharedMesh==null || cam==null)
-        {Status="LT 0.26.6 | No suit or camera";return;}
+        {Status="LT 0.26.7 | No suit or camera";return;}
         if(Native.Third || b.LostLegs==2 || b.Carried || b.Terminal || b.Life.Down ||
            p.isPlayerDead || p.inVehicleAnimation || p.isClimbingLadder)
-        {Status="LT 0.26.6 | Legs hidden by player state";return;}
+        {Status="LT 0.26.7 | Legs hidden by player state";return;}
         if(Vector3.Dot(cam.transform.forward,Vector3.down)<.12f)
-        {Status="LT 0.26.6 | Look down";return;}
+        {Status="LT 0.26.7 | Look down";return;}
         if(lower==null){lower=new Mesh();lower.MarkDynamic();}
         if(indices!=null && lower.subMeshCount>indices.Length) lower.subMeshCount=indices.Length;
         skin.GetSharedMaterials(materials);
@@ -257,7 +273,7 @@ internal sealed class Atmosphere
         for(int i=0;i<indices.Length;i++) lower!.SetTriangles(indices[i],i,false);
         int layer=0;
         while(layer<32 && (cam.cullingMask&(1<<layer))==0) layer++;
-        if(layer==32){Status="LT 0.26.6 | Empty camera mask";return;}
+        if(layer==32){Status="LT 0.26.7 | Empty camera mask";return;}
         var matrix=skin.transform.localToWorldMatrix;
         int draws=0;
         if(!b.Crawling)
@@ -319,7 +335,7 @@ internal sealed class Atmosphere
                     total++;
                     if(v.z>cam.nearClipPlane && v.z<cam.farClipPlane && v.x>=0 && v.x<=1 && v.y>=0 && v.y<=1) inside++;
                 }
-            Status=$"LT 0.26.6 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
+            Status=$"LT 0.26.7 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
         }
     }
 
@@ -348,6 +364,7 @@ internal sealed class Atmosphere
         materials.Clear();Diagnostic=false;
         if(lower!=null) Object.Destroy(lower);
         foreach(var clip in sounds.Values) if(clip!=null) Object.Destroy(clip);
+        if(heartbeat!=null) { heartbeat.Stop(); Object.Destroy(heartbeat); heartbeat=null; }
         sounds.Clear();scan=nextBeat=threat=0;
         tracks.Clear();seams=null;indices=null;source=null;volume=null;profile=null;probe=null;lower=null;color=null;
     }

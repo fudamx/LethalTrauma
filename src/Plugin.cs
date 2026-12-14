@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.26.6")]
+[BepInPlugin(Id, "Lethal Trauma", "0.26.7")]
 public sealed class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -63,9 +63,14 @@ public sealed class Plugin : BaseUnityPlugin
     private readonly Rig rig = new();
     private readonly SlotHud slotHud=new();
 
-    internal static float GlareScale=1;
+    internal static float GlareScale=1, InhaleGain=1, BeatGain=1, RingGain=1;
     private void Awake()
     {
+        float LocalVolume(string name)=>Config.Bind("Comfort",name,1f,
+            new ConfigDescription("Local helmet volume. Does not change AI or teammate hearing.",new AcceptableValueRange<float>(0,1))).Value;
+        InhaleGain=LocalVolume("BreathVolume");
+        BeatGain=LocalVolume("HeartbeatVolume");
+        RingGain=LocalVolume("RingingVolume");
         GlareScale=Config.Bind("Comfort","Glare",1f,new ConfigDescription("Brightness surge when leaving darkness. Zero disables the surge.",new AcceptableValueRange<float>(0,1))).Value;
         nativeHud=Config.Bind("Interface","NativePanels",true,"Use the game HUD for inspection and the medical bag. Set false for the overlay.");
         liftKey = Config.Bind("Controls", "Carry", Key.Y, "Lift or put down a casualty or separated part.");
@@ -107,7 +112,7 @@ public sealed class Plugin : BaseUnityPlugin
             Instance = this;
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.26.6 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.26.7 loaded.");
         }
         catch (Exception ex)
         {

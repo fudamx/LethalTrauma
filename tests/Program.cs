@@ -103,6 +103,8 @@ foreach(var kind in new[]{Supply.Monitor,Supply.Oxygen,Supply.Relief,Supply.Spli
     float pressure=stress.Surroundings(8,1,1,true,1);
     Check(pressure>.9f && stress.Surroundings(30,1,1,true,1)<=1,"bounded fear under repeated threat");
     Check(stress.Surroundings(8,0,0,false,0)<.03f,"regroup lowers fear");
+    Check(BreathSound.BeatVolume(100,1)==0 && BreathSound.BeatVolume(200,0)==0,"pulse silent at rest or muted");
+    Check(BreathSound.BeatVolume(180,1)==.24f && BreathSound.BeatVolume(175,.5f)==.12f,"bounded heartbeat volume");
     var metal=BreathSound.Foley(2);
     var cloth=BreathSound.Foley(0);
     Check(metal.Length==cloth.Length && Math.Abs(metal[400]-cloth[400])>.0001f,"different fabric on metal and snow");

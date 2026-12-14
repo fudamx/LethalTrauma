@@ -3,6 +3,8 @@ namespace LethalTrauma;
 
 internal static class BreathSound
 {
+    internal static float BeatVolume(float pulse,float gain)=>
+        .24f*Math.Clamp((pulse-105)/70,0,1)*Math.Clamp(gain,0,1);
     internal const int Rate=24000;
     // A close double thump, or filtered cloth noise with a buckle transient.
     internal static float[] Foley(int surface)
