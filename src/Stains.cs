@@ -73,7 +73,7 @@ internal sealed partial class Trails
         internal Vector3 point,normal;
         internal Quaternion turn;
         internal float age,size;
-        internal int layer;
+        internal int layer,style;
         internal bool ship,outdoors;
         internal Transform? anchor;
         internal Vector3 World(Transform deck)=>anchor!=null?anchor.TransformPoint(point):ship?deck.TransformPoint(point):point;
@@ -83,11 +83,12 @@ internal sealed partial class Trails
     {
         if(s.anchor!=other.anchor || s.ship!=other.ship || Vector3.Dot(s.normal,other.normal)<.97f) return false;
         var diff=s.point-other.point;
-        float radius=.09f*(s.size+other.size);
+        float radius=.10f*(Mathf.Max(s.size,3.5f)+Mathf.Max(other.size,3.5f));
         return diff.sqrMagnitude<=radius*radius && Mathf.Abs(Vector3.Dot(diff,s.normal))<=.012f;
     }
-    void StackSpot(Spot s)
+    void StackSpot(Spot s,bool vary=true)
     {
+        if(vary) Vary(s);
         int occupied=0,oldest=0;
         for(int i=spots.Count-2;i>=0;i--)
         {
@@ -127,6 +128,7 @@ internal sealed partial class Trails
         ResetSpray();
         foreach(var mat in wetMaterials.Values) if(mat!=null) Object.Destroy(mat);
         wetMaterials.Clear();
+        for(int i=0;i<films.Length;i++){films[i]?.Clear();films[i]=null;}
         foreach(var shape in shapes.Values) Object.Destroy(shape);
         shapes.Clear();while(spots.Count>0) Recycle(spots.Count-1);warm=0;crew.Clear();gone.Clear();
         glass=wiping=nextScan=nextScent=0;
@@ -185,9 +187,10 @@ internal sealed partial class Trails
         return shapes[type]=mesh;
     }
     readonly Dictionary<int,Material> wetMaterials=new();
-    Material? BloodMaterial(int stage)
+    Material? BloodMaterial(int stage,int style=-1)
     {
-        if(wetMaterials.TryGetValue(stage,out var cached) && cached!=null) return cached;
+        int key=stage+4*(style+1);
+        if(wetMaterials.TryGetValue(key,out var cached) && cached!=null) return cached;
         var source=World.Surface(BloodArt.Shade(fade[stage]));
         if(source==null) return null;
         // HDRP Lit uses the scene probe atlas and sky fallback automatically.
@@ -203,13 +206,14 @@ internal sealed partial class Trails
             mat.SetTexture("_Cube",ReflectionProbe.defaultTexture);
         mat.DisableKeyword("_SPECULARHIGHLIGHTS_OFF");
         mat.DisableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
-        return wetMaterials[stage]=mat;
+        if(style>=0) Pattern(style).Bind(mat,gloss);
+        return wetMaterials[key]=mat;
     }
-    internal void Draw(Print type,Vector3 position,Quaternion rotation,float size,int tint,int layer=0,Camera? camera=null,int stage=-1)
+    internal void Draw(Print type,Vector3 position,Quaternion rotation,float size,int tint,int layer=0,Camera? camera=null,int stage=-1,int style=-1)
     {
         if(scale<=0 || size<=0) return;
-        var material=stage<0?World.Surface(tint):BloodMaterial(stage);
-        if(material!=null) Graphics.DrawMesh(Shape(type),Matrix4x4.TRS(position,rotation,Vector3.one*(size*Mathf.Sqrt(scale))),
+        var material=stage<0?World.Surface(tint):BloodMaterial(stage,style);
+        if(material!=null) Graphics.DrawMesh(style>=0?Pattern(style).mesh:Shape(type),Matrix4x4.TRS(position,rotation,Vector3.one*(size*Mathf.Sqrt(scale))),
             material,layer,camera,0,null,ShadowCastingMode.Off,false);
     }
     internal IEnumerable<Packet> Recent()
@@ -231,6 +235,22 @@ internal sealed partial class Trails
         var at=ship?deck.TransformPoint(p.Point):p.Point;
         if(!SolidSurface.Cast(at+Vector3.up*.4f,Vector3.down,out var hit,1.15f) || hit.normal.y<.46f) return;
 
+        if(p.Data==(int)Print.Pool)
+        {
+            // Enlarge the last trail mark in place. Particle impacts have their
+            // own collision packets and must never become a player's puddle.
+            for(int i=spots.Count-1;i>=0;i--)
+            {
+                var old=spots[i];
+                if(old.packet.Actor!=p.Actor || (old.packet.Stock&4)!=0 || old.ship!=ship ||
+                    (old.kind!=Print.Drop && old.kind!=Print.Pool)) continue;
+                if((old.packet.Point-p.Point).sqrMagnitude>.0001f) break;
+                old.kind=Print.Pool;old.packet=p;old.age=p.Peer*.01f;
+                old.size=Mathf.Min(5.8f,old.size+.82f);
+                spots.RemoveAt(i);spots.Add(old);StackSpot(old,false);
+                return;
+            }
+        }
         var normal=ship?deck.InverseTransformDirection(hit.normal):hit.normal;
         var spot=Rent();
         spot.packet=p;spot.age=p.Peer*.01f;spot.point=ship?deck.InverseTransformPoint(hit.point):hit.point;
@@ -316,8 +336,8 @@ internal sealed partial class Trails
             }
             else if(Time.time>=w.next)
             {
-                PrintAt(p,link,Print.Pool,Vector3.zero);
-                w.next=Time.time+TraceRules.Interval(state,false);
+                PrintAt(p,link,Print.Pool,aboard?deck.TransformPoint(w.stamp)-p.transform.position:w.stamp-pos);
+                w.next=Time.time+2f;
             }
         }
         if(carried || (state&(Report.Down|Report.Head))!=0 || !p.isInHangarShipRoom && p.thisController!=null && p.IsOwner && !p.thisController.isGrounded) return;
@@ -366,10 +386,10 @@ internal sealed partial class Trails
         {
             var s=spots[i];
             s.age=TraceRules.Age(s.age,Time.deltaTime,s.outdoors,rain);
-            if(s.age>=100){Recycle(i);continue;}
+            if(s.age>=TraceRules.Lifetime){Recycle(i);continue;}
             if(s.anchor is not null && s.anchor==null){Recycle(i);continue;}
             var rot=s.anchor!=null?s.anchor.rotation*s.turn:s.ship?deck.rotation*s.turn:s.turn;
-            Draw(s.kind,s.World(deck)+rot*Vector3.up*TraceRules.Offset(s.layer),rot,s.size*Mathf.Clamp01((100-s.age)/18),0,stage:TraceRules.Dry(s.age));
+            Draw(s.kind,s.World(deck)+rot*Vector3.up*TraceRules.Offset(s.layer),rot,s.size*TraceRules.Fade(s.age),0,stage:TraceRules.Dry(s.age),style:s.style);
         }
         Spray(link,owner,body);
         if(link.HostTraces) Sense(deck);
@@ -552,5 +572,102 @@ internal static class SolidSurface
             nearest=h.distance;hit=h;
         }
         return nearest<float.MaxValue;
+    }
+}
+
+// Radial UVs keep the meniscus aligned with the torn edge of each silhouette.
+internal sealed partial class Trails
+{
+    sealed class Film
+    {
+        internal readonly Mesh mesh=new Mesh();
+        internal readonly Texture2D colour=Map(false),normal=Map(true),mask=Map(true);
+        static Texture2D Map(bool linear)=>new Texture2D(128,128,TextureFormat.RGBA32,true,linear)
+            {wrapMode=TextureWrapMode.Clamp};
+        internal Film(int style)
+        {
+            var v=new List<Vector3>();var uv=new List<Vector2>();var ix=new List<int>();
+            void Disc(float cx,float cz,float w,float h,int n)
+            {
+                int start=v.Count;
+                v.Add(new Vector3(cx,0,cz));uv.Add(new Vector2(.5f,.5f));
+                for(int i=0;i<n;i++)
+                {
+                    float a=2*Mathf.PI*i/n;
+                    float x=Mathf.Sin(a),z=Mathf.Cos(a);
+                    float radius=1;
+                    if(n>12)
+                    {
+                        radius+=.095f*Mathf.Sin(5*a+style)+.055f*Mathf.Cos(13*a-style);
+                        float spike=Mathf.Pow(Mathf.Max(0,Mathf.Sin((7+style)*a)),10);
+                        radius+=style switch {0=>.04f*spike,1=>.45f*spike,2=>.24f*x,3=>.18f*Mathf.Sin(3*a),_=>.21f*spike};
+                    }
+                    v.Add(new Vector3(cx+x*radius*w,0,cz+z*radius*h));
+                    uv.Add(new Vector2(.5f+.49f*x,.5f+.49f*z));
+                    ix.Add(start);ix.Add(start+1+i);ix.Add(start+1+(i+1)%n);
+                }
+            }
+            Disc(0,0,style==4?.066f:.052f,style==4?.041f:.053f,72);
+            for(int i=0;i<3+style;i++)
+            {
+                float a=i*2.4f+style;
+                Disc(.084f*Mathf.Cos(a),.081f*Mathf.Sin(a),.0025f+i*.00042f,.0038f,9);
+            }
+            mesh.SetVertices(v);mesh.SetUVs(0,uv);mesh.SetTriangles(ix,0);
+            mesh.RecalculateNormals();mesh.RecalculateTangents();
+            var heights=new float[128*128];
+            var albedo=new Color32[heights.Length];var packed=new Color32[heights.Length];var normals=new Color32[heights.Length];
+            for(int i=0;i<heights.Length;i++)
+            {
+                float x=(i%128-63.5f)/63.5f,y=(i/128-63.5f)/63.5f;
+                float r=Mathf.Sqrt(x*x+y*y);
+                float ripple=Mathf.PerlinNoise(x*9+style*3,y*9+17);
+                float clot=Mathf.PerlinNoise(x*4+7,y*4+style*5);
+                float edge=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.58f,.96f,r+.09f*(ripple-.5f)));
+                float ridge=Mathf.Clamp01(1-Mathf.Abs(r-.89f)*12);
+                heights[i]=ridge*.68f+ripple*.22f+clot*clot*clot*.8f;
+                float value=Mathf.Clamp01(.57f+.38f*edge+.13f*ripple-.12f*clot);
+                albedo[i]=new Color(value,value,value,Mathf.Clamp01((1.02f-r)*14+ripple-.52f));
+                packed[i]=new Color(0,1,1,Mathf.Clamp01(1-.67f*edge+.13f*(ripple-.5f)-.09f*clot*clot));
+            }
+            for(int i=0;i<heights.Length;i++)
+            {
+                int k=Mathf.Clamp(i,128,heights.Length-129);
+                var dir=new Vector3(heights[k-1]-heights[k+1],heights[k-128]-heights[k+128],1).normalized;
+                normals[i]=new Color(.5f+.5f*dir.x,.5f+.5f*dir.y,.5f+.5f*dir.z,1);
+            }
+            void Upload(Texture2D tex,Color32[] data){tex.SetPixels32(data);tex.Apply(true,true);}
+            Upload(colour,albedo);Upload(mask,packed);Upload(normal,normals);
+        }
+        internal void Bind(Material mat,float gloss)
+        {
+            if(mat.HasProperty("_BaseColorMap")) mat.SetTexture("_BaseColorMap",colour);
+            if(mat.HasProperty("_NormalMap"))
+            {
+                mat.SetTexture("_NormalMap",normal);mat.EnableKeyword("_NORMALMAP");mat.EnableKeyword("_NORMALMAP_TANGENT_SPACE");
+            }
+            if(mat.HasProperty("_MaskMap"))
+            {
+                mat.SetTexture("_MaskMap",mask);mat.EnableKeyword("_MASKMAP");
+                mat.SetFloat("_SmoothnessRemapMin",0);mat.SetFloat("_SmoothnessRemapMax",gloss);
+            }
+            if(mat.HasProperty("_AlphaCutoffEnable"))
+            {
+                mat.SetFloat("_AlphaCutoffEnable",1);mat.SetFloat("_AlphaCutoff",.42f);mat.EnableKeyword("_ALPHATEST_ON");
+            }
+        }
+        internal void Clear(){Object.Destroy(mesh);Object.Destroy(colour);Object.Destroy(normal);Object.Destroy(mask);}
+    }
+    readonly Film?[] films=new Film?[5];
+    Film Pattern(int index)=>films[index]??=new Film(index);
+    static void Vary(Spot s)
+    {
+        s.style=-1;
+        if(s.kind!=Print.Drop && s.kind!=Print.Pool) return;
+        var pt=s.packet.Point;
+        int seed=TraceRules.Seed(pt.x,pt.y,pt.z,s.packet.Arg);
+        s.style=seed%5;
+        s.size*=.94f+((seed>>8)&255)*.00075f;
+        s.turn*=Quaternion.Euler(0,(seed>>16)%360,0);
     }
 }

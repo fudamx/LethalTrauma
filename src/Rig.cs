@@ -18,10 +18,21 @@ internal sealed partial class Rig
         readonly Vector3[] rest, result;
         readonly List<Vector3> buffer=new();
         bool reported;
+        internal readonly List<(Transform bone,Report side)> branches=new();
+        internal readonly List<(Transform bone,Vector3 scale)> saved=new();
         internal Pose(SkinnedMeshRenderer skin)
         {
             original=skin.sharedMesh;
             bones=skin.bones;
+            var visited=new HashSet<Transform>();
+            foreach(var root in bones)
+            {
+                if(root==null || root.name.ToLowerInvariant().Contains("shoulder")) continue;
+                var side=BoneNames.Sleeve(root.name);
+                if(side==0) continue;
+                foreach(var child in root.GetComponentsInChildren<Transform>(true))
+                    if(visited.Add(child)) branches.Add((child,side));
+            }
             matrices=new Matrix4x4[bones.Length];
             bind=original.isReadable?original.bindposes:System.Array.Empty<Matrix4x4>();
             weights=original.isReadable?original.boneWeights:System.Array.Empty<BoneWeight>();
@@ -97,7 +108,7 @@ internal sealed partial class Rig
         }
     }
     static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SkinnedMeshRenderer,Pose> posesBySkin=new();
-    internal static void Bake(SkinnedMeshRenderer skin,Mesh mesh)
+    internal static void Bake(SkinnedMeshRenderer skin,Mesh mesh,Report missing=Report.None)
     {
         if(!posesBySkin.TryGetValue(skin,out var pose) || pose.original!=skin.sharedMesh)
         {
@@ -105,10 +116,28 @@ internal sealed partial class Rig
             pose=new Pose(skin);
             posesBySkin.Add(skin,pose);
         }
-        pose.Write(skin,mesh);
+        if((missing&Report.LostArms)==0){pose.Write(skin,mesh);return;}
+        // Collapse the entire arm chain only for this render snapshot. Restore
+        // sockets and any custom bone scales before the next game callback.
+        try
+        {
+            foreach(var entry in pose.branches)
+            {
+                if((entry.side&missing)==0 || entry.bone==null) continue;
+                pose.saved.Add((entry.bone,entry.bone.localScale));
+                entry.bone.localScale=Vector3.zero;
+            }
+            pose.Write(skin,mesh);
+        }
+        finally
+        {
+            for(int i=pose.saved.Count-1;i>=0;i--)
+                if(pose.saved[i].bone!=null) pose.saved[i].bone.localScale=pose.saved[i].scale;
+            pose.saved.Clear();
+        }
     }
 
-    internal static Report[] Classify(SkinnedMeshRenderer skin,Animator? animator,Vector3[] verts,bool geometric=false)
+    internal static Report[] Classify(SkinnedMeshRenderer skin,Animator? animator,Vector3[] verts,bool geometric=false,Report missing=Report.None)
     {
             var bones=skin.bones;
             var flags=new Report[bones.Length];
@@ -162,6 +191,15 @@ internal sealed partial class Rig
                     }
                 }
                 Report segment=index<0 || index>=flags.Length?Report.None:flags[index];
+                if(weighted && (missing&Report.LostArms)!=0)
+                {
+                    var w=weights![i];
+                    Report Influence(int k,float weight)=>weight>.001f && (uint)k<(uint)flags.Length?
+                        flags[k]&missing&Report.LostArms:Report.None;
+                    var cut=Influence(w.boneIndex0,w.weight0)|Influence(w.boneIndex1,w.weight1)|
+                        Influence(w.boneIndex2,w.weight2)|Influence(w.boneIndex3,w.weight3);
+                    if(cut!=0) segment=cut;
+                }
                 labels[i]=segment;
             }
             // Use one transverse boundary for both sides of the hip cut.
@@ -216,7 +254,7 @@ internal sealed partial class Rig
             Cut.MarkDynamic();
             Rig.Bake(skin,Cut);
             var verts=Cut.vertices;
-            var segments=Classify(skin,animator,verts);
+            var segments=Classify(skin,animator,verts,false,state);
             Torso=new bool[verts.Length];
             var removed=new bool[verts.Length];
             for(int i=0;i<verts.Length;i++)
@@ -315,7 +353,7 @@ internal sealed partial class Rig
                 }
             }
             if(Cut.subMeshCount!=triangles.Length) Cut.subMeshCount=triangles.Length;
-            Rig.Bake(skin,Cut);
+            Rig.Bake(skin,Cut,State);
             if(cap.Length>0)
             {
                 Cut.GetVertices(positions);
@@ -458,7 +496,7 @@ internal sealed partial class Rig
         sleeveRenderer=skin;sleeveMesh=skin.sharedMesh;sleeveState=loss;
         folded=new GameObject("LT sleeve anchor").transform;
         folded.SetParent(missing,false);
-        folded.localScale=Vector3.one*.0001f;
+        folded.localScale=Vector3.zero;
         for(int i=0;i<bones.Length;i++)
             if(bones[i]!=null && bones[i].IsChildOf(missing)) bones[i]=folded;
         skin.bones=bones;
@@ -927,6 +965,15 @@ internal sealed partial class Rig
     {
         var start=camera.position;
         var destination=p.transform.position+Vector3.up*.39f;
+        if(p.IsOwner && !Native.Third)
+        {
+            var forward=p.transform.forward;
+            float offset=.22f;
+            if(Physics.SphereCast(destination,.075f,forward,out var wall,offset+.025f,
+                StartOfRound.Instance.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore))
+                offset=Mathf.Clamp(wall.distance-.025f,0,offset);
+            destination+=forward*offset;
+        }
         var delta=destination-start;
         camera.position=destination;
         // The v81 arms and camera are sibling rigs. Translate both by the

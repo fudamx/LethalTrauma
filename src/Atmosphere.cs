@@ -25,7 +25,7 @@ internal sealed class Atmosphere
     float nextDiagnostic;
     internal string Performance=>frames.Summary;
     internal bool Diagnostic;
-    internal string Status="LT 0.27.3 | Waiting for player";
+    internal string Status="LT 0.27.4 | Waiting for player";
     Mesh? lower;
     SuitEdges? seams;
     readonly List<Vector3> pose=new();
@@ -233,17 +233,17 @@ internal sealed class Atmosphere
     {
         var skin=p.thisPlayerModel;var cam=p.gameplayCamera;
         if(skin==null || skin.sharedMesh==null || cam==null)
-        {Status="LT 0.27.3 | No suit or camera";return;}
+        {Status="LT 0.27.4 | No suit or camera";return;}
         if(Native.Third || b.Carried || b.Terminal || b.Life.Down ||
            p.isPlayerDead || p.inVehicleAnimation || p.isClimbingLadder)
-        {Status="LT 0.27.3 | Legs hidden by player state";return;}
+        {Status="LT 0.27.4 | Legs hidden by player state";return;}
         if(!b.Crawling && Vector3.Dot(cam.transform.forward,Vector3.down)<.12f)
-        {Status="LT 0.27.3 | Look down";return;}
+        {Status="LT 0.27.4 | Look down";return;}
         if(lower==null){lower=new Mesh();lower.MarkDynamic();}
         if(indices!=null && lower.subMeshCount>indices.Length) lower.subMeshCount=indices.Length;
         skin.GetSharedMaterials(materials);
-        Rig.Bake(skin,lower);
         var lost=b.State()&(b.Crawling?Report.Loss:Report.LostLegs);
+        Rig.Bake(skin,lower,lost);
         if(source!=skin.sharedMesh || indices==null || cachedLoss!=lost || cachedCrawl!=b.Crawling)
         {
             cachedCrawl=b.Crawling;cachedLoss=lost;source=skin.sharedMesh;
@@ -251,7 +251,7 @@ internal sealed class Atmosphere
             for(int attempt=0;attempt<2;attempt++)
             {
                 var baked=lower.vertices;
-                var mask=Rig.Classify(skin,p.playerBodyAnimator,baked,attempt==1);
+                var mask=Rig.Classify(skin,p.playerBodyAnimator,baked,attempt==1,lost);
                 // Join both thighs through the original pelvis while standing.
                 // Classify once in bind space to keep the belt still during a stride.
                 var visible=new bool[mask.Length];
@@ -262,7 +262,7 @@ internal sealed class Atmosphere
                 {
                     if(bones[j]==null) continue;
                     string key=bones[j].name.ToLowerInvariant();
-                    pelvis[j]=MotionRules.Torso(key);
+                    pelvis[j]=MotionRules.Torso(key) && (!b.Crawling || key is not ("spine.003" or "upperchest" or "mixamorig:spine2"));
                 }
                 for(int j=0;j<mask.Length;j++)
                 {
@@ -305,7 +305,7 @@ internal sealed class Atmosphere
                 triangles=count;
                 GeometryIndex.Collect(indices,visible,used);
                 SelectPoints(mask,baked,skin.transform,p.transform);
-                seams=lost==0?null:new SuitEdges(lower.vertices,indices);
+                seams=lost==0 || b.Crawling?null:new SuitEdges(lower.vertices,indices);
                 if(count>0) break;
             }
         }
@@ -313,7 +313,7 @@ internal sealed class Atmosphere
         for(int i=0;i<indices.Length;i++) lower!.SetTriangles(indices[i],i,false);
         int layer=0;
         while(layer<32 && (cam.cullingMask&(1<<layer))==0) layer++;
-        if(layer==32){Status="LT 0.27.3 | Empty camera mask";return;}
+        if(layer==32){Status="LT 0.27.4 | Empty camera mask";return;}
         var matrix=skin.transform.localToWorldMatrix;
         int draws=0;
         if(!b.Crawling)
@@ -395,7 +395,7 @@ internal sealed class Atmosphere
                     total++;
                     if(v.z>cam.nearClipPlane && v.z<cam.farClipPlane && v.x>=0 && v.x<=1 && v.y>=0 && v.y<=1) inside++;
                 }
-            Status=$"LT 0.27.3 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
+            Status=$"LT 0.27.4 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
         }
     }
 

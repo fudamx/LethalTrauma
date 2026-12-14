@@ -239,7 +239,8 @@ internal sealed partial class Trails
             if(owner==null || owner.thisPlayerModel==null) return;
             TraumaWorld.Prepare(owner,(Limb)(warm-10));
         }
-        else if(warm>=15) return;
+        else if(warm>=15 && warm<20) Pattern(warm-15);
+        else if(warm>=20) return;
         warm++;
     }
     void PrepareBead()

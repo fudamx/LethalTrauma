@@ -17,11 +17,23 @@ internal static class TraceRules
     internal static float Gloss(int stage)=>stage switch {0=>.91f,1=>.69f,2=>.42f,_=>.23f};
     internal static bool CrawlVertex(Report region,Report missing,bool torso)=>
         region==Report.None?torso:(region&Report.Loss)!=0 && (region&missing)==0;
-    internal const float Step=.135f;
+    internal const float Step=.18f;
     internal static int Samples(float distance)=>distance>=2 || distance<Step?0:(int)(distance/Step);
     internal static float JetSpeed(float pulse,bool detached)=>.42f+(detached?7:12)*pulse;
     internal static float Pressure(float age,float bpm)=>age>=1.8f?0:.53f+.47f*SeverRules.Pulse(age,bpm);
-    internal const int Limit=320;
+    internal const int Limit=1500;
+    internal const float Lifetime=240;
+    internal static float Fade(float age)=>Math.Clamp((Lifetime-age)/24,0,1);
+    internal static int Seed(float x,float y,float z,int angle)
+    {
+        unchecked
+        {
+            int n=(int)Math.Round(x*100)*73856093 ^ (int)Math.Round(y*100)*19349663 ^
+                (int)Math.Round(z*100)*83492791 ^ angle*7919;
+            n=(n^(n>>16))*0x45d9f3b;
+            return (n^(n>>16))&int.MaxValue;
+        }
+    }
     internal static float Age(float age,float dt,bool exposed,bool rain)=>age+Math.Max(0,dt)*(exposed && rain?12:1);
     internal static int Dry(float age)=>age<12?0:age<32?1:age<65?2:3;
     internal static bool Crawl(Report s)=>(s&(Report.LostLegs|Report.Prone))!=0;

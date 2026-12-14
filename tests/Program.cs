@@ -52,6 +52,20 @@ Check(BoneNames.Sleeve("spine.003")==0,"never collapse shared sleeve root");
 Check(BoneNames.CanMaskSleeve(Report.LostLeftArm,14,14) && BoneNames.CanMaskSleeve(Report.LostRightArm,14,14),"retain animated side");
 Check(!BoneNames.CanMaskSleeve(Report.LostLeftArm,29,0) && !BoneNames.CanMaskSleeve(Report.LostArms,14,14),"reject invalid sleeve mapping");
 Check(BoneNames.Waist(.1f)==0 && BoneNames.Waist(.7f) is >0 and <1 && BoneNames.Waist(1.1f)==1,"smooth hip projection");
+Check(TraceRules.Limit==1500 && TraceRules.Lifetime==240,"long lived pool capacity");
+Check(TraceRules.Fade(216)==1 && TraceRules.Fade(228)==.5f && TraceRules.Fade(240)==0,"last 24 seconds fade");
+Check(TraceRules.Samples(.179f)==0 && TraceRules.Samples(.18f)==1 && TraceRules.Samples(.37f)==2,"minimum trail distance");
+Check(TraceRules.Age(0,20,true,true)==TraceRules.Lifetime,"rain washes exposed stains");
+{
+    var variants274=new bool[5];
+    for(int j274=0;j274<100;j274++)
+    {
+        int seed274=TraceRules.Seed(j274*.18f,0,-12,30);
+        variants274[seed274%5]=true;
+    }
+    Check(Array.TrueForAll(variants274,x=>x),"all five variants appear along a path");
+    Check(TraceRules.Seed(.201f,1,2,0)==TraceRules.Seed(.202f,1,2,0),"stable spot rotation after sub-centimetre network jitter");
+}
 {
     int layers273=0;
     for(int k273=0;k273<16;k273++)
@@ -80,7 +94,7 @@ foreach(int fps272 in new[]{15,30,60,144})
         stamps272+=n272;
         carry272-=n272*TraceRules.Step;
     }
-    Check(stamps272==59 && carry272<TraceRules.Step,"distance trail at "+fps272+" fps");
+    Check(stamps272==44 && carry272<TraceRules.Step,"distance trail at "+fps272+" fps");
 }
 Check(TraceRules.JetSpeed(TraceRules.Pressure(.25f,120),false)>6 && TraceRules.JetSpeed(TraceRules.Pressure(0,120),false)>12,"continuous pressure between pulses");
 Check(TraceRules.JetSpeed(TraceRules.Pressure(1.8f,120),false)<1,"jet returns to drip");
