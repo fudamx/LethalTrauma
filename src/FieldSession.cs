@@ -31,9 +31,9 @@ internal sealed partial class FieldSession
     private readonly Dictionary<ulong, (Report status, float seen)> reports = new();
     private Anatomy previous;
     private readonly Dictionary<ulong,Anatomy> detail=new();
-    internal Anatomy Details(ulong id)=>detail.TryGetValue(id,out var value)?value:default;
+    internal Anatomy Details(ulong id)=> (Read(id)&Report.Active)!=0 && detail.TryGetValue(id,out var value)?value:default;
     private readonly Dictionary<ulong,int> readings=new();
-    internal int Reading(ulong peer)=>readings.TryGetValue(peer,out int value)?value:0;
+    internal int Reading(ulong peer)=> (Read(peer)&Report.Active)!=0 && readings.TryGetValue(peer,out int value)?value:0;
     private readonly Dictionary<ulong,Packet> supplies=new();
     internal Supply Held(GrabbableObject? obj)=>supplies.TryGetValue(Cases.Id(obj),out var packet)?(Supply)packet.Data:Supply.Empty;
     internal void DeliverCase(GrabbableObject bag)

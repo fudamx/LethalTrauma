@@ -149,6 +149,22 @@ internal abstract class PanelLayout
 
     }
 
+    internal static string PatientVitals(int reading)=>reading==0?"Scanning...":
+        $"Blood {(reading>>8)&127}%   Air {(reading>>22)&127}%   {reading&255} BPM";
+
+    internal static string Priority(Report state,bool remote,string wake)
+    {
+        if((state&Report.Head)!=0) return "No vital signs";
+        if((state&Report.Blood)!=0) return "[LMB] Bandage";
+        if((state&Report.LowAir)!=0) return "[LMB] Oxygen";
+        if((state&Report.Down)!=0) return remote?"["+wake+"] Revive":"";
+        if((state&Report.Internal)!=0) return "Evacuate to ship";
+        if((state&(Report.Leg|Report.Arm))!=0)
+            return "[LMB] "+ActionName(TraumaState.Exact((state&Report.Leg)!=0?Care.Leg:Care.Arm,state));
+        if((state&Report.Hurting)!=0) return "[LMB] Pain relief";
+        return "";
+    }
+
     internal void Full(TraumaState body, int health, bool ship, string careKey)
     {
         Box(0, 0, Width, Height, Ink);
@@ -176,16 +192,16 @@ internal abstract class PanelLayout
         if((state&Report.Pelvis)!=0) Box(84,181,36,7,Danger);
         if(remote)
         {
-            int m=body.Reading;
-            string pulse="";
-            Label(204,40,314,15,m==0?"Scanning...":$"Blood {(m>>8)&127}%  Air {(m>>22)&127}%  {pulse}",Text);
+            Label(204,40,314,14,PatientVitals(body.Reading),Text);
         }
         else Label(204,40,314,15,$"Blood {body.Blood:0%}   Pain {body.FeltPain:0%}   Shock {body.Shock:0%}",body.Blood<=.6f?Danger:Text);
         if((state&Report.Blood)!=0) Label(204,62,180,15,(state&Report.Heavy)==0?"Light bleeding":"Heavy bleeding",Danger,true);
         if((state&Report.Down)!=0) Label(380,62,138,14,"Unconscious",Danger,true,true);
         else if(!remote && body.ReliefSeconds>0) Label(374,62,144,14,$"Relief {Math.Ceiling(body.ReliefSeconds)}s",Good,true,true);
         else if(remote && body.Reading!=0) Label(380,62,138,14,$"Pain {(body.Reading>>15)&127}%",Text,false,true);
+        string next=Priority(state,remote,body.ExamKey);
         if(!remote) Label(204,81,314,13,body.Life.Precision,Text);
+        else if(body.Treatment==Care.None) Label(204,81,314,13,next,Accent,true);
         LimbRow(body, Limb.LeftArm, 104);
         LimbRow(body, Limb.RightArm, 140);
         LimbRow(body, Limb.LeftLeg, 176);
@@ -203,7 +219,7 @@ internal abstract class PanelLayout
         }
         else
         {
-            Label(204,248,314,15,"[LMB] Use held supply",Accent,true);
+            Label(204,248,314,15,!remote && next!=""?next:"[LMB] Use held supply",Accent,true);
             Label(204,273,314,13,remote?"Aim at patient to assist":"Aim away to treat yourself",Muted);
         }
     }

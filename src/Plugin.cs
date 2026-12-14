@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.26.7")]
+[BepInPlugin(Id, "Lethal Trauma", "0.26.8")]
 public sealed class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -112,7 +112,7 @@ public sealed class Plugin : BaseUnityPlugin
             Instance = this;
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.26.7 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.26.8 loaded.");
         }
         catch (Exception ex)
         {
@@ -721,7 +721,7 @@ public sealed class Plugin : BaseUnityPlugin
             prompt="[LMB] "+MedicalKit.Name(heldKind)+" / "+(practice?"Training":target==null?"Self":target.playerUsername);
             return;
         }
-        if(practice) prompt=offer==Care.Wake?"[U] Wake / Training":"["+statusKey.Value+"] Inspect / Training";
+        if(practice) prompt=offer==Care.Wake?"["+otherKey.Value+"] Wake / Training":"["+statusKey.Value+"] Inspect / Training";
         else if (target != null && offer != Care.None)
             prompt = "[" + otherKey.Value + "]  " + PanelLayout.ActionName(offer) + " • " + target.playerUsername;
         else if (kit.Available && World.Nearest(p) != 0) prompt = "[E] Grab   [LMB] Pack";

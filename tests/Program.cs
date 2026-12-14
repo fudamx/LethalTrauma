@@ -19,6 +19,11 @@ Check(!BoneNames.InvalidMask(7998,4717,false,Report.Loss),"retain valid torso");
 Check(BoneNames.InvalidMask(2863,2863,true,Report.LostLeftArm),"one arm cannot hide both sleeves");
 Check(!BoneNames.InvalidMask(2863,2863,true,Report.LostArms),"both sleeves can disappear");
 {
+    Check(PanelLayout.PatientVitals(new TraumaState().Monitor)=="Blood 100%   Air 100%   72 BPM","inspection decodes patient telemetry");
+    Check(PanelLayout.PatientVitals(0)=="Scanning...","no fabricated pulse without data");
+    Check(PanelLayout.Priority(Report.Blood|Report.Leg,true,"U")=="[LMB] Bandage","bleeding takes priority over splint");
+    Check(PanelLayout.Priority(Report.Down,true,"K")=="[K] Revive","custom wake binding");
+    Check(PanelLayout.Priority(Report.Leg|TraumaState.FractureBit(Limb.RightLeg),true,"U")=="[LMB] Splint right leg","inspection matches automatic splint side");
     var vitals=new Vitals();
     Check(vitals.PulseText=="Pulse 72 BPM","resting pulse is visible");
     vitals.Pulse=155.6f;
