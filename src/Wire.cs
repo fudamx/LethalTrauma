@@ -7,9 +7,9 @@ namespace LethalTrauma;
 
 internal sealed class Wire
 {
-    private const string Channel = "lt.survival.lethaltrauma/v8";
-    // One operation, two client IDs, an object ID, three int fields, one Vector3.
-    private const int Bytes = 4 + 24 + 12 + 12;
+    private const string Channel = "lt.survival.lethaltrauma/v9";
+    // One operation, two client IDs, an object ID, three int fields, one Vector3 and two packed anatomy words.
+    private const int Bytes = 4 + 24 + 12 + 12 + 16;
     private readonly NetworkManager? net = NetworkManager.Singleton;
     private CustomMessagingManager? manager;
     private Action<ulong, Packet>? deliver;
@@ -42,6 +42,8 @@ internal sealed class Wire
         buffer.WriteValueSafe(packet.Arg);
         buffer.WriteValueSafe(packet.Stock);
         buffer.WriteValueSafe(packet.Point);
+        buffer.WriteValueSafe(packet.Detail.Low);
+        buffer.WriteValueSafe(packet.Detail.High);
         manager.SendNamedMessage(Channel, receiver, buffer, NetworkDelivery.ReliableSequenced);
     }
     public void Broadcast(Packet packet)
@@ -62,6 +64,8 @@ internal sealed class Wire
         buffer.ReadValueSafe(out packet.Arg);
         buffer.ReadValueSafe(out packet.Stock);
         buffer.ReadValueSafe(out packet.Point);
+        buffer.ReadValueSafe(out packet.Detail.Low);
+        buffer.ReadValueSafe(out packet.Detail.High);
         deliver?.Invoke(sender, packet);
     }
 }

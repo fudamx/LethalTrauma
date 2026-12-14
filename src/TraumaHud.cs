@@ -95,6 +95,27 @@ internal sealed class TraumaHud : PanelLayout
         finally { centered=false; GUI.color=old; GUI.depth=depth; }
     }
 
+    internal void Impaired(float severity,bool eye)
+    {
+        var old=GUI.color;
+        try
+        {
+            var c=Color.black;
+            for(int i=0;i<24;i++)
+            {
+                float t=1-i/24f;
+                c.a=severity*t*t*(eye?.8f:.33f);
+                GUI.color=c;
+                float w=Screen.width/48f;
+                GUI.DrawTexture(new Rect(i*w,0,w+1,Screen.height),Texture2D.whiteTexture);
+                if(eye) c.a*=.16f;
+                GUI.color=c;
+                GUI.DrawTexture(new Rect(Screen.width-(i+1)*w,0,w+1,Screen.height),Texture2D.whiteTexture);
+            }
+        }
+        finally { GUI.color=old; }
+    }
+
     internal void Dim(float severity)
     {
         var old=GUI.color;

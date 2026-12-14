@@ -81,8 +81,21 @@ internal abstract class PanelLayout
         }
         string state = condition == Condition.Missing ? "MISSING" : condition == Condition.Broken ? "BROKEN" : condition == Condition.Splinted ? "SPLINTED" : "OK";
         Box(204, y + 31, 314, 1, Edge);
-        Label(204, y, 178, 17, Name(limb), Text);
-        Label(378, y, 140, 16, state, Tint(condition), true, true);
+        var chart=body.Subject==""?body.Details:body.ExamDetails;
+        var site=chart.Worst(limb);
+        if(site!=Site.None && condition!=Condition.Missing)
+        {
+            if(condition!=Condition.Splinted) state=Anatomy.Label(chart[site]);
+            string parts="";
+            for(int i=0;i<3;i++)
+            {
+                var area=Anatomy.Part(limb,i);
+                if(chart[area]!=0) parts+=(parts==""?"":"/")+Anatomy.Name(area);
+            }
+            Label(204,y,168,15,((int)limb%2==0?"Left ":"Right ")+parts,Text);
+        }
+        else Label(204, y, 178, 17, Name(limb), Text);
+        Label(378, y, 140, 16, state, site!=Site.None && condition==Condition.Healthy?Accent:Tint(condition), true, true);
     }
 
     private void Silhouette(TraumaState body)
@@ -150,6 +163,13 @@ internal abstract class PanelLayout
         Label(54, 12, 118, 20, health + " HP", Text, true);
         Bars(204,24,314,8,Math.Min(100,Math.Max(0,health))*.01f, health <= 30 ? Danger : Good,32);
         Silhouette(body);
+        var chart=remote?body.ExamDetails:body.Details;
+        if(chart[Site.Neck]!=0) Box(92,113,20,6,Danger);
+        if(chart[Site.Abdomen]!=0) Box(87,169,30,7,Danger);
+        if(chart[Site.Eye]!=0) Box(92,91,20,5,Danger);
+        if(chart[Site.Ear]!=0) Box(84,93,5,11,Danger);
+        var symptoms=chart.Symptoms();
+        if(symptoms!="") Label(22,264,164,12,symptoms,Danger,true);
         if((state&Report.Concussion)!=0) Box(91,94,22,10,Danger);
         if((state&(Report.Ribs|Report.Lung))!=0) Box(81,132,42,6,Danger);
         if((state&Report.Internal)!=0) Box(87,169,30,7,Danger);

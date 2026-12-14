@@ -1151,6 +1151,14 @@ internal sealed class Rig
             bool coil=(flags & Report.Spring)!=0;
             var lost=flags & (Report.Loss|Report.Head);
             float lean=p==owner && !body.Terminal && !body.Life.Down?body.Life.HeadTilt:0;
+            if(p==owner && !body.Life.Down && !body.Terminal && body.Dizziness>0 && p.gameplayCamera!=null)
+            {
+                var cameraTransform=p.gameplayCamera.transform;
+                Save(cameraTransform);
+                float t=Time.time;
+                cameraTransform.localRotation*=Quaternion.Euler(Mathf.Sin(t*1.6f)*body.Dizziness,
+                    Mathf.Sin(t*.9f)*body.Dizziness,Mathf.Sin(t*1.2f)*2.5f*body.Dizziness);
+            }
             if(p==owner && !body.Life.Down && !body.Terminal && body.Life.Pulse>125 && p.gameplayCamera!=null)
             {
                 var view=p.gameplayCamera.transform;

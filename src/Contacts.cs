@@ -48,7 +48,7 @@ internal static class Contacts
             if(victim==null || victim.isPlayerDead) return;
             if(source=="ShotgunItem")
             {
-                DamageContext.Current=new DamageContext("Shot",Region(victim,(Vector3)__args[0],(Vector3)__args[1]));
+                DamageContext.Current=Region("Shot",victim,(Vector3)__args[0],(Vector3)__args[1]);
                 return;
             }
             DamageContext.Current=new DamageContext("Blunt");
@@ -59,17 +59,17 @@ internal static class Contacts
             if(actor==null || actor==victim || actor.currentlyHeldObjectServer==null ||
                 actor.currentlyHeldObjectServer.GetType().Name!="KnifeItem") return;
             Vector3 eye=actor.playerEye!=null?actor.playerEye.position:actor.gameplayCamera.transform.position;
-            DamageContext.Current=new DamageContext("Blade",Region(victim,eye,(Vector3)__args[1]));
+            DamageContext.Current=Region("Blade",victim,eye,(Vector3)__args[1]);
         }
         catch(System.Exception ex){Debug.LogWarning("[LT contact] "+ex.Message);}
     }
     private static void Finalizer(DamageContext __state)=>DamageContext.Current=__state;
 
     // Intersect the actual animated suit. A closer torso triangle occludes a limb behind it.
-    static Limb? Region(PlayerControllerB p,Vector3 origin,Vector3 direction)
+    static DamageContext Region(string source,PlayerControllerB p,Vector3 origin,Vector3 direction)
     {
         var skin=p.thisPlayerModel;
-        if(skin==null || skin.sharedMesh==null || direction.sqrMagnitude<.00001f) return null;
+        if(skin==null || skin.sharedMesh==null || direction.sqrMagnitude<.00001f) return new DamageContext(source);
         var mesh=new Mesh();
         try
         {
@@ -81,7 +81,7 @@ internal static class Contacts
             var start=matrix.MultiplyPoint3x4(origin);
             var dir=matrix.MultiplyVector(direction.normalized);
             float nearest=float.MaxValue;
-            Report hit=Report.None;
+            int vertex=-1;
             for(int j=0;j<indices.Length;j+=3)
             {
                 int i=indices[j],k=indices[j+1],l=indices[j+2];
@@ -98,10 +98,31 @@ internal static class Contacts
                 float distance=Vector3.Dot(v,q)/det;
                 if(distance<=0 || distance>=nearest) continue;
                 nearest=distance;
-                hit=labels[b>1-b-c && b>=c?k:c>1-b-c?l:i];
+                vertex=b>1-b-c && b>=c?k:c>1-b-c?l:i;
             }
-            for(int j=0;j<4;j++) if(TraumaState.Flag((Limb)j)==hit) return (Limb)j;
-            return null;
+            if(vertex<0) return new DamageContext(source);
+            var hit=labels[vertex];
+            var point=p.transform.InverseTransformPoint(skin.transform.TransformPoint(vertices[vertex]));
+            string name="";
+            if(skin.sharedMesh.isReadable)
+            {
+                var weights=skin.sharedMesh.boneWeights;
+                var bones=skin.bones;
+                if(vertex<weights.Length && weights[vertex].boneIndex0<bones.Length)
+                    name=bones[weights[vertex].boneIndex0]?.name.ToLowerInvariant()??"";
+            }
+            for(int j=0;j<4;j++) if(TraumaState.Flag((Limb)j)==hit)
+            {
+                int segment=name.Contains("foot") || name.Contains("toe") || name.Contains("hand") || name.Contains("finger")?2:
+                    name.Contains("shin") || name.Contains("lower") || name.Contains("forearm")?1:0;
+                return new DamageContext(source,(Limb)j,Anatomy.Part((Limb)j,segment));
+            }
+            if(hit==Report.Head)
+                return new DamageContext(source,Limb.Head,Mathf.Abs(point.x)>.12f?Site.Ear:point.z>.07f?Site.Eye:Site.Head);
+            var site=name.Contains("neck") || name=="spine.004"?Site.Neck:
+                name=="spine.001"?Site.Abdomen:name=="spine" || name.Contains("hips")?Site.Pelvis:
+                name.StartsWith("spine.")?Site.Chest:point.y<.96f?Site.Pelvis:point.y<1.17f?Site.Abdomen:Site.Chest;
+            return new DamageContext(source,null,site);
         }
         finally { Object.Destroy(mesh); }
     }

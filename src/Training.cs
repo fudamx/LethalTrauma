@@ -46,8 +46,8 @@ internal static class Training
         else if(Patient.Terminal) return keys.f5Key.wasPressedThisFrame || keys.f6Key.wasPressedThisFrame ||
             keys.f7Key.wasPressedThisFrame || keys.f8Key.wasPressedThisFrame;
         else if(keys.f5Key.wasPressedThisFrame) Patient.Life.KnockOut(Blackout.Hit,40,0,0);
-        else if(keys.f6Key.wasPressedThisFrame) Patient.Hit(Impact.Fall,30,true,1,1,1);
-        else if(keys.f7Key.wasPressedThisFrame) Patient.Hit(Impact.Blow,30,true,1,1,1);
+        else if(keys.f6Key.wasPressedThisFrame) {var limb=Patient.Hit(Impact.Fall,30,true,1,1,1); if(limb.HasValue) Patient.Detail(Anatomy.Part(limb.Value,1),Lesion.Fracture);}
+        else if(keys.f7Key.wasPressedThisFrame) {var limb=Patient.Hit(Impact.Blow,30,true,1,1,1); if(limb.HasValue) Patient.Detail(Anatomy.Part(limb.Value,1),Lesion.Fracture);}
         else if(keys.f8Key.wasPressedThisFrame) Patient.Hit(Impact.Wound,30,true,1,1,1);
         else return false;
         World.PoseDummy(Patient);

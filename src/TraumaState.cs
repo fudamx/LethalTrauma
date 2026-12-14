@@ -9,7 +9,7 @@ internal enum Impact { None = 0, Fall = 1, Blow = 2, Wound = 4 }
 internal enum Care { None, Bandage, Leg, Arm, Ship, Wake, LeftLeg, RightLeg, LeftArm, RightArm, Oxygen, Relief }
 
 // Pure game rules. A single instance belongs to the local player for one outing.
-internal sealed class TraumaState
+internal sealed partial class TraumaState
 {
     internal static int Grip(Report state) => (state & Report.LostArms) switch
     {
@@ -26,12 +26,16 @@ internal sealed class TraumaState
     private float bleedingTimer;
     internal Report Regional {get;private set;}
     float concussion;
-    internal float BreathCost=>1f+((Regional&Report.Ribs)!=0?.16f:0)+((Regional&Report.Lung)!=0?.38f:0);
+    internal float BreathCost=>1f+(Details[Site.Neck]!=0?.22f:0)+((Regional&Report.Ribs)!=0?.16f:0)+((Regional&Report.Lung)!=0?.38f:0);
     internal void Injure(Report flags)
     {
         flags&=RegionalInjuries.Mask;
         if(flags==0 || Terminal) return;
         Regional|=flags;
+        if((flags&Report.Concussion)!=0) Details.Record(Site.Head,Lesion.Bruise);
+        if((flags&Report.Pelvis)!=0) Details.Record(Site.Pelvis,Lesion.Fracture);
+        if((flags&Report.Ribs)!=0) Details.Record(Site.Chest,Lesion.Fracture);
+        if((flags&Report.Lung)!=0) Details.Record(Site.Lung,Lesion.Fracture);
         if((flags&Report.Concussion)!=0) concussion=45;
         Pain=Math.Max(Pain,.4f);
         Cancel();
@@ -115,11 +119,12 @@ internal sealed class TraumaState
     public static float Seconds(Care action) => action == Care.Ship ? 6f :
         action == Care.Bandage ? 2f : action == Care.Wake ? 2.5f : 4f;
     private bool helping;
-    public float Duration => TimeFor(Treatment,State(),!helping);
+    public float Duration => TimeFor(Treatment,State(),!helping)/
+        (Treatment==Care.Ship?1:1-GripPenalty);
     public float Progress => elapsed / Duration;
     public int Legs => Hurt(Limb.LeftLeg) + Hurt(Limb.RightLeg);
     public int Arms => Hurt(Limb.LeftArm) + Hurt(Limb.RightArm);
-    public bool Injured => Regional!=0 || Bleeding != 0 || Legs != 0 || Arms != 0;
+    public bool Injured => Details.Any || Regional!=0 || Bleeding != 0 || Legs != 0 || Arms != 0;
     internal Rescue Transport;
     public bool Carried, Carrying, HoldingPart;
     public bool Spring;
@@ -142,6 +147,7 @@ internal sealed class TraumaState
         if (Terminal || (uint)limb >= limbs.Length || Lost(limb) != 0) return false;
         Cancel();
         attacker=null;
+        Details.Remove(limb);
         limbs[(int)limb] = Condition.Missing;
         if(LostLegs>0) Prone=false;
         if (limb == Limb.Head)
@@ -176,7 +182,7 @@ internal sealed class TraumaState
     private bool NeedsSplint(Limb first, Limb second) => IsBroken(first) || IsBroken(second);
     private bool Fixed(Limb a, Limb b) => this[a] == Condition.Splinted || this[b] == Condition.Splinted;
 
-    public float Speed=>BaseSpeed*((Regional&Report.Pelvis)!=0 && !Crawling?.52f:1f)*(1-.35f*Math.Max(0,Shock-.25f)-.2f*Life.Recovery);
+    public float Speed=>BaseSpeed*GaitScale*((Regional&Report.Pelvis)!=0 && !Crawling?.52f:1f)*(1-.35f*Math.Max(0,Shock-.25f)-.2f*Life.Recovery);
     private float BaseSpeed
     {
         get
@@ -198,7 +204,7 @@ internal sealed class TraumaState
         Arms == 0 ? int.MaxValue : Arms == 1 ?
         (Fixed(Limb.LeftArm, Limb.RightArm) ? 3 : 2) :
         (!NeedsSplint(Limb.LeftArm, Limb.RightArm) ? 2 : Fixed(Limb.LeftArm, Limb.RightArm) ? 1 : 0);
-    public bool CanHold(bool twoHanded) => Capacity > 0 && (!twoHanded || Arms == 0);
+    public bool CanHold(bool twoHanded) => Capacity > 0 && (!twoHanded || (Arms == 0 && GripPenalty==0));
     public bool CanPickUp(int usedSlots, bool twoHanded) => !Immobile && !Occupied && CanHold(twoHanded) && usedSlots < Capacity;
 
     public void Reset()
@@ -234,6 +240,7 @@ internal sealed class TraumaState
 
     private void Heal()
     {
+        Details=default; Ring=Blur=0;
         Regional=0;
         concussion=0;
         attacker=null;
@@ -286,8 +293,10 @@ internal sealed class TraumaState
     {
         if(dt<=0 || Terminal) return false;
         ReliefSeconds=Math.Max(0,ReliefSeconds-dt);
+        if(Ring>0 && (Ring=Math.Max(0,Ring-dt))==0) Details[Site.Ear]=0;
+        if(Blur>0 && (Blur=Math.Max(0,Blur-dt))==0) Details[Site.Eye]=0;
         Pain=Math.Max(0,Pain-dt*.009f);
-        if(concussion>0 && (concussion=Math.Max(0,concussion-dt))==0) Regional&=~Report.Concussion;
+        if(concussion>0 && (concussion=Math.Max(0,concussion-dt))==0) {Regional&=~Report.Concussion; Details[Site.Head]=0;}
         bool internalLoss=(Regional&Report.Internal)!=0;
         if(internalLoss) Blood=Math.Max(0,Blood-dt*.003f);
         if(Bleeding==0 && !internalLoss) Blood=Math.Min(1,Blood+dt*.002f);
@@ -298,6 +307,7 @@ internal sealed class TraumaState
             bleedingTimer+=dt;
             if(Bleeding==1 && bleedingTimer>=60) StopBleeding();
         }
+        if(Details[Site.Abdomen]!=0 && running && CanRun) Pain=Math.Min(1,Pain+dt*.022f);
         if(Blood>.60f) fainted=false;
         if(Blood>.45f || fainted) return false;
         fainted=true;
@@ -308,7 +318,7 @@ internal sealed class TraumaState
     {
         var r = Report.Active;
         if(Prone) r|=Report.Prone;
-        if(Regional!=0) r|=Regional|Report.Injured;
+        if(Regional!=0 || Details.Any) r|=Regional|Report.Injured;
         if(Life.Air<=.6f) r|=Report.LowAir;
         if(Pain>.05f && ReliefSeconds<=0) r|=Report.Hurting;
         if(Treatment!=Care.None) r|=Report.Treating;

@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.26.1")]
+[BepInPlugin(Id, "Lethal Trauma", "0.26.2")]
 public sealed class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -105,7 +105,7 @@ public sealed class Plugin : BaseUnityPlugin
             Instance = this;
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.26.1 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.26.2 loaded.");
         }
         catch (Exception ex)
         {
@@ -256,11 +256,17 @@ public sealed class Plugin : BaseUnityPlugin
         if(impact!=Impact.None) Body.Life.ImpactMark(loss);
         var contact=DamageContext.Current;
         var lossTarget=InjuryRules.Pick(Body,cause,contact,Body.Consecutive(contact.Source,loss,Time.time),lossDamage.Value,random);
-        if(lossTarget is Limb limb) RemoveLimb(limb);
+        if(lossTarget is Limb limb)
+        {
+            RemoveLimb(limb);
+            if(cause==CauseOfDeath.Blast) Body.Localize(cause,loss,Site.None);
+        }
         else
         {
-            Apply(impact,loss);
-            var trauma=RegionalInjuries.FromDamage(cause,fall,contact.Zone,loss);
+            Apply(contact.Location==Site.None?impact:impact&Impact.Wound,loss);
+            Body.Localize(cause,loss,contact.Location);
+            var trauma=contact.Location==Site.None?RegionalInjuries.FromDamage(cause,fall,contact.Zone,loss):
+                contact.Location==Site.Chest && loss>=30?Report.Lung:0;
             Body.Injure(trauma);
             if((trauma&Report.Internal)!=0) Notify("Internal bleeding / return to ship");
             else if(trauma!=0) Notify(RegionalInjuries.Summary(trauma));
@@ -276,8 +282,17 @@ public sealed class Plugin : BaseUnityPlugin
     private void Apply(Impact impact, int loss)
     {
         var previousBleed = Body.Bleeding;
-        var fracture = Body.Hit(impact, loss, random.Next(2) == 0,
+        bool left=random.Next(2)==0;
+        var fracture = Body.Hit(impact, loss, left,
             legDamage.Value, armDamage.Value, woundDamage.Value);
+        bool leg=(impact&Impact.Fall)!=0;
+        if(leg || (impact&Impact.Blow)!=0)
+        {
+            var limb=fracture??(Limb)((leg?0:2)+(left?0:1));
+            var grade=Anatomy.Grade(loss,leg?legDamage.Value:armDamage.Value);
+            int segment=grade==Lesion.Dislocation?0:random.Next(3);
+            if(fracture.HasValue || grade<Lesion.Hairline) Body.Detail(Anatomy.Part(limb,segment),grade);
+        }
         if (fracture.HasValue)
             Notify("Fracture / " + PanelLayout.Name(fracture.Value) + (Body.Bleeding > 0 ? " + bleeding" : ""));
         else if (Body.Bleeding > previousBleed)
@@ -301,10 +316,28 @@ public sealed class Plugin : BaseUnityPlugin
         p.isTypingChat || p.inTerminalMenu || p.inSpecialMenu ||
         (p.quickMenuManager != null && p.quickMenuManager.isMenuOpen);
 
+    private int testArea;
     private void SoloTest(Keyboard keys)
     {
         if(keys[Key.LeftAlt].isPressed && keys[Key.F3].wasPressedThisFrame) atmosphere.Diagnostic=!atmosphere.Diagnostic;
         if (!testMode.Value || StartOfRound.Instance.connectedPlayersAmount != 0) return;
+        if(keys[Key.LeftAlt].isPressed && (keys[Key.B].wasPressedThisFrame || keys[Key.K].wasPressedThisFrame))
+        {
+            if(keys[Key.B].wasPressedThisFrame) testArea=(testArea+1)%16;
+            bool practice=owner!=null && Training.Aim(owner);
+            var state=practice?Training.Patient:Body;
+            var site=(Site)testArea;
+            if(keys[Key.K].wasPressedThisFrame)
+            {
+                var next=state.Details[site]+1;
+                if(testArea>=12 && next==Lesion.Dislocation) next=Lesion.Fracture;
+                state.Detail(site,next>Lesion.Shattered?Lesion.Shattered:next);
+            }
+            string label=testArea<12?Anatomy.Label(state.Details[site]):
+                state.Details[site]==0?"OK":state.Details[site]==Lesion.Bruise?"Mild":"Severe";
+            Notify((practice?"Training / ":"Self / ")+site+" / "+label);
+            return;
+        }
         if(owner!=null && Training.Input(owner,keys,t=>Notify(t))) return;
         if(keys[Key.LeftAlt].isPressed)
         {
@@ -639,6 +672,7 @@ public sealed class Plugin : BaseUnityPlugin
         bool remote=showPanel && (practice || target!=null) && (!self || help);
         Body.Subject=remote?practice?"Training":target!.playerUsername:"";
         Body.Exam=remote?report:Body.State();
+        Body.ExamDetails=remote?practice?Training.Patient.Details:link.Details(target!.actualClientId):Body.Details;
         Body.ExamHealth=remote?practice?Training.Health:target!.health:p.health;
         Body.Reading=remote?practice?Training.Patient.Monitor:link.Reading(target!.actualClientId):Body.Monitor;
         Body.ExamKey=(remote?otherKey.Value:careKey.Value).ToString();
@@ -756,6 +790,7 @@ public sealed class Plugin : BaseUnityPlugin
         if (Body.Life.Down) { panel.Unconscious(Body.Life); return; }
         float dim=Math.Max(Body.Life.Hypoxia,Body.Life.Recovery*.58f);
         if(dim>0) panel.Dim(dim);
+        if(Body.Sight>0) panel.Impaired(Body.Sight,Body.Blur>0);
         if(atmosphere.Diagnostic) GUI.Box(new Rect(8,50,Math.Min(620,Screen.width-16),32),atmosphere.Status);
         if (!Visor.MenuVisible && showHud && (!inOrbit || !Visor.Visible || showPanel || grid.Open || Time.time < noticeUntil))
         {

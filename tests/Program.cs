@@ -462,7 +462,9 @@ keys[Key.Q].wasPressedThisFrame=true;
 Tick();
 keys[Key.Q].wasPressedThisFrame=false;
 local.ActivateItem_performed();
-Tick(2.2f);
+Tick(2);
+Check(heldBandage.IsSpawned && plugin.Body.Progress>.75f && plugin.Body.Progress<1,"injured arm delays physical dressing");
+Tick(.65f);
 Check(!heldBandage.IsSpawned && plugin.Body.Bleeding==0,"LMB consumes held bandage");
 Hold(local,originalKit);
 Tick();
@@ -812,6 +814,12 @@ Tick();
     keys[Key.R].isPressed=true;
     Tick();
     Check(plugin.Body.Display(Limb.RightLeg)==Condition.Broken,"read-only inspection");
+    patient.Detail(Site.LeftShin,Lesion.Fracture);
+    patient.Injure(Report.Ribs);
+    patientLink.Publish(patient.State());Tick();
+    Check(plugin.Body.ExamDetails[Site.LeftShin]==Lesion.Fracture && plugin.Body.ExamDetails[Site.Chest]==Lesion.Fracture,"remote chart survives v9 wire");
+    patient.Detail(Site.LeftShin,Lesion.Shattered);patientLink.Publish(patient.State());Tick();
+    Check(plugin.Body.ExamDetails[Site.LeftShin]==Lesion.Shattered,"detail refresh without report change");
     var stock=Give(local,Supply.Splint);
     local.ActivateItem_performed();
     Tick(.5f);
@@ -1214,6 +1222,41 @@ GameNetworkManager.Instance.localPlayerController = null;
 Tick();
 Call("OnDestroy");
 Check(Plugin.Instance == null, "unload");
+{
+    var model=new TraumaState();
+    for(int i=0;i<20;i++)
+    {
+        var zone=(Site)i;
+        model.Details[zone]=(Lesion)(1+i%5);
+    }
+    for(int i=0;i<20;i++) Check(model.Details[(Site)i]==(Lesion)(1+i%5),"independent anatomy bits "+(Site)i);
+    model.Reset();
+    Check(!model.Details.Any,"reset clears both anatomy words");
+    Check(Anatomy.Grade(5,20)==Lesion.Bruise && Anatomy.Grade(16,20)==Lesion.Dislocation &&
+        Anatomy.Grade(20,20)==Lesion.Hairline && Anatomy.Grade(32,20)==Lesion.Fracture &&
+        Anatomy.Grade(40,20)==Lesion.Shattered,"progression of impact grades");
+    model.Detail(Site.RightFoot,Lesion.Dislocation);
+    Check(!model.CanRun && model.Speed<.4f,"dislocated foot affects movement");
+    model.ApplyCare(Care.RightLeg);
+    Check(model.Speed==.7f && model.Details[Site.RightFoot]==Lesion.Dislocation,"support does not heal foot");
+    model.Detail(Site.RightHand,Lesion.Fracture);
+    Check(model.GripPenalty>.1f && !model.Advance(Care.Bandage,2,true),"hand injury extends care");
+    model.Sever(Limb.RightArm);
+    Check(model.GripPenalty==0 && model.Details[Site.RightHand]==0,"no hidden injury after loss");
+    model.Reset();
+    model.Localize(CauseOfDeath.Blast,40,Site.None);
+    Check(model.Sight>0 && model.Hearing>0,"blast impairs sight and hearing");
+    model.Circulate(25,false);
+    Check(model.Sight==0 && model.Hearing>0,"independent sensory recovery");
+    model.Circulate(26,false);
+    Check(model.Hearing==0 && !model.Details.Any,"hearing recovers");
+    model.Detail(Site.Neck,Lesion.Bruise);
+    Check(model.BreathCost>1,"neck affects breathing");
+    model.Detail(Site.Abdomen,Lesion.Fracture);
+    Check((model.State()&Report.Internal)!=0,"severe abdominal injury opens internal bleeding");
+    model.ApplyCare(Care.Ship);
+    Check(!model.Injured && !model.Details.Any && model.BreathCost==1,"ship clears regional injuries");
+}
 {
     var trauma=new TraumaState();
     trauma.Injure(RegionalInjuries.FromDamage(CauseOfDeath.Crushing,false,null,42));

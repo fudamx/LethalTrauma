@@ -18,10 +18,11 @@ internal sealed class Atmosphere
     int generation;
     float luminance=.35f,next,adapt;
     readonly Dictionary<PlayerControllerB,(Vector3 position,float distance)> tracks=new();
+    ChromaticAberration? aberration;
     readonly List<Material> materials=new();
     int triangles;
     internal bool Diagnostic;
-    internal string Status="LT 0.26.1 | Waiting for player";
+    internal string Status="LT 0.26.2 | Waiting for player";
     Mesh? lower;
     SuitEdges? seams;
     readonly List<Vector3> pose=new();
@@ -124,7 +125,7 @@ internal sealed class Atmosphere
         }
         eyes.Update(life.EyesClosed && !life.Down?0:Time.deltaTime,luminance,!player.isUnderwater && !life.Down && !body.Terminal);
         adapt=eyes.EV;
-        if(volume==null && Mathf.Abs(adapt)>.001f)
+        if(volume==null && (Mathf.Abs(adapt)>.001f || body.Sight>0))
         {
             var obj=new GameObject("LT outdoor adaptation");
             var hd=cam.GetComponent<HDAdditionalCameraData>();
@@ -137,13 +138,22 @@ internal sealed class Atmosphere
             volume.isGlobal=true;volume.priority=1000;
             profile=ScriptableObject.CreateInstance<VolumeProfile>();
             color=profile.Add<ColorAdjustments>(false);
+            aberration=profile.Add<ChromaticAberration>(false);
             volume.sharedProfile=profile;
         }
         if(volume!=null && color!=null)
         {
             // Fade the override itself, including when returning to the game's grade.
             color.postExposure.Override(adapt<0?-.42f:1.48f);
-            volume.weight=Mathf.Clamp01(adapt/(adapt<0?-.42f:1.48f));
+            float normal=Mathf.Clamp01(adapt/(adapt<0?-.42f:1.48f));
+            float visual=life.Down?0:body.Sight;
+            volume.weight=Mathf.Max(normal,visual);
+            if(aberration!=null)
+            {
+                aberration.active=visual>0;
+                if(visual>0) aberration.intensity.Override(.52f*visual/volume.weight);
+            }
+            if(visual>normal) color.postExposure.Override(adapt/visual);
         }
     }
 
@@ -181,12 +191,12 @@ internal sealed class Atmosphere
     {
         var skin=p.thisPlayerModel;var cam=p.gameplayCamera;
         if(skin==null || skin.sharedMesh==null || cam==null)
-        {Status="LT 0.26.1 | No suit or camera";return;}
+        {Status="LT 0.26.2 | No suit or camera";return;}
         if(Native.Third || b.LostLegs==2 || b.Carried || b.Terminal || b.Life.Down ||
            p.isPlayerDead || p.inVehicleAnimation || p.isClimbingLadder)
-        {Status="LT 0.26.1 | Legs hidden by player state";return;}
+        {Status="LT 0.26.2 | Legs hidden by player state";return;}
         if(Vector3.Dot(cam.transform.forward,Vector3.down)<.12f)
-        {Status="LT 0.26.1 | Look down";return;}
+        {Status="LT 0.26.2 | Look down";return;}
         if(lower==null){lower=new Mesh();lower.MarkDynamic();}
         if(indices!=null && lower.subMeshCount>indices.Length) lower.subMeshCount=indices.Length;
         skin.GetSharedMaterials(materials);
@@ -247,7 +257,7 @@ internal sealed class Atmosphere
         for(int i=0;i<indices.Length;i++) lower!.SetTriangles(indices[i],i,false);
         int layer=0;
         while(layer<32 && (cam.cullingMask&(1<<layer))==0) layer++;
-        if(layer==32){Status="LT 0.26.1 | Empty camera mask";return;}
+        if(layer==32){Status="LT 0.26.2 | Empty camera mask";return;}
         var matrix=skin.transform.localToWorldMatrix;
         int draws=0;
         if(!b.Crawling)
@@ -300,7 +310,7 @@ internal sealed class Atmosphere
                     total++;
                     if(v.z>cam.nearClipPlane && v.z<cam.farClipPlane && v.x>=0 && v.x<=1 && v.y>=0 && v.y<=1) inside++;
                 }
-            Status=$"LT 0.26.1 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
+            Status=$"LT 0.26.2 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
         }
     }
 
@@ -321,6 +331,8 @@ internal sealed class Atmosphere
     {
         eyes.Update(0,0,false);generation++;pending=false;adapt=next=0;luminance=.35f;
         if(volume!=null) Object.Destroy(volume.gameObject);
+        if(aberration!=null) Object.Destroy(aberration);
+        aberration=null;
         if(color!=null) Object.Destroy(color);
         if(profile!=null) Object.Destroy(profile);
         if(probe!=null) Object.Destroy(probe);

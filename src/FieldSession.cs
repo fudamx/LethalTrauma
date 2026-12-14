@@ -7,6 +7,7 @@ namespace LethalTrauma;
 internal enum Op { Status, Begin, Complete, Drop, Pickup, Inventory, Treated, Spawn, Taken, Rejected, Convert, Move, Part, Lift, Release, CarryState, Motion, Inhale }
 internal struct Packet
 {
+    internal Anatomy Detail;
     internal Op Op;
     internal ulong Actor, Peer, CaseId;
     internal int Data, Arg, Stock;
@@ -19,6 +20,7 @@ internal sealed partial class FieldSession
     {
         internal Report State,processed;
         internal Packet Begin;
+        internal Anatomy Detail;
         internal int Reading;
         internal Report Awaiting;
         internal float Deadline;
@@ -27,6 +29,9 @@ internal sealed partial class FieldSession
 
     private readonly Dictionary<ulong, Member> members = new();
     private readonly Dictionary<ulong, (Report status, float seen)> reports = new();
+    private Anatomy previous;
+    private readonly Dictionary<ulong,Anatomy> detail=new();
+    internal Anatomy Details(ulong id)=>detail.TryGetValue(id,out var value)?value:default;
     private readonly Dictionary<ulong,int> readings=new();
     internal int Reading(ulong peer)=>readings.TryGetValue(peer,out int value)?value:0;
     private readonly Dictionary<ulong,Packet> supplies=new();
@@ -73,7 +78,7 @@ internal sealed partial class FieldSession
         ClearTransfers();
         World.ClearDrops();
         drops.Clear(); supplies.Clear();
-        reports.Clear(); readings.Clear();
+        reports.Clear(); readings.Clear(); detail.Clear();
         members.Clear();
     }
 
@@ -92,11 +97,13 @@ internal sealed partial class FieldSession
         if (wire.Server) Sweep();
         var selected = Cases.Held(World.Player(Id));
         var held = Cases.Id(selected);
-        if (report == last && Time.time < heartbeat && lastHeld == held) return;
+        var anatomy=report==0?default:body.Details;
+        if (report == last && previous.Low==anatomy.Low && previous.High==anatomy.High && Time.time < heartbeat && lastHeld == held) return;
+        previous=anatomy;
         lastHeld = held;
         last = report;
         heartbeat = Time.time + 1f;
-        Request(new Packet { Op = Op.Status, Data = (int)report, Arg=body.Monitor, CaseId = held,
+        Request(new Packet { Op = Op.Status, Detail=anatomy, Data = (int)report, Arg=body.Monitor, CaseId = held,
             Stock = CasesByItem.Get(selected)?.Pack() ?? -1 });
     }
 
@@ -188,7 +195,7 @@ internal sealed partial class FieldSession
             var incoming=(Report)p.Data & Report.All;
             if((entry.State&Report.Treating)!=0 && (incoming&Report.Treating)==0) entry.Begin=default;
             entry.State=incoming;
-            entry.Reading=p.Arg;
+            entry.Reading=p.Arg; entry.Detail=p.Detail;
             // Do not reopen an already treated wound on an in-flight status.
             entry.Awaiting &= entry.State;
             if(Time.time>=entry.Deadline || (entry.State&Report.Active)==0) entry.Awaiting=0;
@@ -215,7 +222,7 @@ internal sealed partial class FieldSession
             var known = CasesByItem.Get(held);
             if (sender != Id && known != null && known.Id == p.CaseId && known.Pack() != p.Stock)
                 Reply(sender, Snapshot(known));
-            Announce(new Packet { Op = Op.Status, Actor = sender, Data = (int)entry.State, Arg=entry.Reading });
+            Announce(new Packet { Op = Op.Status, Actor = sender, Data = (int)entry.State, Arg=entry.Reading, Detail=entry.Detail });
             return;
         }
         if (!members.TryGetValue(sender, out var actor)) return;
@@ -280,7 +287,8 @@ internal sealed partial class FieldSession
                 if((Care)p.Data!=c && !((Care)p.Data==Care.Leg && (c==Care.LeftLeg || c==Care.RightLeg)) &&
                    !((Care)p.Data==Care.Arm && (c==Care.LeftArm || c==Care.RightArm))) break;
                 var needed = TraumaState.Need(c);
-                float duration=TraumaState.TimeFor(c,actor.State,sender==p.Peer);
+                float duration=TraumaState.TimeFor(c,actor.State,sender==p.Peer)/
+                    (c==Care.Ship?1:1-TraumaState.HandDelay(actor.Detail,actor.State));
                 var use = MedicalKit.Required(c);
                 var begin = actor.Begin;
                 actor.Begin = default;
@@ -361,6 +369,7 @@ internal sealed partial class FieldSession
         if (p.Op == Op.Status)
         {
             readings[p.Actor]=p.Arg;
+            detail[p.Actor]=p.Detail;
             reports[p.Actor] = ((Report)p.Data, Time.time);
             if (((Report)p.Data & Report.Active) != 0) losses[p.Actor] = (Report)p.Data & (Report.Loss | Report.Head | Report.Spring);
             return;
