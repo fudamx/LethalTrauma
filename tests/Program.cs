@@ -40,6 +40,11 @@ Check(BoneNames.Sleeve("spine.003")==0,"never collapse shared sleeve root");
 Check(BoneNames.CanMaskSleeve(Report.LostLeftArm,14,14) && BoneNames.CanMaskSleeve(Report.LostRightArm,14,14),"retain animated side");
 Check(!BoneNames.CanMaskSleeve(Report.LostLeftArm,29,0) && !BoneNames.CanMaskSleeve(Report.LostArms,14,14),"reject invalid sleeve mapping");
 Check(BoneNames.Waist(.1f)==0 && BoneNames.Waist(.7f) is >0 and <1 && BoneNames.Waist(1.1f)==1,"smooth hip projection");
+Check(MotionRules.Torso("spine.003") && !MotionRules.Torso("spine.004") && !MotionRules.Torso("head"),"chest included without neck and helmet");
+Check(MotionRules.Limp(Report.BrokenLL)==1 && MotionRules.Limp(Report.BrokenRL)==-1,"mirror limp across legs");
+Check(MotionRules.Limp(TraumaState.SupportBit(Limb.LeftLeg)) is >0 and <1,"splint reduces gait asymmetry");
+Check(MotionRules.Plant(.02f)==1 && MotionRules.Plant(.12f) is >0 and <1 && MotionRules.Plant(.23f)==0,"lifted boot clears floor");
+Check(Math.Abs(MotionRules.Approach(MotionRules.Approach(0,1,6,.05f),1,6,.05f)-MotionRules.Approach(0,1,6,.1f))<.00001f,"inertia independent of update interval");
 foreach(var side in new[]{Limb.LeftArm,Limb.RightArm})
 {
     var runner=new TraumaState();

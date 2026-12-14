@@ -887,6 +887,155 @@ internal sealed class Rig
         }
     }
 
+    // All adjustments go through Save and are undone before the next animation frame.
+    sealed class Motion
+    {
+        internal Vector3 last,velocity,lean;
+        internal float roll,phase,blend,yaw,lastYaw;
+        internal int frame=-1;
+        internal readonly float[] offsets=new float[2];
+        internal readonly Vector3[] normals={Vector3.up,Vector3.up};
+        internal readonly Transform?[] legs=new Transform?[6];
+        internal Transform? root;
+    }
+    readonly Dictionary<PlayerControllerB,Motion> motion=new();
+    void BlendPose(int start,float amount)
+    {
+        if(amount>=1) return;
+        for(int i=poses.Count-1;i>=start;i--)
+        {
+            var a=poses[i];
+            a.t.localPosition=Vector3.Lerp(a.position,a.t.localPosition,amount);
+            a.t.localRotation=Quaternion.Slerp(a.rotation,a.t.localRotation,amount);
+        }
+    }
+
+    float Locomotion(PlayerControllerB p,bool local,Report state,bool low)
+    {
+        if(!motion.TryGetValue(p,out var m)) motion[p]=m=new Motion();
+        var root=p.thisPlayerModel.rootBone;
+        var dt=Mathf.Max(.001f,Time.deltaTime);
+        var delta=p.transform.localPosition-m.last;
+        bool reset=m.frame!=Time.frameCount-1 || delta.sqrMagnitude>1 || m.root!=root;
+        var view=p.gameplayCamera==null?null:p.gameplayCamera.transform;
+        float heading=local && view!=null?view.eulerAngles.y:p.transform.eulerAngles.y;
+        if(reset)
+        {
+            m.velocity=m.lean=Vector3.zero;
+            m.roll=m.yaw=m.phase=0;
+            m.lastYaw=heading;
+            m.blend=low?1:0;
+            for(int i=0;i<2;i++)
+            {
+                m.offsets[i]=0; m.normals[i]=Vector3.up;
+                string suffix=i==0?".L":".R";
+                var thigh=m.legs[3*i]=root.Find("thigh"+suffix);
+                var shin=m.legs[3*i+1]=thigh==null?null:thigh.Find("shin"+suffix);
+                m.legs[3*i+2]=shin==null?null:shin.Find("foot"+suffix);
+            }
+            m.root=root;
+        }
+        m.frame=Time.frameCount;
+        m.last=p.transform.localPosition;
+        m.blend=Mathf.MoveTowards(m.blend,low?1:0,dt*2.7f);
+        if(m.blend>0) return Mathf.SmoothStep(0,1,m.blend);
+        if(p.inVehicleAnimation || p.inSpecialInteractAnimation || p.isClimbingLadder ||
+           p.thisController==null || (local && !p.thisController.isGrounded)) return 0;
+        var world=p.transform.parent==null?delta:p.transform.parent.TransformDirection(delta);
+        var v=reset?Vector3.zero:Vector3.ClampMagnitude(p.transform.InverseTransformDirection(world)/dt,9);
+        v.y=0;
+        m.lean=Vector3.Lerp(m.lean,Vector3.ClampMagnitude(v-m.velocity,3),1-Mathf.Exp(-9*dt));
+        m.velocity=Vector3.Lerp(m.velocity,v,1-Mathf.Exp(-6*dt));
+        m.yaw=MotionRules.Approach(m.yaw,Mathf.Clamp(Mathf.DeltaAngle(m.lastYaw,heading)/dt,-240,240),12,dt);
+        m.lastYaw=heading;
+        m.phase=(m.phase+v.magnitude*dt*4.8f)%(2*Mathf.PI);
+        float limp=MotionRules.Limp(state);
+        float step=Mathf.Clamp01(v.magnitude)*Mathf.Sin(m.phase);
+        float dip=Mathf.Max(0,step*limp);
+        m.roll=MotionRules.Approach(m.roll,-limp*(2.5f+4*dip)-1.4f*m.lean.x,12,dt);
+        Save(root);
+        root.position+=p.transform.right*(limp*.037f)-Vector3.up*(dip*.046f);
+        root.rotation=p.transform.rotation*Quaternion.Euler(m.lean.z*1.7f,-m.yaw*.015f,m.roll)
+            *Quaternion.Inverse(p.transform.rotation)*root.rotation;
+        int mask=StartOfRound.Instance.collidersAndRoomMaskAndDefault;
+        for(int i=0;i<2;i++)
+        {
+            var thigh=m.legs[3*i]; var shin=m.legs[3*i+1]; var foot=m.legs[3*i+2];
+            if(thigh==null || shin==null || foot==null) continue;
+            float y=p.transform.position.y;
+            float amount=MotionRules.Plant(foot.position.y-y-.095f);
+            float offset=0;
+            var normal=Vector3.up;
+            if(Physics.Raycast(foot.position+Vector3.up*.29f,Vector3.down,out var hit,.72f,mask,QueryTriggerInteraction.Ignore)
+               && hit.normal.y>.65f)
+            {
+                offset=Mathf.Clamp(hit.point.y+.095f-foot.position.y,-.13f,.19f)*amount;
+                normal=Vector3.Slerp(Vector3.up,hit.normal,amount);
+            }
+            m.offsets[i]=MotionRules.Approach(m.offsets[i],offset,22,dt);
+            m.normals[i]=Vector3.Slerp(m.normals[i],normal,1-Mathf.Exp(-20*dt));
+            var rotation=foot.rotation;
+            float shorten=(i==0?limp:-limp)>0?dip*.09f:0;
+            if(Mathf.Abs(m.offsets[i])<.001f && shorten<.001f && m.normals[i].y>.9999f) continue;
+            Reach(thigh,shin,foot,foot.position+Vector3.up*m.offsets[i]-p.transform.forward*shorten,p.transform.forward);
+            Save(foot);
+            foot.rotation=Quaternion.FromToRotation(Vector3.up,m.normals[i])*rotation;
+        }
+        if(local && !Native.Third && view!=null)
+        {
+            Save(view);
+            view.localRotation*=Quaternion.Euler(m.lean.z*.36f,-m.yaw*.002f,m.roll*.32f);
+            view.position-=Vector3.up*dip*.024f;
+            var glass=p.localVisor;
+            if(glass!=null && !view.IsChildOf(glass))
+            {
+                Save(glass);
+                glass.localRotation*=Quaternion.Euler(m.lean.z*.29f,-m.yaw*.005f,-m.roll*.14f);
+            }
+            var frame=p.thisPlayerModelArms==null?null:p.thisPlayerModelArms.transform.parent;
+            if(frame!=null && frame.name=="ScavengerModelArmsOnly" && !view.IsChildOf(frame))
+            {
+                Save(frame);
+                frame.position-=view.right*(m.yaw*.00016f+m.lean.x*.011f)+view.forward*m.lean.z*.012f;
+                frame.rotation=Quaternion.AngleAxis(-m.yaw*.018f,view.up)*frame.rotation;
+            }
+        }
+        Brace(p,local,state,mask);
+        return 0;
+    }
+
+    void Brace(PlayerControllerB p,bool local,Report state,int mask)
+    {
+        if(p.isHoldingObject || p.isGrabbingObjectAnimation || p.playerBodyAnimator==null) return;
+        if(!Physics.Raycast(p.transform.position+Vector3.up*(p.isCrouching?.82f:1.32f),p.transform.forward,
+            out var hit,.59f,mask,QueryTriggerInteraction.Ignore) || Mathf.Abs(hit.normal.y)>.45f) return;
+        if(!reach.TryGetValue(p.playerBodyAnimator,out var arms)) reach[p.playerBodyAnimator]=arms=ArmBones(p,p.playerBodyAnimator);
+        int i=(state&Report.LostLeftArm)==0?0:3;
+        if(i==3 && (state&Report.LostRightArm)!=0) return;
+        var a=arms[i];var b=arms[i+1];var c=arms[i+2];
+        if(local && !Native.Third && p.thisPlayerModelArms!=null)
+        {
+            var skin=p.thisPlayerModelArms;
+            if(!braceHands.TryGetValue(skin,out var hands))
+            {
+                hands=new Transform?[2];
+                foreach(var bone in skin.bones)
+                    if(bone!=null)
+                    {
+                        if(bone.name=="hand.L" || bone.name=="LeftHand") hands[0]=bone;
+                        if(bone.name=="hand.R" || bone.name=="RightHand") hands[1]=bone;
+                    }
+                braceHands[skin]=hands;
+            }
+            c=hands[i/3];b=c==null?null:c.parent;a=b==null?null:b.parent;
+        }
+        if(a==null || b==null || c==null || !b.IsChildOf(a) || !c.IsChildOf(b)) return;
+        var side=p.transform.right*(i==0?-1:1);
+        var target=hit.point+hit.normal*.05f+Vector3.ProjectOnPlane(side,hit.normal)*.16f;
+        Reach(a,b,c,Vector3.Lerp(c.position,target,Mathf.InverseLerp(.59f,.42f,hit.distance)),side-Vector3.up);
+    }
+    readonly Dictionary<SkinnedMeshRenderer,Transform?[]> braceHands=new();
+
     void CrawlPose(PlayerControllerB p,Transform root,Report lost,Stride cycle)
     {
         float sway=Mathf.Sin(cycle.phase)*cycle.weight;
@@ -1045,7 +1194,14 @@ internal sealed class Rig
                 Mask(p.thisPlayerModelLOD2,p.playerBodyAnimator,lost);
                 continue;
             }
-            if(lost==0 && !down && !link.Passenger(id,out _)) continue;
+            float blend=0;
+            var hips=p.thisPlayerModel==null?null:p.thisPlayerModel.rootBone;
+            if(p.isPlayerControlled && !p.isPlayerDead && !down && !link.Passenger(id,out _) &&
+                (lost&(Report.LostLegs|Report.Head))==0 && hips!=null && hips!=p.transform &&
+                hips.IsChildOf(p.transform) && (p.gameplayCamera==null || !p.gameplayCamera.transform.IsChildOf(hips))
+                && (p.playerCollider==null || !p.playerCollider.transform.IsChildOf(hips)))
+                blend=Locomotion(p,p==owner,p==owner?body.State():link.Read(id),prone);
+            if(lost==0 && !down && blend==0 && !prone && !link.Passenger(id,out _)) continue;
             if (p.isPlayerDead)
             {
                 var corpse = p.deadBody;
@@ -1065,7 +1221,7 @@ internal sealed class Rig
             var partner=carrier==null?Cases.NoId:link.Partner(whom);
             var helper=partner==Cases.NoId?null:World.Player(partner);
             bool head = (lost & Report.Head) != 0;
-            bool crawl = prone || (lost & Report.LostLegs) != 0;
+            bool crawl = blend>0 || prone || (lost & Report.LostLegs) != 0;
 
             if (carrier == null && !head && !crawl && !down) continue;
             var bone = p.thisPlayerModel != null ? p.thisPlayerModel.rootBone : null;
@@ -1091,7 +1247,12 @@ internal sealed class Rig
                     var axis = carrier != null ? carrier.transform : p.transform;
                     var pivot = p.transform.position + Vector3.up*.97f;
                     var cycle=crawl && !head && carrier==null?Advance(p):null;
-                    if(cycle!=null) CrawlPose(p,bone,lost,cycle);
+                    if(cycle!=null)
+                    {
+                        int start=poses.Count-1;
+                        CrawlPose(p,bone,lost,cycle);
+                        if((lost&Report.LostLegs)==0) BlendPose(start,blend);
+                    }
                     else if(rescue==Rescue.Support)
                     {
                         var tilt=axis.rotation*Quaternion.Euler(7,0,14)*Quaternion.Inverse(p.transform.rotation);
@@ -1166,7 +1327,12 @@ internal sealed class Rig
                     rescue==Rescue.Stretcher?p.transform.position+Vector3.up*1.26f:
                     rescue==Rescue.Support?p.transform.position+Vector3.up*1.48f:
                     carrier.transform.position+Vector3.up*1.56f-carrier.transform.forward*.45f;
-            else CrawlView(p,camera);
+            else
+            {
+                int start=poses.Count-1;
+                CrawlView(p,camera);
+                if((lost&Report.LostLegs)==0) BlendPose(start,blend);
+            }
         }
         foreach(var p in round.allPlayerScripts)
         {
@@ -1204,7 +1370,7 @@ internal sealed class Rig
         spiral.Clear();
         corpses.Clear();
         reach.Clear();leftHands.Clear();
-        strides.Clear();
+        strides.Clear(); motion.Clear(); braceHands.Clear();
         foreach(var fall in falls.Values) fall.Dispose();
         falls.Clear();
         foreach(var sample in samples.Values) Object.Destroy(sample);
