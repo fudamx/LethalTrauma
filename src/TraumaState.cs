@@ -117,8 +117,9 @@ internal sealed class TraumaState
     public bool Occupied => Carrying || HoldingPart;
     public int LostArms => Lost(Limb.LeftArm) + Lost(Limb.RightArm);
     public int LostLegs => Lost(Limb.LeftLeg) + Lost(Limb.RightLeg);
-    public bool Crawling => LostLegs > 0;
-    public bool CanRun => !Immobile && Legs == 0 && !Carrying;
+    internal bool Prone;
+    public bool Crawling => Prone || LostLegs > 0;
+    public bool CanRun => !Crawling && !Immobile && Legs == 0 && !Carrying;
     public bool Utility => LostArms < 2;
     public int Slots(int count) => Utility ? Math.Max(0, count - LostArms * 2) : 0;
     public int Lost(Limb limb) => this[limb] == Condition.Missing ? 1 : 0;
@@ -130,6 +131,7 @@ internal sealed class TraumaState
         Cancel();
         attacker=null;
         limbs[(int)limb] = Condition.Missing;
+        if(LostLegs>0) Prone=false;
         if (limb == Limb.Head)
         {
             Life.Wake();
@@ -168,7 +170,7 @@ internal sealed class TraumaState
         get
         {
             if (Immobile) return 0f;
-            if (Crawling) return (LostLegs == 2 ? .11f : .18f) * (LostArms == 2 ? .4f : LostArms == 1 ? .75f : 1f);
+            if (Crawling) return (LostLegs == 2 ? .11f : LostLegs==1?.18f:.30f) * (LostArms == 2 ? .4f : LostArms == 1 ? .75f : 1f);
             if (Carrying) return Transport==Rescue.Stretcher?.78f:Transport==Rescue.Drag?.39f:.58f;
             bool supported = Fixed(Limb.LeftLeg, Limb.RightLeg);
             if (Legs == 2 && !NeedsSplint(Limb.LeftLeg, Limb.RightLeg)) return 0.55f;
@@ -190,6 +192,7 @@ internal sealed class TraumaState
     public void Reset()
     {
         Array.Clear(limbs, 0, limbs.Length);
+        Prone=false;
         Spring = false;
         HeadTime = 0;
         Transport=Rescue.None;
@@ -287,6 +290,7 @@ internal sealed class TraumaState
     public Report State(bool ship = false)
     {
         var r = Report.Active;
+        if(Prone) r|=Report.Prone;
         if(Life.Air<=.6f) r|=Report.LowAir;
         if(Pain>.05f && ReliefSeconds<=0) r|=Report.Hurting;
         if(Treatment!=Care.None) r|=Report.Treating;

@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.24.0")]
+[BepInPlugin(Id, "Lethal Trauma", "0.25.0")]
 public sealed class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -37,6 +37,7 @@ public sealed class Plugin : BaseUnityPlugin
     private string message = "", prompt = "";
     private ulong patientId;
     private int useSlot;
+    private ConfigEntry<Key> proneKey=null!;
     private ConfigEntry<Key> liftKey = null!;
     private ConfigEntry<int> lossDamage = null!;
     private readonly Atmosphere atmosphere=new();
@@ -79,7 +80,14 @@ public sealed class Plugin : BaseUnityPlugin
         airSeconds = Config.Bind("Breathing", "AirSeconds", 18,
             new ConfigDescription("Seconds to empty lungs at rest, before the 8 second grace period.", new AcceptableValueRange<int>(8,90)));
         autoBreathe = Config.Bind("Breathing", "Automatic", false, "Breathe automatically at low air.");
-        statusKey = Config.Bind("Controls", "Status", Key.H, "Hold for the trauma panel.");
+        statusKey = Config.Bind("Controls", "Status", Key.R, "Hold for the trauma panel.");
+        var moved=Config.Bind("Controls","InspectMigrated025",false,"One-time migration of default H to R.");
+        if(!moved.Value)
+        {
+            if(statusKey.Value==Key.H) statusKey.Value=Key.R;
+            moved.Value=true;
+        }
+        proneKey=Config.Bind("Controls","Prone",Key.N,"Toggle voluntary crawling.");
         careKey = Config.Bind("Controls", "Treat", Key.J, "Stand still and hold to treat yourself.");
         otherKey = Config.Bind("Controls", "Help", Key.U, "Aim at a nearby teammate and hold.");
         breatheKey = Config.Bind("Controls", "BreathKey", Key.Q, "Tap once per breath.");
@@ -97,7 +105,7 @@ public sealed class Plugin : BaseUnityPlugin
             Instance = this;
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.24.0 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.25.0 loaded.");
         }
         catch (Exception ex)
         {
@@ -370,6 +378,11 @@ public sealed class Plugin : BaseUnityPlugin
         if (Body.Terminal) return;
         SlotLoss.Update(p,Body);
 
+        if(Body.Carried || Body.Occupied || p.isClimbingLadder || p.inVehicleAnimation || p.inSpecialInteractAnimation)
+            Body.Prone=false;
+        else if(!busy && !grid.Open && !Body.Immobile && Body.LostLegs==0 && p.thisController!=null &&
+                p.thisController.isGrounded && KeyDown(keys,proneKey.Value))
+            Body.Prone=!Body.Prone;
         Crawl(p);
         var life = Body.Life;
         atmosphere.Update(p,Body);
@@ -633,7 +646,7 @@ public sealed class Plugin : BaseUnityPlugin
             prompt="[LMB] "+MedicalKit.Name(heldKind)+" / "+(practice?"Training":target==null?"Self":target.playerUsername);
             return;
         }
-        if(practice) prompt=offer==Care.Wake?"[U] Wake / Training":"[H] Inspect / Training";
+        if(practice) prompt=offer==Care.Wake?"[U] Wake / Training":"["+statusKey.Value+"] Inspect / Training";
         else if (target != null && offer != Care.None)
             prompt = "[" + otherKey.Value + "]  " + PanelLayout.ActionName(offer) + " • " + target.playerUsername;
         else if (kit.Available && World.Nearest(p) != 0) prompt = "[E] Grab   [LMB] Pack";
@@ -729,6 +742,9 @@ public sealed class Plugin : BaseUnityPlugin
                 grid, pickupKey.Value.ToString(), dropKey.Value.ToString(), menuKey.Value.ToString(), inOrbit);
         }
         if(showHud && !Native.Third && !showPanel && !grid.Open) Visor.Glass(Body);
+        if(showHud && !grid.Open && !showPanel && Body.Treatment!=Care.None)
+            panel.Procedure(Body,patientId==Training.Id?"Training":patientId==field?.Id?"Self":
+                World.Player(patientId)?.playerUsername??"Teammate");
         if (Body.Life.EyesClosed) panel.Black(Body.Life.Lid);
     }
 }

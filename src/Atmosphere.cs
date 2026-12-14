@@ -21,7 +21,7 @@ internal sealed class Atmosphere
     readonly List<Material> materials=new();
     int triangles;
     internal bool Diagnostic;
-    internal string Status="LT 0.24.0 | Waiting for player";
+    internal string Status="LT 0.25.0 | Waiting for player";
     Mesh? lower;
     SuitEdges? seams;
     readonly List<Vector3> pose=new();
@@ -180,12 +180,12 @@ internal sealed class Atmosphere
     {
         var skin=p.thisPlayerModel;var cam=p.gameplayCamera;
         if(skin==null || skin.sharedMesh==null || cam==null)
-        {Status="LT 0.24.0 | No suit or camera";return;}
+        {Status="LT 0.25.0 | No suit or camera";return;}
         if(Native.Third || b.LostLegs==2 || b.Carried || b.Terminal || b.Life.Down ||
            p.isPlayerDead || p.inVehicleAnimation || p.isClimbingLadder)
-        {Status="LT 0.24.0 | Legs hidden by player state";return;}
+        {Status="LT 0.25.0 | Legs hidden by player state";return;}
         if(Vector3.Dot(cam.transform.forward,Vector3.down)<.12f)
-        {Status="LT 0.24.0 | Look down";return;}
+        {Status="LT 0.25.0 | Look down";return;}
         if(lower==null){lower=new Mesh();lower.MarkDynamic();}
         if(indices!=null && lower.subMeshCount>indices.Length) lower.subMeshCount=indices.Length;
         skin.GetSharedMaterials(materials);
@@ -239,7 +239,7 @@ internal sealed class Atmosphere
         for(int i=0;i<indices.Length;i++) lower!.SetTriangles(indices[i],i,false);
         int layer=0;
         while(layer<32 && (cam.cullingMask&(1<<layer))==0) layer++;
-        if(layer==32){Status="LT 0.24.0 | Empty camera mask";return;}
+        if(layer==32){Status="LT 0.25.0 | Empty camera mask";return;}
         var matrix=skin.transform.localToWorldMatrix;
         int draws=0;
         if(!b.Crawling)
@@ -291,7 +291,7 @@ internal sealed class Atmosphere
                     total++;
                     if(v.z>cam.nearClipPlane && v.z<cam.farClipPlane && v.x>=0 && v.x<=1 && v.y>=0 && v.y<=1) inside++;
                 }
-            Status=$"LT 0.24.0 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
+            Status=$"LT 0.25.0 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
         }
     }
 
@@ -303,7 +303,7 @@ internal sealed class Atmosphere
         {
             if(p==null) continue;
             var flags=p==owner?body.State():field.Read(p.actualClientId);
-            if(p.isPlayerControlled && !p.isPlayerDead && (flags&Report.LostLegs)!=0 &&
+            if(p.isPlayerControlled && !p.isPlayerDead && (flags&(Report.LostLegs|Report.Prone))!=0 &&
                (flags&(Report.Down|Report.Head))==0 && !field.Passenger(p.actualClientId,out _)) Crawl(p);
             else tracks.Remove(p);
         }

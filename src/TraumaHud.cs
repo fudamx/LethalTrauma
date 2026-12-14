@@ -57,6 +57,26 @@ internal sealed class TraumaHud : PanelLayout
         GUI.Label(At(x, y, w, size + 10), text, style);
     }
 
+    internal void Procedure(TraumaState body,string target)
+    {
+        var old=GUI.color;
+        var depth=GUI.depth;
+        try
+        {
+            GUI.depth=-9950;
+            scale=Mathf.Min(Screen.width/480f,Screen.height/900f);
+            x0=Screen.width*.5f-157*scale;
+            y0=Screen.height*.5f+28*scale;
+            centered=true;
+            Box(0,0,314,45,Card);
+            string who=target.Substring(0,System.Math.Min(16,target.Length));
+            Label(6,0,302,16,ActionName(body.Treatment)+" / "+who,Text,true,false);
+            Box(9,30,296,7,Edge);
+            Box(9,30,Mathf.RoundToInt(296*body.Progress),7,Good);
+        }
+        finally { centered=false; GUI.color=old; GUI.depth=depth; }
+    }
+
     internal void Unconscious(Vitals life)
     {
         Black(1f);
@@ -156,7 +176,7 @@ internal sealed class TraumaHud : PanelLayout
             }
             else if (expanded) Full(body, health, onShip, careKey);
             else if (Visor.Visible) return;
-            else if (message.Length > 0 || body.Bleeding > 0 || body.Treatment != Care.None)
+            else if (body.Treatment==Care.None && (message.Length > 0 || body.Bleeding > 0))
                 Strip(body, onShip, message, statusKey, careKey);
             if(menu.Open || expanded)
             {

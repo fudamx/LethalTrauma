@@ -66,7 +66,7 @@ internal static partial class World
             Report state = link.Read(q.actualClientId);
             if ((state & Report.Active) == 0 || !WithinReach(p.actualClientId, q.actualClientId)) continue;
             if (rescue && ((state & (Report.Loss | Report.Down | Report.Leg)) == 0 || (state & Report.Head) != 0)) continue;
-            var target = q.transform.position + Vector3.up * ((state & (Report.Down | Report.LostLegs)) != 0 ? .27f : q.isCrouching ? .75f : 1.18f);
+            var target = q.transform.position + Vector3.up * ((state & (Report.Down | Report.LostLegs | Report.Prone)) != 0 ? .27f : q.isCrouching ? .75f : 1.18f);
             var toward = target - view.position;
             float dot = Vector3.Dot(view.forward, toward.normalized);
             if (dot <= best || !Clear(view.position, target)) continue;
@@ -315,11 +315,13 @@ internal static partial class World
 internal static partial class World
 {
     static GameObject? dummy;
+    static Renderer[] dummyRenderers=System.Array.Empty<Renderer>();
     static readonly GameObject[] segments=new GameObject[5];
     internal static void RemoveDummy()
     {
         if(dummy!=null) Object.Destroy(dummy);
         dummy=null;
+        dummyRenderers=System.Array.Empty<Renderer>();
         System.Array.Clear(segments,0,5);
     }
     internal static bool CreateDummy(PlayerControllerB p)
@@ -352,6 +354,7 @@ internal static partial class World
             Section(obj,y-.24f,w*.9f,.082f,w*.9f,tape);
             Section(obj,leg?.10f:.70f,w,.2f,leg?.34f:w,rubber);
         }
+        dummyRenderers=dummy.GetComponentsInChildren<Renderer>();
         return true;
     }
     internal static void PoseDummy(TraumaState patient)
@@ -372,14 +375,11 @@ internal static partial class World
     {
         if(dummy==null || p.gameplayCamera==null) return false;
         var view=p.gameplayCamera.transform;
-        var t=dummy.transform;
-        for(int i=0;i<4;i++)
-        {
-            var point=t.position+t.up*(.35f+.39f*i);
-            var delta=point-view.position;
-            if(delta.sqrMagnitude<=7.84f && Vector3.Dot(view.forward,delta.normalized)>.9f &&
-                Clear(view.position,point)) return true;
-        }
+        var ray=new Ray(view.position,view.forward);
+        foreach(var renderer in dummyRenderers)
+            if(renderer!=null && renderer.gameObject.activeInHierarchy &&
+                renderer.bounds.IntersectRay(ray,out float distance) && distance<=2.8f &&
+                Clear(view.position,ray.GetPoint(distance))) return true;
         return false;
     }
 }

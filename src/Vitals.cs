@@ -9,7 +9,7 @@ internal enum Report { None=0, Blood=1, Leg=2, Arm=4, Down=8, Eyes=16, Active=32
     LostLegs=LostLeftLeg | LostRightLeg, LostArms=LostLeftArm | LostRightArm, Loss=LostLegs | LostArms,
     Spring=8192, BrokenLL=1<<14, BrokenRL=1<<15, BrokenLA=1<<16, BrokenRA=1<<17,
     // Bits 18..21 mirror the four fracture bits for splints.
-    LowAir=1<<22, Hurting=1<<23, Treating=1<<24, Heavy=1<<25, All=(1<<26)-1 }
+    LowAir=1<<22, Hurting=1<<23, Treating=1<<24, Heavy=1<<25, Prone=1<<26, All=(1<<27)-1 }
 
 internal sealed class Vitals
 {

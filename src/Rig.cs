@@ -786,7 +786,7 @@ internal sealed class Rig
         if(item==null || item.isPocketed || !item.isHeld || item.itemProperties==null) return;
         int side=TraumaState.Grip(lost);
         bool first=local && !Native.Third;
-        bool crawling=(lost&Report.LostLegs)!=0;
+        bool crawling=(lost&(Report.LostLegs|Report.Prone))!=0;
         if(side<0 || (side==1 && !crawling && !(local && Native.Third))) return;
         var socket=first?p.localItemHolder:p.serverItemHolder;
         var anchor=item.parentObject;
@@ -915,6 +915,12 @@ internal sealed class Rig
     void TrailLeg(PlayerControllerB p,Transform root,Report lost,Stride cycle)
     {
         if((lost&Report.LostLegs)==Report.LostLegs) return;
+        if((lost&Report.LostLegs)==0)
+        {
+            TrailLeg(p,root,Report.LostRightLeg,cycle);
+            TrailLeg(p,root,Report.LostLeftLeg,cycle);
+            return;
+        }
         bool left=(lost&Report.LostLeftLeg)==0;
         var thigh=root.Find(left?"thigh.L":"thigh.R");
         var knee=thigh==null?null:thigh.Find(left?"shin.L":"shin.R");
@@ -992,6 +998,7 @@ internal sealed class Rig
             if (p == null) continue;
             var id = p.actualClientId;
             var flags=p==owner?body.State():link.Missing(id);
+            bool prone=((p==owner?flags:link.Read(id))&Report.Prone)!=0;
             bool coil=(flags & Report.Spring)!=0;
             var lost=flags & (Report.Loss|Report.Head);
             float lean=p==owner && !body.Terminal && !body.Life.Down?body.Life.HeadTilt:0;
@@ -1030,7 +1037,7 @@ internal sealed class Rig
             bool down=p==owner?body.Life.Down:(link.Read(id)&Report.Down)!=0;
             if(!down && !p.isPlayerDead && p.isPlayerControlled && (lost&Report.Head)==0 &&
                 !link.Passenger(id,out _) && falls.TryGetValue(p,out var rising) &&
-                rising.Stand(this,p,p==owner,(lost&Report.LostLegs)!=0))
+                rising.Stand(this,p,p==owner,prone || (lost&Report.LostLegs)!=0))
             {
                 activeFalls.Add(p);
                 Mask(p.thisPlayerModel,p.playerBodyAnimator,lost);
@@ -1058,7 +1065,7 @@ internal sealed class Rig
             var partner=carrier==null?Cases.NoId:link.Partner(whom);
             var helper=partner==Cases.NoId?null:World.Player(partner);
             bool head = (lost & Report.Head) != 0;
-            bool crawl = (lost & Report.LostLegs) != 0;
+            bool crawl = prone || (lost & Report.LostLegs) != 0;
 
             if (carrier == null && !head && !crawl && !down) continue;
             var bone = p.thisPlayerModel != null ? p.thisPlayerModel.rootBone : null;
@@ -1167,7 +1174,7 @@ internal sealed class Rig
             var loss=p==owner?body.State():link.Read(p.actualClientId);
             Tend(p,p==owner && !Native.Third,loss);
             if(!p.isHoldingObject) continue;
-            if(p!=owner) loss=link.Missing(p.actualClientId);
+            if(p!=owner) loss=link.Missing(p.actualClientId)|(loss&Report.Prone);
             if((loss&Report.Head)==0) HeldPose(p,p==owner,loss);
         }
         foreach(var item in mirrors)

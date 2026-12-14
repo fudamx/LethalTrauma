@@ -41,7 +41,7 @@ namespace UnityEngine.InputSystem
         public float axis;
         public T ReadValue<T>()=>(T)(object)axis;
     }
-    public enum Key { None, H, J, U, Q, V, Z, X, C, M, Escape, Y, Digit1, Digit2, Digit3, Digit4, Digit5, F3, LeftAlt, LeftArrow, RightArrow, T }
+    public enum Key { None, H, J, U, Q, V, Z, X, C, M, Escape, Y, Digit1, Digit2, Digit3, Digit4, Digit5, F3, LeftAlt, LeftArrow, RightArrow, T, R, N }
     public class KeyState { public bool isPressed, wasPressedThisFrame, wasReleasedThisFrame; }
     public class Mouse
     {
