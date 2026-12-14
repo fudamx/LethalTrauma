@@ -15,7 +15,14 @@ internal static class TraceRules
     }
     internal static float FilmGloss(float edge,float noise,float streak)=>
         Math.Clamp(1-.66f*edge+.08f*noise-.23f*streak,0,1);
-    internal static float Gloss(int stage)=>stage switch {0=>.74f,1=>.56f,2=>.37f,_=>.21f};
+    internal const float MinGloss=.55f,MaxGloss=.65f;
+    internal static float MaskWeight(int stage)=>stage switch {0=>1f,1=>.74f,2=>.46f,_=>.20f};
+    // The last two cells hold hand and boot prints. Smears keep their third stage.
+    internal static int Tile(Print kind,int style,float age)=>kind switch
+    {
+        Print.Palm=>14, Print.Boot=>15,
+        _=>style+4*Math.Min(Dry(age),style>=2?2:3)
+    };
     internal static bool CrawlVertex(Report region,Report missing,bool torso)=>
         region==Report.None?torso:(region&Report.Loss)!=0 && (region&missing)==0;
     internal const float Step=.21f;

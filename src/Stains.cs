@@ -6,6 +6,7 @@ using UnityEngine;
 using Unity.Netcode;
 using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.HighDefinition;
 using Object=UnityEngine.Object;
 
 namespace LethalTrauma;
@@ -75,12 +76,18 @@ internal sealed partial class Trails
         internal Quaternion turn;
         internal float age,size;
         internal int layer,style;
+        internal DecalProjector? projector;
+        internal int tile=-1;
+        internal void Hide()
+        {
+            if(projector!=null && projector.enabled) projector.enabled=false;
+        }
         internal bool impact;
         internal bool ship,outdoors;
         internal Transform? anchor;
         internal Vector3 World(Transform deck)=>anchor!=null?anchor.TransformPoint(point):ship?deck.TransformPoint(point):point;
     }
-    // Allocate depth only among neighbours on the same physical surface.
+    // Bound density on each surface without offsetting projector origins.
     static bool Overlap(Spot s,Spot other)
     {
         if(s.anchor!=other.anchor || s.ship!=other.ship || Vector3.Dot(s.normal,other.normal)<.97f) return false;
@@ -110,7 +117,7 @@ internal sealed partial class Trails
         var existing=marks[nearest];
         existing.age=Mathf.Min(existing.age,s.age);
         marks.RemoveAt(nearest);marks.Insert(marks.Count-1,existing);
-        s.anchor=null;
+        s.Hide();s.anchor=null;
         pool.Return(marks.Count-1);
     }
     readonly MarkPool<Spot> paths=new(TraceRules.TrailLimit),splashes=new(TraceRules.SprayLimit);
@@ -120,7 +127,7 @@ internal sealed partial class Trails
     {
         var pool=i<paths.active.Count?paths:splashes;
         if(pool==splashes) i-=paths.active.Count;
-        pool.active[i].anchor=null;
+        pool.active[i].Hide();pool.active[i].anchor=null;
         pool.Return(i);
     }
     readonly Dictionary<PlayerControllerB,Wear> crew=new();
@@ -131,13 +138,16 @@ internal sealed partial class Trails
     bool leaving;
     internal void Clear()
     {
+        foreach(var decal in projectors) if(decal!=null) Object.Destroy(decal.gameObject);
+        projectors.Clear();
+        RestoreLayers();
         ResetSpray();impactPhase=0;
         foreach(var shape in shapes.Values) Object.Destroy(shape);
         shapes.Clear();while(MarkCount>0) Recycle(MarkCount-1);warm=0;crew.Clear();gone.Clear();
         glass=wiping=nextScan=nextScent=0;
     }
 
-    // One procedural mesh per print type, shared by every player.
+    // Suit damage follows the skeleton independently of world decals.
     internal Mesh Shape(Print type)
     {
         if(shapes.TryGetValue(type,out var mesh)) return mesh;
@@ -155,14 +165,6 @@ internal sealed partial class Trails
         }
         switch(type)
         {
-            case Print.Palm:
-                Oval(0,-.024f,.046f,.049f,.12f);
-                for(int i=0;i<4;i++) Oval((i-1.5f)*.023f,.048f,.0095f,.045f-.006f*Math.Abs(i-1),.1f);
-                Oval(.052f,.004f,.013f,.028f);break;
-            case Print.Boot:
-                Oval(0,-.073f,.044f,.04f,.08f);
-                for(int i=0;i<5;i++) Oval(0,.01f+i*.022f,.049f-.002f*i,.009f,.12f);
-                break;
             case Print.Tear:
                 // Raised, uneven cloth lips on either side of the slit.
                 for(int i=0;i<=10;i++)
@@ -187,36 +189,107 @@ internal sealed partial class Trails
         }
         mesh=new Mesh {name="LT "+type};
         mesh.SetVertices(vertices);mesh.SetTriangles(indices,0);mesh.RecalculateNormals();
-        if(type==Print.Palm || type==Print.Boot)
-        {
-            var uv=new Vector2[vertices.Count];
-            for(int i=0;i<uv.Length;i++) uv[i]=new Vector2(.125f+vertices[i].x*.34f,.125f+vertices[i].z*.34f);
-            mesh.uv=uv;mesh.RecalculateTangents();
-        }
         return shapes[type]=mesh;
     }
-    internal void Draw(Print type,Vector3 position,Quaternion rotation,float size,int tint,int layer=0,Camera? camera=null,int stage=-1,int style=-1)
+    internal void Draw(Print type,Vector3 position,Quaternion rotation,float size,int tint,int layer=0,Camera? camera=null)
     {
         if(scale<=0 || size<=0) return;
-        var material=stage<0?World.Surface(tint):Film.Shared();
-        if(material!=null) Graphics.DrawMesh(style>=0?Film.TileMesh(style*4+stage):Shape(type),Matrix4x4.TRS(position,rotation,Vector3.one*(size*Mathf.Sqrt(scale))),
+        var material=World.Surface(tint);
+        if(material!=null) Graphics.DrawMesh(Shape(type),Matrix4x4.TRS(position,rotation,Vector3.one*(size*Mathf.Sqrt(scale))),
             material,layer,camera,0,null,ShadowCastingMode.Off,false);
     }
-    // Submit repeated puddle meshes in batches. Footprints and gloves keep their own materials.
-    sealed class Batch
+
+    readonly List<DecalProjector> projectors=new();
+    readonly Dictionary<Renderer,bool> originalLayers=new();
+    readonly Dictionary<Terrain,bool> originalTerrain=new();
+    // HDRP stores decal layers in bits 8..15, separately from light layers.
+    const uint BloodBit=(uint)DecalLayerEnum.DecalLayer7<<8;
+    int scenes=-1;
+    void RestoreLayers()
     {
-        internal readonly Matrix4x4[] poses=new Matrix4x4[256];
-        internal int count;
+        foreach(var pair in originalLayers)
+            if(pair.Key!=null) pair.Key.renderingLayerMask=WithBlood(pair.Key.renderingLayerMask,pair.Value);
+        foreach(var pair in originalTerrain)
+            if(pair.Key!=null) pair.Key.renderingLayerMask=WithBlood(pair.Key.renderingLayerMask,pair.Value);
+        originalLayers.Clear();originalTerrain.Clear();held.Clear();scenes=-1;
     }
-    readonly Batch?[] batches=new Batch?[16];
-    void Flush(int index)
+    static uint WithBlood(uint mask,bool receive)=>receive?mask|BloodBit:mask&~BloodBit;
+    readonly Dictionary<PlayerControllerB,GrabbableObject?> held=new();
+    readonly List<Renderer> parts=new();
+    void Exclude(Component root)
     {
-        var batch=batches[index];
-        if(batch==null || batch.count==0) return;
-        var mat=Film.Shared();
-        if(mat!=null) Graphics.DrawMeshInstanced(Film.TileMesh(index),0,mat,batch.poses,batch.count,
-            null,ShadowCastingMode.Off,false,0,null,LightProbeUsage.Off);
-        batch.count=0;
+        root.GetComponentsInChildren(true,parts);
+        foreach(var r in parts) SetReceiver(r,false);
+        parts.Clear();
+    }
+    void SetReceiver(Renderer r,bool receive)
+    {
+        uint mask=r.renderingLayerMask;
+        if(WithBlood(mask,receive)==mask) return;
+        originalLayers.TryAdd(r,(mask&BloodBit)!=0);
+        r.renderingLayerMask=WithBlood(mask,receive);
+    }
+    void PrepareLayers(PlayerControllerB[] players)
+    {
+        foreach(var player in players)
+        {
+            if(player==null) continue;
+            var item=player.currentlyHeldObjectServer;
+            if(!held.TryGetValue(player,out var previous)) Exclude(player);
+            else if(previous==item) continue;
+            held[player]=item;
+            if(item!=null) Exclude(item);
+        }
+        int count=UnityEngine.SceneManagement.SceneManager.sceneCount;
+        if(count==scenes) return;
+        scenes=count;
+        foreach(var r in Object.FindObjectsOfType<Renderer>(true))
+        {
+            SetReceiver(r,r is MeshRenderer && SolidSurface.Environment(r));
+        }
+        foreach(var t in Terrain.activeTerrains)
+        {
+            uint mask=t.renderingLayerMask;
+            originalTerrain.TryAdd(t,(mask&BloodBit)!=0);
+            t.renderingLayerMask=WithBlood(mask,SolidSurface.Environment(t));
+        }
+    }
+    void Project(Spot s,Vector3 center,Quaternion rotation)
+    {
+        var d=s.projector;
+        if(d==null)
+        {
+            var material=Film.Shared();
+            if(material==null) return;
+            var go=new GameObject("LT blood decal");
+            go.SetActive(false);
+            s.projector=d=go.AddComponent<DecalProjector>();
+            projectors.Add(d);
+            d.material=material;
+            d.decalLayerMask=DecalLayerEnum.DecalLayer7;
+            d.pivot=Vector3.zero;
+            d.startAngleFade=35f;d.endAngleFade=70f;
+            d.drawDistance=TraceRules.DrawDistance;d.fadeScale=.9f;
+            d.affectsTransparency=false;
+            d.uvScale=Vector2.one*Film.Scale;
+            s.tile=-1;
+        }
+        int tile=TraceRules.Tile(s.kind,s.style,s.age);
+        if(tile!=s.tile)
+        {
+            d.uvBias=Film.Bias(tile);
+            s.tile=tile;
+        }
+        float size=s.size*Mathf.Sqrt(scale);
+        var dimensions=new Vector3((s.style>=2?.124f:.192f)*size,(s.style>=2?.26f:.192f)*size,TraceRules.ProjectionDepth);
+        if(d.size!=dimensions) d.size=dimensions;
+        float fade=TraceRules.Fade(s.age);
+        if(d.fadeFactor!=fade) d.fadeFactor=fade;
+        var turn=rotation*Quaternion.Euler(90,0,0);
+        var transform=d.transform;
+        if(transform.position!=center || transform.rotation!=turn) transform.SetPositionAndRotation(center,turn);
+        if(!d.gameObject.activeSelf) d.gameObject.SetActive(true);
+        if(!d.enabled) d.enabled=true;
     }
     internal IEnumerable<Packet> Recent()
     {
@@ -391,6 +464,8 @@ internal sealed partial class Trails
         if(deck==null || round.allPlayerScripts==null) return;
         Warm(owner);
         bool rain=round.currentLevel?.currentWeather is LevelWeatherType.Rainy or LevelWeatherType.Stormy;
+        bool render=MarkCount>0 && scale>0 && Film.Shared()!=null;
+        if(render) PrepareLayers(round.allPlayerScripts);
         for(int i=MarkCount-1;i>=0;i--)
         {
             var s=Mark(i);
@@ -398,23 +473,10 @@ internal sealed partial class Trails
             if(s.age>=TraceRules.Lifetime){Recycle(i);continue;}
             if(s.anchor is not null && s.anchor==null){Recycle(i);continue;}
             var center=s.World(deck);
-            if(owner!=null && owner.gameplayCamera!=null && (center-owner.gameplayCamera.transform.position).sqrMagnitude>TraceRules.DrawDistance*TraceRules.DrawDistance) continue;
+            if(!render){s.Hide();continue;}
             var rot=s.anchor!=null?s.anchor.rotation*s.turn:s.ship?deck.rotation*s.turn:s.turn;
-            if(scale<=0) continue;
-            var at=center+rot*Vector3.up*TraceRules.Depth(s.layer,s.impact);
-            float size=s.size*TraceRules.Fade(s.age);
-            int stage=TraceRules.Dry(s.age);
-            if(s.style<0 || !SystemInfo.supportsInstancing)
-                Draw(s.kind,at,rot,size,0,stage:stage,style:s.style);
-            else
-            {
-                int key=s.style*4+stage;
-                var batch=batches[key]??=new Batch();
-                batch.poses[batch.count++]=Matrix4x4.TRS(at,rot,Vector3.one*(size*Mathf.Sqrt(scale)));
-                if(batch.count==batch.poses.Length) Flush(key);
-            }
+            Project(s,center,rot);
         }
-        for(int i=0;i<batches.Length;i++) Flush(i);
         Spray(link,owner,body);
         if(link.HostTraces) Sense(deck);
         if(Time.time>=nextScan)
@@ -573,25 +635,11 @@ internal static class SolidSurface
 {
     static readonly int mask=LayerMask.GetMask("Default","Room","Terrain","Props","Colliders","Walkable","Railing","Ship","Environment","Ground");
     static readonly int receivers=LayerMask.GetMask("Default","Room","Terrain");
-    // A flat stamp must have support across its footprint. Reject the narrow
-    // tops of cables and rails without projecting through them onto a wall.
-    internal static float Footprint(RaycastHit hit,Vector3 axis)
-    {
-        float amount=TraceRules.Alignment(Vector3.Dot(hit.normal,axis));
-        if(amount<=0) return 0;
-        var u=Vector3.Cross(axis,Mathf.Abs(axis.y)>.9f?Vector3.right:Vector3.up).normalized;
-        var v=Vector3.Cross(axis,u);
-        float coverage=1;
-        for(int i=0;i<4;i++)
-        {
-            var tangent=(i<2?u:v)*(i%2==0?.082f:-.082f);
-            var from=hit.point+tangent+hit.normal*(TraceRules.ProjectionDepth*.5f);
-            if(!Cast(from,-hit.normal,out var edge,TraceRules.ProjectionDepth,true) ||
-                Mathf.Abs(Vector3.Dot(edge.point-hit.point,hit.normal))>.028f) coverage-=.25f;
-            else coverage-=.25f*(1-TraceRules.Alignment(Vector3.Dot(hit.normal,edge.normal)));
-        }
-        return coverage<=.5f?0:amount*coverage;
-    }
+    internal static bool Environment(Component c)=>
+        (receivers&(1<<c.gameObject.layer))!=0 && c.GetComponentInParent<PlayerControllerB>()==null &&
+        c.GetComponentInParent<GrabbableObject>()==null && c.GetComponentInParent<EnemyAI>()==null &&
+        c.GetComponentInParent<DeadBodyInfo>()==null;
+    internal static float Footprint(RaycastHit hit,Vector3 axis)=>TraceRules.Alignment(Vector3.Dot(hit.normal,axis));
     static readonly RaycastHit[] hits=new RaycastHit[24];
     internal static bool Cast(Vector3 origin,Vector3 direction,out RaycastHit hit,float distance,bool blood=false)
     {
@@ -630,7 +678,9 @@ internal sealed partial class Trails
     static class Film
     {
         const int Tile=128,Side=Tile*4;
-        static readonly Mesh?[] tiles=new Mesh?[16];
+        internal const float Scale=(Tile-2f)/Side;
+        internal static Vector2 Bias(int tile)=>new Vector2(tile%4*Tile+1,tile/4*Tile+1)/Side;
+        static bool warned;
         static Texture2D? colour,normal,mask;
         static Material? material;
         static int rows;
@@ -659,14 +709,14 @@ internal sealed partial class Trails
                 float streak=smear?Mathf.Clamp01((.55f-lanes)*2)*Mathf.Clamp01(.48f-y*.65f):0;
                 float u=x+(smear?.10f*Mathf.Sin(4*y+style):.06f*(ripple-.5f));
                 float r=Mathf.Sqrt(u*u+y*y);
-                float radial=r+noise*.58f+(smear?(.5f-lanes)*.26f:0);
+                float radial=r+noise*.82f+.09f*(fine-.5f)+(smear?(.5f-lanes)*.26f:0);
                 if(!smear)
                 {
                     float wave=Mathf.Sin(Mathf.Atan2(y,x)*(style==0?7:11)+4*coarse);
                     radial-=.19f*Mathf.Pow(Mathf.Max(0,wave),5);
                 }
                 float edge=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.36f,.81f,radial));
-                float alpha=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.43f,.86f,radial));
+                float alpha=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.35f,.90f,radial));
                 alpha=Mathf.Max(alpha,Mathf.Clamp01((fine+.25f*ripple-.87f)*8)*.72f);
                 alpha*=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.79f,.95f,Mathf.Max(Mathf.Abs(x),Mathf.Abs(y))));
                 alpha*=1-streak*.85f;
@@ -674,7 +724,7 @@ internal sealed partial class Trails
                 height[i]=alpha*(.17f+ridge*.16f+ripple*.09f+coarse*coarse*.18f+lanes*.06f);
                 float value=Mathf.Clamp01(.81f+.16f*edge+.09f*noise);
                 a[i]=new Color(value,value,value,alpha);
-                m[i]=new Color(0,1,1,TraceRules.FilmGloss(edge,noise,streak));
+                m[i]=new Color(0,1,alpha,TraceRules.FilmGloss(edge,noise,streak));
             }
             for(int i=0;i<n.Length;i++)
             {
@@ -687,61 +737,76 @@ internal sealed partial class Trails
             {
                 if(stage>0)
                 {
-                    float ratio=TraceRules.Gloss(stage)/TraceRules.Gloss(stage-1);
+                    float ratio=TraceRules.MaskWeight(stage)/TraceRules.MaskWeight(stage-1);
                     for(int i=0;i<a.Length;i++)
                     {
                         a[i].r=(byte)(a[i].r*.91f);a[i].g=(byte)(a[i].g*.94f);
                         m[i].a=(byte)(m[i].a*ratio);
                     }
                 }
+                if(stage==3 && smear)
+                {
+                    for(int i=0;i<a.Length;i++)
+                    {
+                        float x=(i%Tile-63.5f)/63.5f,y=(i/Tile-63.5f)/63.5f;
+                        float D(float u,float v)=>Mathf.Sqrt(u*u+v*v);
+                        float dist;
+                        if(style==2)
+                        {
+                            dist=D(x*2,(y+.25f)*2);
+                            for(int finger=0;finger<4;finger++)
+                                dist=Mathf.Min(dist,D((x-(finger-1.5f)*.23f)*10,(y-.43f)*2.25f));
+                            dist=Mathf.Min(dist,D((x-.53f)*7,y*4));
+                        }
+                        else
+                        {
+                            dist=D(x*2,(y+.61f)*3);
+                            for(int tread=0;tread<5;tread++)
+                                dist=Mathf.Min(dist,D(x*1.9f,(y-.18f*tread)*12));
+                        }
+                        float opacity=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.54f,1.02f,dist+.22f*Mathf.PerlinNoise(x*14,y*17)));
+                        a[i]=new Color(.92f,.92f,.92f,opacity);
+                        m[i]=new Color(0,1,opacity,.6f);
+                        n[i]=new Color(.5f,.5f,1,1);
+                    }
+                }
                 colour.SetPixels32(style*Tile,stage*Tile,Tile,Tile,a);
                 normal.SetPixels32(style*Tile,stage*Tile,Tile,Tile,n);
                 mask.SetPixels32(style*Tile,stage*Tile,Tile,Tile,m);
-                var mesh=tiles[style*4+stage]=new Mesh{name="LT atlas tile"};
-                float w=smear?.062f:.096f,h=smear?.13f:.096f;
-                mesh.vertices=new[]{new Vector3(-w,0,-h),new Vector3(-w,0,h),new Vector3(w,0,h),new Vector3(w,0,-h)};
-                var uvBias=new Vector2(style*Tile+1,stage*Tile+1)/Side;
-                const float uvScale=(Tile-2f)/Side;
-                mesh.uv=new[]{uvBias,uvBias+Vector2.up*uvScale,uvBias+Vector2.one*uvScale,uvBias+Vector2.right*uvScale};
-                mesh.triangles=new[]{0,1,2,0,2,3};mesh.RecalculateNormals();mesh.RecalculateTangents();
             }
             if(rows==4){colour.Apply(true,true);normal.Apply(true,true);mask.Apply(true,true);}
         }
-        internal static Mesh TileMesh(int index)=>tiles[index]!;
         internal static Material? Shared()
         {
             if(material!=null && colour!=null) return material;
+            if(warned) return null;
+            var shader=Shader.Find("HDRP/Decal");
+            if(shader==null || !shader.isSupported || !(GraphicsSettings.currentRenderPipeline is HDRenderPipelineAsset asset) ||
+                !asset.currentPlatformRenderPipelineSettings.supportDecalLayers)
+            {
+                Debug.LogWarning("LethalTrauma: HDRP/Decal or Decal Layers unavailable. World blood disabled to protect character models.");
+                warned=true;
+                return null;
+            }
             Prepare();
             while(rows<4) Prepare();
-            var source=World.Surface(0x4B0608);
-            if(source==null) return null;
-            var mat=new Material(source){name="LT venous film",enableInstancing=SystemInfo.supportsInstancing};
-            void Set(string property,float value){if(mat.HasProperty(property)) mat.SetFloat(property,value);}
-            Set("_Smoothness",.74f);Set("_Glossiness",.74f);Set("_Metallic",0);
-            Set("_SmoothnessRemapMin",0);Set("_SmoothnessRemapMax",.74f);
-            if(mat.HasProperty("_BaseColorMap")) mat.SetTexture("_BaseColorMap",colour);
-            else mat.mainTexture=colour;
-            if(mat.HasProperty("_NormalMap"))
-            {
-                mat.SetTexture("_NormalMap",normal);mat.EnableKeyword("_NORMALMAP");mat.EnableKeyword("_NORMALMAP_TANGENT_SPACE");
-            }
-            if(mat.HasProperty("_MaskMap")){mat.SetTexture("_MaskMap",mask);mat.EnableKeyword("_MASKMAP");}
-            Set("_SurfaceType",1);Set("_AlphaCutoffEnable",0);Set("_BlendMode",0);
-            Set("_EnableBlendModePreserveSpecularLighting",0);
-            Set("_SrcBlend",(float)BlendMode.One);Set("_DstBlend",(float)BlendMode.OneMinusSrcAlpha);
-            Set("_AlphaSrcBlend",(float)BlendMode.One);Set("_AlphaDstBlend",(float)BlendMode.OneMinusSrcAlpha);
-            Set("_ZWrite",0);Set("_TransparentZWrite",0);Set("_ZTestTransparent",(float)CompareFunction.LessEqual);
-            Set("_ZTestDepthEqualForOpaque",(float)CompareFunction.LessEqual);
-            mat.SetShaderPassEnabled("TransparentDepthPrepass",false);
-            mat.SetShaderPassEnabled("TransparentDepthPostpass",false);
-            mat.DisableKeyword("_ALPHATEST_ON");mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-            mat.EnableKeyword("_BLENDMODE_ALPHA");mat.SetOverrideTag("RenderType","Transparent");
-            mat.renderQueue=(int)RenderQueue.Transparent;
+            var mat=new Material(shader){name="LT venous film",enableInstancing=true};
+            mat.SetColor("_BaseColor",new Color32(61,4,6,255));
+            mat.SetTexture("_BaseColorMap",colour);
+            mat.SetTexture("_NormalMap",normal);
+            mat.SetTexture("_MaskMap",mask);
+            mat.SetFloat("_DecalBlend",1);
+            mat.SetFloat("_NormalBlendSrc",0);
+            mat.SetFloat("_MaskBlendSrc",0);
+            mat.SetFloat("_Smoothness",.60f);
+            mat.SetFloat("_SmoothnessRemapMin",TraceRules.MinGloss);
+            mat.SetFloat("_SmoothnessRemapMax",TraceRules.MaxGloss);
+            HDMaterial.ValidateMaterial(mat);
             return material=mat;
         }
         internal static void Clear()
         {
-            foreach(var mesh in tiles) if(mesh!=null) Object.Destroy(mesh);
+            warned=false;
             if(material!=null) Object.Destroy(material);
             if(colour!=null) Object.Destroy(colour);
             if(normal!=null) Object.Destroy(normal);

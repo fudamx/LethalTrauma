@@ -77,7 +77,17 @@ Check(BoneNames.Waist(.1f)==0 && BoneNames.Waist(.7f) is >0 and <1 && BoneNames.
     Check(ReferenceEquals(splash275,spray275.active[0]),"trail saturation preserves spray");
     Check(TraceRules.Depth(0,false)<TraceRules.Depth(0,true),"independent depth bands");
     Check(TraceRules.Fade(TraceRules.Age(0,180,true,true))==1,"even exposed marks survive three minutes of rain");
-    Check(TraceRules.FilmGloss(0,0,0)*.74f>.73f && Math.Abs(TraceRules.FilmGloss(1,0,0)*.74f-.25f)<.01f,"wet centre and dry edge");
+    float Smoothness(int stage,float edge)=>TraceRules.MinGloss+(TraceRules.MaxGloss-TraceRules.MinGloss)*
+        TraceRules.FilmGloss(edge,0,0)*TraceRules.MaskWeight(stage);
+    Check(Smoothness(0,0)>Smoothness(0,1) && Smoothness(0,1)>=.55f,"wet centre and dry edge");
+    Check(Smoothness(0,0)<=.65f && Smoothness(3,0)<Smoothness(1,0),"fresh blood glossier than dry");
+    Check(TraceRules.Tile(Print.Palm,-1,0)==14 && TraceRules.Tile(Print.Boot,-1,250)==15,"reserved contact prints");
+    for(int style=0;style<4;style++)
+        foreach(int age in new[]{0,15,40,70,293})
+        {
+            int tile=TraceRules.Tile(Print.Drop,style,age);
+            Check(tile>=0 && tile<14 && tile%4==style,"blood atlas bounds and style");
+        }
     bool valid275=true;
     for(int i=0;i<500;i++)
     {
@@ -110,7 +120,6 @@ Check(TraceRules.Age(0,196,true,true)==TraceRules.Lifetime,"rain washes exposed 
     }
     Check(TraceRules.NextDepth(layers273)==-1 && TraceRules.Depth(500,true)<.009f,"saturated blood depth remains bounded");
     Check(TraceRules.NextDepth(layers273 ^ 32)==5,"reuse gap in overlapping marks");
-    Check(TraceRules.Gloss(0)>=.65f && TraceRules.Gloss(0)<=.75f && TraceRules.Gloss(3)<TraceRules.Gloss(1),"fresh blood glossier than dry");
     Check(TraceRules.CrawlVertex(Report.None,Report.LostLegs,true) && !TraceRules.CrawlVertex(Report.Head,Report.LostLegs,true),"crawl torso without helmet or legs");
     Check(!TraceRules.CrawlVertex(Report.LostRightArm,Report.LostRightArm,false) && TraceRules.CrawlVertex(Report.LostLeftArm,Report.LostRightArm,false),"crawl displays only surviving arm");
     Check(!TraceRules.CrawlVertex(Report.LostLeftLeg,Report.LostLegs,false) && !TraceRules.CrawlVertex(Report.LostRightLeg,Report.LostLegs,false),"crawl excludes both lost legs");

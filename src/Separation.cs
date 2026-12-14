@@ -224,7 +224,11 @@ internal sealed partial class Trails
     {
         if(warm==0)
             {paths.Warm();splashes.Warm();}
-        else if(warm<=5) Shape((Print)(warm-1));
+        else if(warm<=5)
+        {
+            if(warm==1) Shape(Print.Drop);
+            if(warm==5) Shape(Print.Tear);
+        }
         else if(warm==6) PrepareBead();
         else if(warm==7 && crack==null) crack=Clip(false);
         else if(warm==8 && cry==null) cry=Clip(true);
