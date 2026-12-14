@@ -5,6 +5,22 @@ using Object = UnityEngine.Object;
 
 namespace LethalTrauma;
 
+// Keep the normal Update order for restoring transforms before animation.
+[DefaultExecutionOrder(10000)]
+internal sealed class LatePoseDriver : MonoBehaviour
+{
+    internal Plugin? plugin;
+    void LateUpdate()
+    {
+        if(plugin!=null && plugin.isActiveAndEnabled) plugin.RenderFrame();
+    }
+}
+
+public sealed partial class Plugin
+{
+    partial void InstallLatePose()=>gameObject.AddComponent<LatePoseDriver>().plugin=this;
+}
+
 internal sealed partial class Rig
 {
     // BakeMesh supplies UVs, submeshes and tangents. Use the actual bind
@@ -610,6 +626,7 @@ internal sealed partial class Rig
     readonly Dictionary<Transform,Quaternion> palms=new();
     // Map the knuckles and thumb to a local frame once per hand. The thumb
     // points inward on a planted hand, so the cross product changes sides.
+    readonly List<(Transform hand,Quaternion rotation)> wristTargets=new();
     static Quaternion PalmFrame(Transform hand,Transform fore,bool left,Pose? pose)
     {
         Vector3 fingers=Vector3.zero,thumb=Vector3.zero,index=Vector3.zero,little=Vector3.zero;
@@ -637,8 +654,10 @@ internal sealed partial class Rig
         // Blender metarig uses local Y along the fingers and X across the palm.
         if(Vector3.Cross(fingers.normalized,inward.normalized).sqrMagnitude<.001f)
             inward=(Mathf.Abs(fingers.normalized.x)<.9f?Vector3.right:Vector3.forward)*(left?1:-1);
-        var back=Vector3.Cross(fingers,inward)*(left?1:-1);
-        return Quaternion.LookRotation(fingers,back);
+        // The metarig glove plane has opposite winding to the humanoid fallback.
+        var palm=Vector3.Cross(fingers,inward)*(left?1:-1);
+        if(hand.name!="hand.L" && hand.name!="hand.R") palm=-palm;
+        return Quaternion.LookRotation(fingers,palm);
     }
     private void CrawlArms(PlayerControllerB p, Report lost, Stride cycle)
     {
@@ -724,14 +743,15 @@ internal sealed partial class Rig
                 // Distribute pronation along the forearm without moving the wrist.
                 var axis=(hand.position-fore.position).normalized;
                 var from=Vector3.ProjectOnPlane(hand.rotation*local*Vector3.up,axis);
-                var to=Vector3.ProjectOnPlane(normal,axis);
+                var to=Vector3.ProjectOnPlane(-normal,axis);
                 if(from.sqrMagnitude>.001f && to.sqrMagnitude>.001f)
                 {
                     float twist=Vector3.SignedAngle(from,to,axis);
                     if(Mathf.Abs(twist)>165) twist=side*Mathf.Abs(twist);
                     fore.rotation=Quaternion.AngleAxis(.65f*twist,axis)*fore.rotation;
                 }
-                hand.rotation=Quaternion.LookRotation(alongFloor,normal)*Quaternion.Inverse(local);
+                if(alongFloor.sqrMagnitude>.001f)
+                    wristTargets.Add((hand,Quaternion.LookRotation(alongFloor,-normal)*Quaternion.Inverse(local)));
             }
         }
     }
@@ -1507,6 +1527,30 @@ internal sealed partial class Rig
     {
         var round = StartOfRound.Instance;
         if (round == null || round.allPlayerScripts == null) return;
+        wristTargets.Clear();
+        if(owner!=null && owner.IsOwner && !Native.Third && !body.Crawling && !body.Immobile &&
+            !owner.isPlayerDead && !owner.inVehicleAnimation && !owner.isClimbingLadder &&
+            !owner.inSpecialInteractAnimation && owner.gameplayCamera!=null)
+        {
+            var eye=owner.gameplayCamera.transform;
+            float pitch=Mathf.Asin(Mathf.Clamp(-eye.forward.y,-1,1))*Mathf.Rad2Deg;
+            float lead=MotionRules.StandingLead(pitch);
+            var direction=owner.transform.forward;
+            if(lead>0 && Physics.SphereCast(eye.position,.06f,direction,out var obstacle,lead+.02f,
+                round.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore))
+                lead=Mathf.Max(0,obstacle.distance-.02f);
+            if(lead>0)
+            {
+                Save(eye);
+                eye.position+=direction*lead;
+                var pane=owner.localVisor;
+                if(pane!=null && !pane.IsChildOf(eye) && !eye.IsChildOf(pane))
+                {
+                    Save(pane);
+                    pane.position+=direction*lead;
+                }
+            }
+        }
         Sleeves(owner,body.State());
         spiral.Update(link);
         activeFalls.Clear();
@@ -1722,6 +1766,7 @@ internal sealed partial class Rig
             if((loss&Report.Head)==0) HeldPose(p,p==owner,loss);
         }
         Plugin.Instance?.trails.MaskEnemies(this);
+        foreach(var target in wristTargets) target.hand.rotation=target.rotation;
         foreach(var item in mirrors)
         {
             if(item.Key==null || !seen.Contains(item.Key)) continue;

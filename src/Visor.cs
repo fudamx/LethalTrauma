@@ -12,6 +12,7 @@ internal static partial class Visor
         const int w=2048,h=1152;
         var tex=new Texture2D(w,h,TextureFormat.RGBA32,false);
         var pixels=new Color32[w*h];
+        System.Array.Fill(pixels,(Color32)new Color(0,0,0,0));
         var rng=new System.Random(271);
         tex.wrapMode=TextureWrapMode.Clamp;
         void Stamp(int x,int y,int radius,float length,float drift)
@@ -189,7 +190,8 @@ internal static partial class Visor
         // lighting subject to alpha so clear texels cannot reflect ship lights.
         liquid.SetFloat("_EnableBlendModePreserveSpecularLighting",0);
         liquid.SetFloat("_ReceivesSSRTransparent",0);
-        liquid.SetFloat("_AlphaCutoffEnable",0);
+        liquid.SetFloat("_AlphaCutoffEnable",1);
+        liquid.SetFloat("_AlphaCutoff",.001f);
         liquid.SetFloat("_Smoothness",.45f);
         liquid.SetFloat("_Metallic",0);
         liquid.SetFloat("_NormalScale",.35f);
@@ -197,6 +199,12 @@ internal static partial class Visor
         liquid.SetTexture("_BaseColorMap",spatter);
         liquid.SetTexture("_NormalMap",relief);
         UnityEngine.Rendering.HighDefinition.HDMaterial.ValidateMaterial(liquid);
+        // HDRP validation can reset the blend factors to premultiplied alpha.
+        liquid.SetInt("_SrcBlend",(int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+        liquid.SetInt("_DstBlend",(int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        liquid.SetInt("_ZWrite",0);
+        liquid.SetShaderPassEnabled("TransparentDepthPrepass",false);
+        liquid.SetShaderPassEnabled("TransparentDepthPostpass",false);
     }
 
     internal static void DrawBlood(PlayerControllerB p,TraumaState body)
@@ -234,9 +242,7 @@ internal static partial class Visor
         int layer=0;
         while(layer<32 && (cam.cullingMask&(1<<layer))==0) layer++;
         if(layer>=32) return;
-        var tint=bloodTint;
-        tint.a=Mathf.Clamp01(trail.glass*trail.scale);
-        liquid.SetColor("_BaseColor",tint);
+        liquid.SetFloat("_AlphaRemapMax",Mathf.Clamp01(trail.glass*trail.scale));
         Graphics.DrawMesh(film,matrix,liquid,layer,cam,0,null,UnityEngine.Rendering.ShadowCastingMode.Off,false);
     }
 

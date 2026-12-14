@@ -80,6 +80,11 @@ foreach(string bone280 in new[]{"spine.002","spine.003","chest","shoulder.l","ar
     "arm.l_lower","arm.r_lower","hand.l","hand.r","mixamorig:leftforearm","scavmodel"})
     Check(MotionRules.CrawlBody(bone280),"connected first-person body "+bone280);
 {
+    Check(MotionRules.StandingLead(-45)==0 && MotionRules.StandingLead(30)==0 &&
+        MotionRules.StandingLead(60)==.05f && MotionRules.StandingLead(95)==.10f,"standing pitch ramp");
+    Check(MotionRules.LowerTorso("hips") && !MotionRules.LowerTorso("chest") &&
+        MotionRules.ObstructsView(.51f,.12f,.2f,false) && !MotionRules.ObstructsView(.5f,.12f,.2f,false),
+        "standing chest excluded above belt");
     Check(MotionRules.ObstructsView(.92f,.12f,.09f),"central collar ring removed even with chest weights");
     Check(MotionRules.ObstructsView(.4f,-.2f,-.28f) && MotionRules.ObstructsView(.75f,.2f,-.18f),
         "both rear cylinders excluded");
@@ -635,7 +640,7 @@ void Tick(float t = .02f)
 {
     int steps = (int)Math.Ceiling(t/.0625f);
     Time.deltaTime = t/steps;
-    for (int i=0; i<steps; i++) { Time.time += Time.deltaTime; Call("Update"); Call("LateUpdate"); }
+    for (int i=0; i<steps; i++) { Time.time += Time.deltaTime; Call("Update"); Call("RenderFrame"); }
 }
 Call("Awake");
 Check(plugin.enabled, "Harmony installation on fixture");
@@ -684,10 +689,10 @@ bool HiddenSlot(int i)=>HiddenIcon(inventoryHud.itemSlotIconFrames[i]) && Hidden
 Check(!HiddenSlot(0) && !HiddenSlot(1) && HiddenSlot(2) && HiddenSlot(3),"fracture hides last two frames and icons");
 Check(local.NextItemSlot(false)==1,"scroll bypasses hidden empty fracture slots");
 local.ItemSlots[3]=new();
-Call("LateUpdate");
+Call("RenderFrame");
 Check(!HiddenSlot(0) && HiddenSlot(1) && HiddenSlot(2) && !HiddenSlot(3),"fracture preserves occupied pocket at high index");
 local.ItemSlots[3]=null;
-Call("LateUpdate");
+Call("RenderFrame");
 var heavy = new GrabbableObject { itemProperties = new Item { twoHanded = true } };
 Check(local.FirstEmptyItemSlot(heavy) == -1 && other.FirstEmptyItemSlot(heavy) == 0, "heavy grab restricted locally");
 local.ItemSlots[0] = new();
@@ -716,7 +721,7 @@ Tick();
 Call("OnGUI");
 Check(GUI.labels >= 9, "HUD opens");
 Visor.simulateNative=true;
-Call("LateUpdate");
+Call("RenderFrame");
 GUI.labels=0;
 Call("OnGUI");
 Check(Visor.MenuVisible && GUI.labels==0,"native inspection suppresses duplicate overlay");
@@ -954,12 +959,12 @@ GUI.boxes=0;
 Call("OnGUI");
 Check(GUI.boxes>25,"open medic bag actually paints during repaint");
 Visor.simulateNative=true;
-Call("LateUpdate");
+Call("RenderFrame");
 GUI.boxes=0;
 Call("OnGUI");
 Check(Visor.MenuVisible && GUI.boxes==0,"native bag suppresses second grid");
 Visor.simulateNative=false;
-Call("LateUpdate");
+Call("RenderFrame");
 Call("OnGUI");
 Check(!Visor.MenuVisible && GUI.boxes>25,"missing native HUD falls back to overlay");
 patientKit.UseItemOnClient();
@@ -1378,7 +1383,7 @@ Check(local.lostItems==5 && local.ItemOnlySlot==null && Array.TrueForAll(local.I
 local.UseUtilitySlot_performed();
 Check(local.currentItemSlot==1 && local.FirstEmptyItemSlot(tool)==-1 && local.NextItemSlot(true)==1, "no hands disables scrolling, utility hotkey and grabbing");
 plugin.Body.Reset();
-Call("LateUpdate");
+Call("RenderFrame");
 Check(!HiddenSlot(0) && !HiddenSlot(1) && !HiddenSlot(2) && !HiddenSlot(3) && !HiddenIcon(inventoryHud.utilitySlotKeyText),"reset restores full inventory HUD");
 foreach(var cause in new[]{CauseOfDeath.Snipping,CauseOfDeath.Fan,CauseOfDeath.Blast,CauseOfDeath.Crushing,CauseOfDeath.Mauling,CauseOfDeath.Stabbing,CauseOfDeath.Gravity,CauseOfDeath.Gunshots})
 {

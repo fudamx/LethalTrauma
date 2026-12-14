@@ -30,9 +30,19 @@ internal static class MotionRules
 
     // Normalised hip-to-neck coordinates. The centre of the collar and the
     // rear equipment are part of the torso submesh on the standard suit.
-    internal static bool ObstructsView(float height,float side,float front)=>
+    internal static bool ObstructsView(float height,float side,float front,bool crawling=true)=>
+        (!crawling && height>.5f) ||
         (height>.81f && Math.Abs(side)<.31f) ||
         (height>.12f && front<-.055f && Math.Abs(side)<.56f);
+
+    internal static float StandingLead(float pitch)
+    {
+        float t=Math.Clamp((pitch-30f)/60f,0,1);
+        return .10f*t*t*(3-2*t);
+    }
+
+    internal static bool LowerTorso(string bone)=>bone is "spine" or "hips" or "pelvis"
+        or "spine.001" or "mixamorig:hips" or "mixamorig:spine";
 
     internal const float EyeLead=.25f;
     internal static float CrawlReach(float chest,float previous)=>

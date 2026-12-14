@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.28.0")]
+[BepInPlugin(Id, "Lethal Trauma", "0.28.1")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -30,6 +30,7 @@ public sealed partial class Plugin : BaseUnityPlugin
     partial void ClearStains();
     partial void ReleaseStainAtlas();
     partial void SetupStains();
+    partial void InstallLatePose();
     private Harmony? patches;
     private ConfigEntry<int> legDamage = null!, armDamage = null!, woundDamage = null!, airSeconds = null!;
     private ConfigEntry<Key> statusKey = null!, careKey = null!, otherKey = null!, breatheKey = null!, blinkKey = null!;
@@ -116,9 +117,10 @@ public sealed partial class Plugin : BaseUnityPlugin
         try
         {
             Instance = this;
+            InstallLatePose();
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.28.0 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.28.1 loaded.");
         }
         catch (Exception ex)
         {
@@ -793,7 +795,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         link.Aid(true, patientId, action, useSlot);
     }
 
-    private void LateUpdate()
+    internal void RenderFrame()
     {
         if(nativeHud.Value && field!=null && owner!=null && showHud && !Body.Terminal && !Body.Life.Down && (grid.Open || showPanel))
             Visor.Menu(Body,owner,grid,careKey.Value.ToString());

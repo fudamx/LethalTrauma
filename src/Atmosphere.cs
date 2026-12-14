@@ -25,7 +25,7 @@ internal sealed class Atmosphere
     float nextDiagnostic;
     internal string Performance=>frames.Summary;
     internal bool Diagnostic;
-    internal string Status="LT 0.28.0 | Waiting for player";
+    internal string Status="LT 0.28.1 | Waiting for player";
     Mesh? lower;
     SuitEdges? seams;
     readonly List<Vector3> pose=new();
@@ -232,7 +232,7 @@ internal sealed class Atmosphere
     // Build the first-person exclusion mask only when the suit or limb set changes.
     // Use bind space for readable suits so arm strokes never change visibility.
     static void ExcludeGear(SkinnedMeshRenderer skin,Transform player,Transform[] bones,
-        Vector3[] baked,Report[] mask,bool[] visible)
+        Vector3[] baked,Report[] mask,bool[] visible,bool crawling)
     {
         int hip=System.Array.IndexOf(bones,skin.rootBone),neck=-1,chest=-1,left=-1,right=-1;
         for(int i=0;i<bones.Length;i++)
@@ -269,7 +269,7 @@ internal sealed class Atmosphere
         {
             if(!visible[i] || mask[i]!=Report.None) continue;
             var point=(matrix.MultiplyPoint3x4(points[i])-origin)/length;
-            if(MotionRules.ObstructsView(Vector3.Dot(point,up),Vector3.Dot(point,lateral),Vector3.Dot(point,forward)))
+            if(MotionRules.ObstructsView(Vector3.Dot(point,up),Vector3.Dot(point,lateral),Vector3.Dot(point,forward),crawling))
                 visible[i]=false;
         }
     }
@@ -278,12 +278,12 @@ internal sealed class Atmosphere
     {
         var skin=p.thisPlayerModel;var cam=p.gameplayCamera;
         if(skin==null || skin.sharedMesh==null || cam==null)
-        {Status="LT 0.28.0 | No suit or camera";return;}
+        {Status="LT 0.28.1 | No suit or camera";return;}
         if(!p.IsOwner || Native.Third || b.Carried || b.Terminal || b.Life.Down ||
            p.isPlayerDead || p.inVehicleAnimation || p.isClimbingLadder)
-        {Status="LT 0.28.0 | Legs hidden by player state";return;}
+        {Status="LT 0.28.1 | Legs hidden by player state";return;}
         if(!b.Crawling && Vector3.Dot(cam.transform.forward,Vector3.down)<.12f)
-        {Status="LT 0.28.0 | Look down";return;}
+        {Status="LT 0.28.1 | Look down";return;}
         if(lower==null){lower=new Mesh();lower.MarkDynamic();}
         if(indices!=null && lower.subMeshCount>indices.Length) lower.subMeshCount=indices.Length;
         skin.GetSharedMaterials(materials);
@@ -309,7 +309,7 @@ internal sealed class Atmosphere
                     if(bones[j]==null) continue;
                     string key=bones[j].name.ToLowerInvariant();
                     blocked[j]=!MotionRules.CrawlBody(key);
-                    bodyBone[j]=MotionRules.Torso(key);
+                    bodyBone[j]=MotionRules.LowerTorso(key);
                 }
                 bool Hidden(int bone,float weight)=>
                     weight>.001f && (uint)bone<(uint)blocked.Length && blocked[bone];
@@ -332,13 +332,13 @@ internal sealed class Atmosphere
                     if(!weighted)
                     {
                         var local=p.transform.InverseTransformPoint(skin.transform.TransformPoint(baked[j]));
-                        visible[j]=local.y>.68f && local.y<1.54f && Mathf.Abs(local.x)<.225f;
+                        visible[j]=local.y>.68f && local.y<1.22f && Mathf.Abs(local.x)<.225f;
                         continue;
                     }
                     int bone=weights![j].boneIndex0;
                     if((uint)bone<(uint)bodyBone.Length && bodyBone[bone]) visible[j]=true;
                 }
-                ExcludeGear(skin,p.transform,bones,baked,mask,visible);
+                ExcludeGear(skin,p.transform,bones,baked,mask,visible,b.Crawling);
                 var cuts=new bool[mask.Length];
                 int count=0;
                 indices=new int[lower.subMeshCount][];
@@ -373,7 +373,7 @@ internal sealed class Atmosphere
         for(int i=0;i<indices.Length;i++) lower!.SetTriangles(indices[i],i,false);
         int layer=0;
         while(layer<32 && (cam.cullingMask&(1<<layer))==0) layer++;
-        if(layer==32){Status="LT 0.28.0 | Empty camera mask";return;}
+        if(layer==32){Status="LT 0.28.1 | Empty camera mask";return;}
         var matrix=skin.transform.localToWorldMatrix;
         int draws=0;
         if(b.Crawling)
@@ -471,7 +471,7 @@ internal sealed class Atmosphere
                     total++;
                     if(v.z>cam.nearClipPlane && v.z<cam.farClipPlane && v.x>=0 && v.x<=1 && v.y>=0 && v.y<=1) inside++;
                 }
-            Status=$"LT 0.28.0 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
+            Status=$"LT 0.28.1 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
         }
     }
 
