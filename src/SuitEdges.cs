@@ -28,6 +28,26 @@ internal sealed class SuitEdges
     internal readonly List<Boundary> Loops=new();
     internal int Count=>Loops.Count;
 
+    internal Boundary? TakeNearest(Vector3[] vertices,Vector3 centre,float maxDistance)
+    {
+        float best=maxDistance*maxDistance;
+        Boundary? selected=null;
+        foreach(var loop in Loops)
+        {
+            var sum=V.Zero;
+            foreach(int i in loop.Rim)
+            {
+                var point=vertices[i];
+                sum+=new V(point.x,point.y,point.z);
+            }
+            float distance=V.DistanceSquared(sum/loop.Rim.Length,new V(centre.x,centre.y,centre.z));
+            if(distance<best){best=distance;selected=loop;}
+        }
+        if(selected!=null) Loops.Remove(selected);
+        return selected;
+    }
+
+    internal SuitEdges() {}
     internal SuitEdges(Vector3[] vertices,int[][] surfaces,bool[]? cuts=null)
     {
         var weld=new Dictionary<(int,int,int),int>();

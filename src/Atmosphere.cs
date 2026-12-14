@@ -25,9 +25,47 @@ internal sealed class Atmosphere
     float nextDiagnostic;
     internal string Performance=>frames.Summary;
     internal bool Diagnostic;
-    internal string Status="LT 0.28.1 | Waiting for player";
+    internal string Status="LT 0.28.2 | Waiting for player";
     Mesh? lower;
     SuitEdges? seams;
+    readonly ThighCaps thighs=new();
+    SkinnedMeshRenderer? boundSkin;
+    readonly List<int> waistEdges=new();
+    readonly List<Vector3> liningPoints=new();
+    readonly List<int> liningTriangles=new();
+    Mesh? lining;
+    Material? liningMaterial;
+
+    void DrawLining(Matrix4x4 matrix,int layer,Camera camera)
+    {
+        if(waistEdges.Count==0) return;
+        if(liningMaterial==null)
+        {
+            var shader=Shader.Find("HDRP/Lit");
+            if(shader==null) return;
+            liningMaterial=new Material(shader);
+            liningMaterial.SetColor("_BaseColor",new Color32(38,28,21,255));
+            liningMaterial.SetFloat("_Smoothness",.08f);
+            liningMaterial.SetFloat("_DoubleSidedEnable",1);
+            HDMaterial.ValidateMaterial(liningMaterial);
+        }
+        if(lining==null){lining=new Mesh();lining.MarkDynamic();}
+        liningPoints.Clear();liningTriangles.Clear();
+        var centre=Vector3.zero;
+        foreach(int i in waistEdges) centre+=pose[i];
+        liningPoints.Add(centre/waistEdges.Count+matrix.inverse.MultiplyVector(Vector3.down*.035f));
+        for(int i=0;i<waistEdges.Count;i+=2)
+        {
+            liningPoints.Add(pose[waistEdges[i]]);
+            liningPoints.Add(pose[waistEdges[i+1]]);
+            liningTriangles.Add(0);liningTriangles.Add(i+1);liningTriangles.Add(i+2);
+        }
+        lining.Clear();
+        lining.SetVertices(liningPoints);
+        lining.SetTriangles(liningTriangles,0);
+        lining.RecalculateNormals();
+        Graphics.DrawMesh(lining,matrix,liningMaterial,layer,camera,0,null,ShadowCastingMode.Off,false);
+    }
     readonly List<Vector3> pose=new();
     bool cachedCrawl;
     Report cachedLoss;
@@ -278,20 +316,20 @@ internal sealed class Atmosphere
     {
         var skin=p.thisPlayerModel;var cam=p.gameplayCamera;
         if(skin==null || skin.sharedMesh==null || cam==null)
-        {Status="LT 0.28.1 | No suit or camera";return;}
+        {Status="LT 0.28.2 | No suit or camera";return;}
         if(!p.IsOwner || Native.Third || b.Carried || b.Terminal || b.Life.Down ||
            p.isPlayerDead || p.inVehicleAnimation || p.isClimbingLadder)
-        {Status="LT 0.28.1 | Legs hidden by player state";return;}
+        {Status="LT 0.28.2 | Legs hidden by player state";return;}
         if(!b.Crawling && Vector3.Dot(cam.transform.forward,Vector3.down)<.12f)
-        {Status="LT 0.28.1 | Look down";return;}
+        {Status="LT 0.28.2 | Look down";return;}
         if(lower==null){lower=new Mesh();lower.MarkDynamic();}
         if(indices!=null && lower.subMeshCount>indices.Length) lower.subMeshCount=indices.Length;
         skin.GetSharedMaterials(materials);
         var lost=b.State()&(b.Crawling?Report.Loss:Report.LostLegs);
         Rig.Bake(skin,lower,lost|Report.Head);
-        if(source!=skin.sharedMesh || indices==null || cachedLoss!=lost || cachedCrawl!=b.Crawling)
+        if(boundSkin!=skin || source!=skin.sharedMesh || indices==null || cachedLoss!=lost || cachedCrawl!=b.Crawling)
         {
-            cachedCrawl=b.Crawling;cachedLoss=lost;source=skin.sharedMesh;
+            boundSkin=skin;cachedCrawl=b.Crawling;cachedLoss=lost;source=skin.sharedMesh;
 
             for(int attempt=0;attempt<2;attempt++)
             {
@@ -339,6 +377,7 @@ internal sealed class Atmosphere
                     if((uint)bone<(uint)bodyBone.Length && bodyBone[bone]) visible[j]=true;
                 }
                 ExcludeGear(skin,p.transform,bones,baked,mask,visible,b.Crawling);
+                waistEdges.Clear();
                 var cuts=new bool[mask.Length];
                 int count=0;
                 indices=new int[lower.subMeshCount][];
@@ -355,6 +394,14 @@ internal sealed class Atmosphere
                         int a=tris[j],c=tris[j+1],d=tris[j+2];
                         if(visible[a] && visible[c] && visible[d])
                         {keep.Add(a);keep.Add(c);keep.Add(d);}
+                        else if(!b.Crawling)
+                        {
+                            // Each discarded triangle with two retained vertices
+                            // contributes one edge of the opening, even across UV seams.
+                            int x=visible[a]?a:c,y=visible[d]?d:c;
+                            if(x!=y && visible[x] && visible[y] && mask[x]==Report.None && mask[y]==Report.None)
+                            {waistEdges.Add(x);waistEdges.Add(y);}
+                        }
                         else if(((mask[a]|mask[c]|mask[d])&lost)!=0)
                             cuts[a]=cuts[c]=cuts[d]=true;
                     }
@@ -366,6 +413,8 @@ internal sealed class Atmosphere
                 GeometryIndex.Collect(indices,visible,used);
                 SelectPoints(mask,baked,skin.transform,p.transform);
                 seams=lost==0?null:new SuitEdges(baked,indices,cuts);
+                thighs.Clear();
+                if(seams!=null) thighs.Bind(skin,lost,seams,baked);
                 if(count>0) break;
             }
         }
@@ -373,7 +422,7 @@ internal sealed class Atmosphere
         for(int i=0;i<indices.Length;i++) lower!.SetTriangles(indices[i],i,false);
         int layer=0;
         while(layer<32 && (cam.cullingMask&(1<<layer))==0) layer++;
-        if(layer==32){Status="LT 0.28.1 | Empty camera mask";return;}
+        if(layer==32){Status="LT 0.28.2 | Empty camera mask";return;}
         var matrix=skin.transform.localToWorldMatrix;
         int draws=0;
         if(b.Crawling)
@@ -397,8 +446,7 @@ internal sealed class Atmosphere
         }
         else
         {
-            // Keep the chest visible. Only tuck the top of the collar away
-            // from the near plane, leaving the belt and boots connected.
+            // Move the lining with the same deformed belt vertices.
             lower.GetVertices(pose);
             var inverse=skin.transform.worldToLocalMatrix;
             var origin=p.transform.position;
@@ -425,6 +473,8 @@ internal sealed class Atmosphere
             lower.SetVertices(pose);
             lower.RecalculateBounds();
         }
+        if(!b.Crawling) DrawLining(matrix,layer,cam);
+        thighs.Draw(lower,matrix,layer,cam);
         if(seams!=null && seams.Count>0)
         {
             lower.subMeshCount=indices.Length+1;
@@ -471,7 +521,7 @@ internal sealed class Atmosphere
                     total++;
                     if(v.z>cam.nearClipPlane && v.z<cam.farClipPlane && v.x>=0 && v.x<=1 && v.y>=0 && v.y<=1) inside++;
                 }
-            Status=$"LT 0.28.1 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
+            Status=$"LT 0.28.2 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
         }
     }
 
@@ -503,6 +553,10 @@ internal sealed class Atmosphere
         if(profile!=null) Object.Destroy(profile);
         if(probe!=null) Object.Destroy(probe);
         materials.Clear();Diagnostic=false;frames.Reset();nextDiagnostic=0;
+        thighs.Clear();boundSkin=null;
+        if(lining!=null) Object.Destroy(lining);
+        if(liningMaterial!=null) Object.Destroy(liningMaterial);
+        lining=null;liningMaterial=null;waistEdges.Clear();
         if(lower!=null) Object.Destroy(lower);
         foreach(var clip in sounds.Values) if(clip!=null) Object.Destroy(clip);
         if(heartbeat!=null) { heartbeat.Stop(); Object.Destroy(heartbeat); heartbeat=null; }

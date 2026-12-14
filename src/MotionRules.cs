@@ -35,6 +35,12 @@ internal static class MotionRules
         (height>.81f && Math.Abs(side)<.31f) ||
         (height>.12f && front<-.055f && Math.Abs(side)<.56f);
 
+    internal static float Downhill(float alignment,float normalY)=>
+        alignment<=.1f || normalY<=.55f?1:1+.45f*Math.Clamp(alignment,0,1)*
+            (float)Math.Acos(Math.Clamp(normalY,0,1));
+
+    internal const float ThighCut=.32f;
+
     internal static float StandingLead(float pitch)
     {
         float t=Math.Clamp((pitch-30f)/60f,0,1);

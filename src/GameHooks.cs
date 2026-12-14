@@ -55,7 +55,7 @@ internal static class JumpHook
 }
 
 [HarmonyPatch(typeof(PlayerControllerB), "Update")]
-internal static class MovementHook
+internal static partial class MovementHook
 {
     private static void Prefix(PlayerControllerB __instance, out int __state)
     {
@@ -88,6 +88,7 @@ internal static class MovementHook
 
     // Scale values at the point of use. No edits to the player's base movement speed,
     // input bindings or stamina pool survive the frame. Only touch this player's controller.
+    static partial void Assist(PlayerControllerB player,ref float speed);
     private static float Walk(float original, PlayerControllerB player)
     {
         var b = Plugin.StateFor(player);
@@ -100,6 +101,7 @@ internal static class MovementHook
             Step(player,b);
             speed*=b.Motor.Drive;
         }
+        if(!Special(player) && !player.disableMoveInput && !b.Immobile && !Plugin.GridOpen(player)) Assist(player,ref speed);
         return speed*(player.isCrouching?1.5f:1f);
     }
 

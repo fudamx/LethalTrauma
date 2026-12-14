@@ -80,6 +80,11 @@ foreach(string bone280 in new[]{"spine.002","spine.003","chest","shoulder.l","ar
     "arm.l_lower","arm.r_lower","hand.l","hand.r","mixamorig:leftforearm","scavmodel"})
     Check(MotionRules.CrawlBody(bone280),"connected first-person body "+bone280);
 {
+    Check(MotionRules.Downhill(1,1)==1 && MotionRules.Downhill(-1,.7f)==1 &&
+        MotionRules.Downhill(.1f,.7f)==1 && MotionRules.Downhill(1,.4f)==1,"no assist on flat, uphill, transverse or walls");
+    Check(MotionRules.Downhill(1,.7f)>MotionRules.Downhill(1,.95f) &&
+        MotionRules.Downhill(1,.95f)>MotionRules.Downhill(.5f,.95f) &&
+        MotionRules.Downhill(.5f,.95f)>1,"downhill assist scales with grade and alignment");
     Check(MotionRules.StandingLead(-45)==0 && MotionRules.StandingLead(30)==0 &&
         MotionRules.StandingLead(60)==.05f && MotionRules.StandingLead(95)==.10f,"standing pitch ramp");
     Check(MotionRules.LowerTorso("hips") && !MotionRules.LowerTorso("chest") &&
@@ -128,6 +133,13 @@ Check(!BoneNames.InvalidMask(2863,2863,true,Report.LostArms),"both sleeves can d
         V(3,0),V(4,0),V(3,1),V(5,5),V(6,6)};
     var edges=new SuitEdges(points,new[]{new[]{0,1,2,4,5,3},new[]{6,7,8}});
     Check(edges.Count==2 && edges.Loops[0].Rim.Length==4 && edges.Loops[1].Rim.Length==3,"UV seams weld, separate openings");
+    var pair=new SuitEdges(points,new[]{new[]{0,1,2,4,5,3},new[]{6,7,8}});
+    var rightRim=pair.TakeNearest(points,V(3.3f,.3f),.5f);
+    Check(rightRim!=null && rightRim.Rim.Length==3 && pair.Count==1 &&
+        pair.TakeNearest(points,V(3.3f,.3f),.5f)==null,"right stump consumes only its own contour");
+    var leftRim=pair.TakeNearest(points,V(.5f,.5f),.5f);
+    Check(leftRim!=null && leftRim.Rim.Length==4 && leftRim!=rightRim && pair.Count==0,
+        "left stump remains available following right leg loss");
     var cut279=new bool[points.Length];
     cut279[4]=true;
     var selective=new SuitEdges(points,new[]{new[]{0,1,2,4,5,3},new[]{6,7,8}},cut279);

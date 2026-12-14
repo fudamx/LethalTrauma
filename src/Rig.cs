@@ -21,6 +21,20 @@ public sealed partial class Plugin
     partial void InstallLatePose()=>gameObject.AddComponent<LatePoseDriver>().plugin=this;
 }
 
+internal static partial class MovementHook
+{
+    static partial void Assist(PlayerControllerB player,ref float speed)
+    {
+        var input=player.moveInputVector;
+        if(input.sqrMagnitude<.0001f || player.thisController==null || !player.thisController.isGrounded) return;
+        var t=player.transform;
+        if(!SolidSurface.Cast(t.position+Vector3.up*.32f,Vector3.down,out var hit,.7f)) return;
+        var direction=(t.forward*input.y+t.right*input.x).normalized;
+        var downhill=Vector3.ProjectOnPlane(hit.normal,Vector3.up).normalized;
+        speed*=MotionRules.Downhill(Vector3.Dot(direction,downhill),hit.normal.y);
+    }
+}
+
 internal sealed partial class Rig
 {
     // BakeMesh supplies UVs, submeshes and tangents. Use the actual bind
@@ -261,7 +275,7 @@ internal sealed partial class Rig
             }
             // Use one transverse boundary for both sides of the hip cut.
             // Dominant skin weights alone include a pointed flap of trousers.
-            if(weighted && skin.rootBone!=null)
+            if(weighted)
             {
                 var bind=skin.sharedMesh.bindposes;
                 var rest=skin.sharedMesh.vertices;
@@ -277,8 +291,23 @@ internal sealed partial class Rig
                     if(axis.sqrMagnitude<.00001f) continue;
                     var leg=left?Report.LostLeftLeg:Report.LostRightLeg;
                     for(int i=0;i<labels.Length;i++)
-                        if(labels[i]==leg && Vector3.Dot(rest[i]-origin,axis)<.095f*axis.sqrMagnitude)
+                        if(labels[i]==leg && Vector3.Dot(rest[i]-origin,axis)<MotionRules.ThighCut*axis.sqrMagnitude)
                             labels[i]=Report.None;
+                }
+            }
+            if(!weighted)
+            {
+                foreach(var thigh in bones)
+                {
+                    if(thigh==null || (thigh.name!="thigh.L" && thigh.name!="thigh.R")) continue;
+                    bool left=thigh.name=="thigh.L";
+                    var shin=thigh.Find(left?"shin.L":"shin.R");
+                    if(shin==null) continue;
+                    var axis=shin.position-thigh.position;
+                    var leg=left?Report.LostLeftLeg:Report.LostRightLeg;
+                    for(int i=0;i<labels.Length;i++)
+                        if(labels[i]==leg && Vector3.Dot(matrix.MultiplyPoint3x4(verts[i])-thigh.position,axis)
+                            <MotionRules.ThighCut*axis.sqrMagnitude) labels[i]=Report.None;
                 }
             }
             return labels;
@@ -293,6 +322,7 @@ internal sealed partial class Rig
         internal readonly bool[] Torso;
         readonly int[][] triangles;
         readonly SuitEdges seams;
+        readonly ThighCaps thighs=new();
         readonly CapSurface capSurface=new();
 
         readonly MeshRenderer? proxy;
@@ -316,24 +346,6 @@ internal sealed partial class Rig
             {
                 Torso[i]=segments[i]==Report.None;
                 removed[i]=(segments[i]&state)!=0;
-            }
-            // Cut the loose crotch at the hip line in bind space, independent of stride.
-            if(animator!=null && Mesh.isReadable && (state&Report.LostLegs)==Report.LostLegs)
-            {
-                var bones=skin.bones;
-                var bind=Mesh.bindposes;
-                int a=System.Array.FindIndex(bones,b=>b!=null && b.name=="thigh.L");
-                int b=System.Array.FindIndex(bones,t=>t!=null && t.name=="thigh.R");
-                int c=System.Array.FindIndex(bones,t=>t!=null && t.name=="spine.003");
-                if(a>=0 && b>=0 && c>=0 && bind.Length==bones.Length)
-                {
-                    Vector3 Origin(int index)=>bind[index].inverse.MultiplyPoint3x4(Vector3.zero);
-                    var hip=(Origin(a)+Origin(b))*.5f;
-                    var up=(Origin(c)-hip).normalized;
-                    var rest=Mesh.vertices;
-                    for(int i=0;i<rest.Length;i++)
-                        if(Torso[i] && Vector3.Dot(rest[i]-hip,up)<0) removed[i]=true;
-                }
             }
             int hiddenCount=System.Array.FindAll(removed,x=>x).Length;
             if(BoneNames.InvalidMask(removed.Length,hiddenCount,animator==null,state))
@@ -361,6 +373,7 @@ internal sealed partial class Rig
                 Cut.SetTriangles(triangles[i],i,false);
             }
             seams=new SuitEdges(verts,triangles,cuts);
+            thighs.Bind(skin,state,seams,verts);
             Debug.Log($"[LT model] {skin.name} mesh={Mesh.name} vertices={verts.Length} hidden={System.Array.FindAll(removed,x=>x).Length} state={state} readable={Mesh.isReadable}");
             {
                 var obj=new GameObject("LT clipped suit");
@@ -438,6 +451,7 @@ internal sealed partial class Rig
             }
             proxy.gameObject.layer=external?0:skin.gameObject.layer;
             proxy.shadowCastingMode=external?UnityEngine.Rendering.ShadowCastingMode.On:skin.shadowCastingMode;
+            thighs.Draw(Cut,skin.transform.localToWorldMatrix,proxy.gameObject.layer,null);
             proxy.enabled=true;
             if(!skin.forceRenderingOff){skin.forceRenderingOff=true;suppressed=true;}
             return proxy.gameObject.activeInHierarchy && proxy.enabled && !proxy.forceRenderingOff;
@@ -458,6 +472,7 @@ internal sealed partial class Rig
 
             mirrors.Remove(skin!);
             if(proxy!=null) Object.Destroy(proxy.gameObject);
+            thighs.Clear();
             Object.Destroy(Cut);
         }
     }
@@ -688,9 +703,22 @@ internal sealed partial class Rig
             var target=arm.position+forward*length*(.65f+reachDistance*stroke)+outward*lateral;
             float floor=p.transform.position.y;
             var normal=Vector3.up;
-            if(SolidSurface.Cast(target+Vector3.up*.45f,Vector3.down,out var contact,1.15f) &&
-                contact.normal.y>.55f && Mathf.Abs(contact.point.y-floor)<.36f)
-                {floor=contact.point.y;normal=contact.normal;}
+            // On descents shorten the horizontal stroke until the wrist can
+            // reach the ground without stretching either arm bone.
+            const float downwardReach=1f;
+            for(int probe=0;probe<4;probe++)
+            {
+                var origin=target;
+                origin.y=arm.position.y+.45f;
+                if(!SolidSurface.Cast(origin,Vector3.down,out var contact,.45f+downwardReach) ||
+                    contact.normal.y<=.55f || contact.point.y>p.transform.position.y+.36f) break;
+                floor=contact.point.y;
+                normal=contact.normal;
+                target.y=floor+.077f+.065f*lift;
+                if(holding || floor>=p.transform.position.y-.02f ||
+                    (target-arm.position).magnitude<=length || probe==3) break;
+                target=Vector3.Lerp(arm.position,target,.78f);
+            }
             target.y=floor+.077f+.065f*lift;
             if(holding)
             {
@@ -724,14 +752,14 @@ internal sealed partial class Rig
             {
                 // Correct the entire chain when the elbow meets a higher step.
                 float support=floor;
-                if(SolidSurface.Cast(fore.position+Vector3.up*.42f,Vector3.down,out var step,.95f)
+                if(SolidSurface.Cast(fore.position+Vector3.up*.42f,Vector3.down,out var step,.42f+downwardReach)
                     && step.normal.y>.55f) support=step.point.y;
                 // The IK target can differ from the actual palm when the arm
                 // reaches full extension or crosses the edge of a stair.
                 var palm=hand.position+forward*.064f;
-                if(SolidSurface.Cast(palm+Vector3.up*.39f,Vector3.down,out var pad,.86f)
+                if(SolidSurface.Cast(palm+Vector3.up*.39f,Vector3.down,out var pad,.39f+downwardReach)
                     && pad.normal.y>.55f && Mathf.Abs(pad.point.y-floor)<.36f)
-                    {floor=Mathf.Max(floor,pad.point.y);normal=pad.normal;}
+                    {floor=pad.point.y;normal=pad.normal;}
                 float raise=Mathf.Max(support+.075f-fore.position.y,floor+.078f-hand.position.y);
                 if(raise>0) arm.position+=Vector3.up*Mathf.Min(.15f,raise);
                 Save(hand);
