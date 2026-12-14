@@ -1,22 +1,37 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using V=System.Numerics.Vector3;
 
 namespace LethalTrauma;
 
-// Keep the original material/UV vertices. Weld only for edge counting.
-// Every connected opening uses a different, otherwise unreferenced vertex.
+// Weld only for edge counting. Keep a live, referenced vertex on each
+// boundary, including the case where a UV duplicate was cut away.
 internal sealed class SuitEdges
 {
-    internal readonly int[] Faces;
-    readonly List<(int centre,int[] rim)> loops=new();
-    internal int Count=>loops.Count;
+    internal sealed class Boundary
+    {
+        internal readonly int[] Rim;
+        internal readonly float[] Arc;
+        internal Boundary(int[] rim,Vector3[] points)
+        {
+            Rim=rim;
+            Arc=new float[rim.Length+1];
+            for(int i=0;i<rim.Length;i++)
+            {
+                var a=points[rim[i]];var b=points[rim[(i+1)%rim.Length]];
+                Arc[i+1]=Arc[i]+new V(a.x-b.x,a.y-b.y,a.z-b.z).Length();
+            }
+            for(int i=1;i<=rim.Length;i++) Arc[i]/=Arc[rim.Length];
+        }
+    }
+    internal readonly List<Boundary> Loops=new();
+    internal int Count=>Loops.Count;
 
-    internal SuitEdges(Vector3[] vertices,int[][] surfaces)
+    internal SuitEdges(Vector3[] vertices,int[][] surfaces,bool[]? cuts=null)
     {
         var weld=new Dictionary<(int,int,int),int>();
         var id=new int[vertices.Length];
-        var used=new bool[id.Length];
         int Q(float x)=>(int)Math.Round(x*10000);
         for(int i=0;i<id.Length;i++)
         {
@@ -24,10 +39,14 @@ internal sealed class SuitEdges
             if(!weld.TryGetValue(k,out int n)) weld[k]=n=i;
             id[i]=n;
         }
+        // Openings already present in the suit (visor, collar, cuffs) must
+        // not acquire a cap just because another limb was removed.
+        var touched=new bool[id.Length];
+        for(int i=0;i<id.Length;i++)
+            if(cuts==null || cuts[i]) touched[id[i]]=true;
         var counts=new Dictionary<(int,int),(int count,int a,int b)>();
         void Edge(int a,int b)
         {
-            used[a]=used[b]=true;
             int x=id[a],y=id[b];
             if(x==y) return;
             var key=x<y?(x,y):(y,x);
@@ -40,52 +59,161 @@ internal sealed class SuitEdges
                 Edge(tris[i],tris[i+1]);Edge(tris[i+1],tris[i+2]);Edge(tris[i+2],tris[i]);
             }
         var links=new Dictionary<int,List<int>>();
+        var source=new Dictionary<int,int>();
         void Link(int a,int b)
         {
-            if(!links.TryGetValue(a,out var list)) links[a]=list=new List<int>();
-            list.Add(b);
+            source[id[a]]=a;
+            if(!links.TryGetValue(id[a],out var list)) links[id[a]]=list=new List<int>();
+            list.Add(id[b]);
         }
         foreach(var e in counts.Values)
-            if(e.count==1){Link(id[e.a],id[e.b]);Link(id[e.b],id[e.a]);}
+            if(e.count==1){Link(e.a,e.b);Link(e.b,e.a);}
+
+        // Follow each closed contour in order, opposite the suit winding.
+        // Never bridge open chains or join two separate stumps at a fork.
         var visited=new HashSet<int>();
-        var faces=new List<int>();
-        int free=0;
-        foreach(int start in links.Keys)
+        foreach(var edge in counts.Values)
         {
-            if(!visited.Add(start)) continue;
-            var rim=new List<int>{start};
-            for(int i=0;i<rim.Count;i++)
-                foreach(var n in links[rim[i]]) if(visited.Add(n)) rim.Add(n);
-            if(rim.Count<3) continue;
-            while(free<used.Length && used[free]) free++;
-            if(free==used.Length) break;
-            // Canonical indices can belong to unused UV duplicates.
-            var points=new List<int>();
-            foreach(int x in rim)
-                foreach(int y in links[x])
-                    if(x<y)
-                    {
-                        var e=counts[(x,y)];
-                        points.Add(e.a);points.Add(e.b);
-                        faces.Add(e.a);faces.Add(e.b);faces.Add(free);
-                        faces.Add(e.b);faces.Add(e.a);faces.Add(free);
-                    }
-            loops.Add((free++,points.ToArray()));
+            int start=id[edge.b];
+            if(edge.count!=1 || visited.Contains(start)) continue;
+            var rim=new List<int>();
+            bool cut=false;
+            int current=start,next=id[edge.a];
+            while(visited.Add(current) && links[current].Count==2)
+            {
+                cut|=touched[current];
+                rim.Add(source[current]);
+                int previous=current;
+                current=next;
+                if(current==start || links[current].Count!=2) break;
+                var adjacent=links[current];
+                next=adjacent[0]==previous?adjacent[1]:adjacent[0];
+            }
+            if(cut && current==start && rim.Count>=3) Loops.Add(new Boundary(rim.ToArray(),vertices));
         }
-        Faces=faces.ToArray();
+    }
+}
+
+// One shared centre, four smooth rings and a strip joining the irregular
+// suit boundary. All data is in mesh space, with one continuous planar UV disk.
+internal sealed class CapGeometry
+{
+    internal const int Segments=32,Rings=4;
+    internal readonly List<int> Triangles=new();
+    static readonly float[] radii={.14f,.26f,.53f,.78f};
+    static readonly float[] heights={-.045f,.025f,.14f,.095f};
+    static readonly (float x,float y)[] circle=MakeCircle();
+    static (float,float)[] MakeCircle()
+    {
+        var result=new (float,float)[Segments];
+        for(int i=0;i<Segments;i++)
+        {
+            float a=2*MathF.PI*i/Segments;
+            result[i]=(MathF.Cos(a),MathF.Sin(a));
+        }
+        return result;
     }
 
-    internal void Close(IList<Vector3> vertices)
+    void Triangle(int a,int b,int c)
     {
-        foreach(var loop in loops)
+        Triangles.Add(a);Triangles.Add(b);Triangles.Add(c);
+    }
+
+    internal void Append(List<Vector3> vertices,List<Vector2> uv,SuitEdges seams)
+    {
+        Triangles.Clear();
+        foreach(var loop in seams.Loops)
         {
-            float x=0,y=0,z=0;
-            foreach(int i in loop.rim)
+            var rim=loop.Rim;
+            var distance=loop.Arc;
+            int n=rim.Length;
+            V Point(int i)
             {
-                var v=vertices[i];x+=v.x;y+=v.y;z+=v.z;
+                var p=vertices[rim[i%n]];
+                return new V(p.x,p.y,p.z);
             }
-            float n=loop.rim.Length;
-            vertices[loop.centre]=new Vector3{x=x/n,y=y/n,z=z/n};
+            float perimeter=0;
+            V centre=V.Zero;
+            for(int i=0;i<n;i++)
+            {
+                V a=Point(i),b=Point(i+1);
+                float length=V.Distance(a,b);
+                centre+=(a+b)*(.5f*length);
+                perimeter+=length;
+            }
+            if(perimeter<1e-5f) continue;
+            centre/=perimeter;
+            V normal=V.Zero;
+            for(int i=0;i<n;i++)
+                normal+=V.Cross(Point(i)-centre,Point(i+1)-centre);
+            if(normal.LengthSquared()<1e-16f) continue;
+            normal=V.Normalize(normal);
+            float scale=perimeter/(2*MathF.PI);
+            void Add(V p,float u,float v)
+            {
+                vertices.Add(new Vector3{x=p.X,y=p.Y,z=p.Z});
+                uv.Add(new Vector2{x=.5f+.49f*u,y=.5f+.49f*v});
+            }
+            int core=vertices.Count;
+            Add(centre-normal*(.07f*scale),0,0);
+            for(int ring=0;ring<Rings;ring++)
+            {
+                int start=vertices.Count,edge=0;
+                for(int i=0;i<Segments;i++)
+                {
+                    float d=(float)i/Segments;
+                    while(edge<n-1 && distance[edge+1]<d) edge++;
+                    float t=(d-distance[edge])/Math.Max(1e-8f,distance[edge+1]-distance[edge]);
+                    var ray=V.Lerp(Point(edge),Point(edge+1),t)-centre;
+                    float r=radii[ring];
+                    var (x,y)=circle[i];
+                    // Smooth the polygon towards the core, retaining the actual
+                    // opening shape at the outer edge even on a bent sleeve.
+                    V flat=ray-normal*V.Dot(ray,normal);
+                    float radius=flat.Length();
+                    V rounded=radius>1e-6f?flat*Math.Min(1.14f,scale/radius):flat;
+                    float bulge=heights[ring]*(1+.12f*circle[(i*5)%Segments].y);
+                    Add(centre+V.Lerp(rounded,ray,r*r)*r+normal*(scale*bulge),r*x,r*y);
+                    int a=start+i,b=start+(i+1)%Segments;
+                    if(ring==0) Triangle(core,a,b);
+                    else
+                    {
+                        Triangle(a-Segments,a,b);
+                        Triangle(a-Segments,b,b-Segments);
+                    }
+                }
+            }
+            // Split long boundary edges at ring samples. Retain every original
+            // corner so the strip meets the suit exactly, without folded UVs
+            // on triangular and low resolution openings.
+            int inner=vertices.Count-Segments,outer=vertices.Count;
+            Add(Point(0),1,0);
+            int corner=1,previous=outer;
+            for(int i=1;i<=Segments;i++)
+            {
+                float d=(float)i/Segments;
+                int a=inner+i-1,b=inner+i%Segments;
+                while(corner<n && distance[corner]<d-1e-6f)
+                {
+                    float angle=2*MathF.PI*distance[corner];
+                    Add(Point(corner),MathF.Cos(angle),MathF.Sin(angle));
+                    Triangle(a,previous,vertices.Count-1);
+                    previous=vertices.Count-1;
+                    corner++;
+                }
+                int next=outer;
+                if(i<Segments)
+                {
+                    float t=(d-distance[corner-1])/Math.Max(1e-8f,distance[corner]-distance[corner-1]);
+                    var (x,y)=circle[i];
+                    next=vertices.Count;
+                    Add(V.Lerp(Point(corner-1),Point(corner),Math.Clamp(t,0,1)),x,y);
+                    if(corner<n && distance[corner]<=d+1e-6f) corner++;
+                }
+                Triangle(a,previous,next);
+                Triangle(a,next,b);
+                previous=next;
+            }
         }
     }
 }

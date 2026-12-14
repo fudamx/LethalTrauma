@@ -400,6 +400,7 @@ internal static partial class World
     static void RebuildPatient()
     {
         if(snapshot==null || suit==null) return;
+        var cuts=new bool[originalPose.Length];
         var kept=new int[surfaces.Length][];
         for(int i=0;i<surfaces.Length;i++)
         {
@@ -408,14 +409,17 @@ internal static partial class World
             for(int j=0;j<indices.Length;j+=3)
             {
                 int a=indices[j],b=indices[j+1],c=indices[j+2];
-                if(((zones[a]|zones[b]|zones[c])&hidden)!=0) continue;
+                if(((zones[a]|zones[b]|zones[c])&hidden)!=0)
+                {
+                    cuts[a]=cuts[b]=cuts[c]=true;
+                    continue;
+                }
                 list.Add(a);list.Add(b);list.Add(c);
             }
             kept[i]=list.ToArray();
         }
         visiblePose=(Vector3[])originalPose.Clone();
-        var seams=hidden==Report.None?null:new SuitEdges(visiblePose,kept);
-        seams?.Close(visiblePose);
+        var seams=hidden==Report.None?null:new SuitEdges(visiblePose,kept,cuts);
         snapshot.subMeshCount=0;
         snapshot.vertices=visiblePose;
         snapshot.subMeshCount=kept.Length+(seams!=null && seams.Count>0?1:0);
@@ -423,7 +427,7 @@ internal static partial class World
         var materials=(Material[])fabric.Clone();
         if(seams!=null && seams.Count>0)
         {
-            new CapSurface().Apply(snapshot,seams.Faces,kept.Length);
+            new CapSurface().Apply(snapshot,seams,kept.Length);
             visiblePose=snapshot.vertices;
             System.Array.Resize(ref materials,snapshot.subMeshCount);
             materials[kept.Length]=BloodArt.Cap()??fabric[0];

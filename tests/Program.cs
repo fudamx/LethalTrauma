@@ -23,12 +23,61 @@ for(int bits=0;bits<16;bits++)
     Check(model278.Crawling==crawl278 && TraceRules.Crawl(flags278)==crawl278,"local and remote crawl "+bits);
     Check(TraceRules.HasHand(flags278,true)==((bits&4)==0) &&
           TraceRules.HasHand(flags278,false)==((bits&8)==0),"independent pull arms "+bits);
-    Check((model278.Speed>0)==(bits!=15),"mobility with remaining limbs "+bits);
+    Check(model278.Speed>0 && (bits!=15 || model278.Speed<.04f),"mobility including spinal crawl "+bits);
 }
-foreach(string bone278 in new[]{"spine.002","spine.003","chest","neck","shoulder.l","arm.r_upper","head"})
-    Check(!MotionRules.CrawlBody(bone278),"hide near camera "+bone278);
-foreach(string bone278 in new[]{"hips","arm.l_lower","arm.r_lower","hand.l","hand.r","mixamorig:leftforearm"})
-    Check(MotionRules.CrawlBody(bone278),"retain crawl bone "+bone278);
+{
+    var expected=new[]{CrawlStyle.Prone,CrawlStyle.Tripod,CrawlStyle.Tripod,CrawlStyle.Paired,
+        CrawlStyle.Prone,CrawlStyle.SameSide,CrawlStyle.Diagonal,CrawlStyle.Single,
+        CrawlStyle.Prone,CrawlStyle.Diagonal,CrawlStyle.SameSide,CrawlStyle.Single,
+        CrawlStyle.Prone,CrawlStyle.LegPush,CrawlStyle.LegPush,CrawlStyle.Spine};
+    for(int bits=0;bits<16;bits++)
+    {
+        var loss=(Report)(bits<<8);
+        var gait=new CrawlPattern(loss);
+        Check(gait.Style==expected[bits],"crawl support pattern "+bits);
+        if((bits&3)==0) continue;
+        Check(gait.Arm==((bits&4)>>2)-((bits&8)>>3) && gait.Leg==(bits&1)-((bits&2)>>1),
+            "mirror limb signs "+bits);
+        var clock=new CrawlMotor();
+        float hi=0,lo=10;
+        for(int frame=1;frame<=240;frame++)
+        {
+            clock.Step(loss,frame,1/120f,true);
+            float once=clock.Phase;
+            clock.Step(loss,frame,1/120f,true);
+            if(clock.Phase!=once) throw new Exception("multiple speed reads advanced phase");
+            if(frame<65) continue;
+            hi=Math.Max(hi,clock.Drive);
+            lo=Math.Min(lo,clock.Drive);
+        }
+        Check(hi>2 && lo<hi*.18f,"power stroke and recovery "+bits);
+        float Travel(int fps)
+        {
+            var motor=new CrawlMotor();
+            float distance=0;
+            for(int frame=0;frame<fps*5;frame++)
+            {
+                motor.Step(loss,frame,1f/fps,true);
+                distance+=motor.Drive/fps;
+            }
+            return distance;
+        }
+        Check(Math.Abs(Travel(30)-Travel(120))<.12f,"consistent crawl distance at 30 and 120 fps "+bits);
+        clock.Step(loss,241,.02f,false);
+        Check(clock.Drive==0,"no idle creep "+bits);
+        float x=0,y=1;
+        gait.Steer(ref x,ref y,hi);
+        Check(Math.Sign(x)==Math.Sign(gait.Bias) && Math.Abs(x*x+y*y-1)<.0001f,"steer without acceleration "+bits);
+        if(gait.Style==CrawlStyle.Tripod || gait.Style==CrawlStyle.Paired)
+            Check((gait.HandPhase(0,true)==gait.HandPhase(0,false))==(gait.Style==CrawlStyle.Paired),
+                "alternate on one leg and synchronise with no legs");
+    }
+}
+foreach(string bone279 in new[]{"head","spine.004","mixamorig:head"})
+    Check(!MotionRules.CrawlBody(bone279),"hide head "+bone279);
+foreach(string bone279 in new[]{"spine.002","spine.003","chest","neck","shoulder.l","arm.r_upper","hips",
+    "arm.l_lower","arm.r_lower","hand.l","hand.r","mixamorig:leftforearm"})
+    Check(MotionRules.CrawlBody(bone279),"connected first-person body "+bone279);
 Check(BoneNames.InvalidMask(3558,3558,false,Report.LostLegs|Report.LostLeftArm),"reject complete LOD2 loss");
 Check(BoneNames.InvalidMask(2302,2302,false,Report.LostLeftArm),"reject complete LOD3 loss");
 Check(!BoneNames.InvalidMask(7998,4717,false,Report.Loss),"retain valid torso");
@@ -55,13 +104,37 @@ Check(!BoneNames.InvalidMask(2863,2863,true,Report.LostArms),"both sleeves can d
     var points=new[]{V(0,0),V(1,0),V(1,1),V(0,1),V(0,0),V(1,1),
         V(3,0),V(4,0),V(3,1),V(5,5),V(6,6)};
     var edges=new SuitEdges(points,new[]{new[]{0,1,2,4,5,3},new[]{6,7,8}});
-    Check(edges.Count==2 && edges.Faces.Length==42,"UV seam ignored, two separate double-sided caps");
-    edges.Close(points);
-    Check(points[9].x==.5f && points[9].y==.5f && points[10].x>3,"independent cap centres");
-    points[1].z=4;edges.Close(points);
-    Check(points[9].z==1 && points[10].z==0,"cap follows animated rim without bridging legs");
+    Check(edges.Count==2 && edges.Loops[0].Rim.Length==4 && edges.Loops[1].Rim.Length==3,"UV seams weld, separate openings");
+    var cut279=new bool[points.Length];
+    cut279[4]=true;
+    var selective=new SuitEdges(points,new[]{new[]{0,1,2,4,5,3},new[]{6,7,8}},cut279);
+    Check(selective.Count==1 && selective.Loops[0].Rim.Length==4,"ignore unrelated collar opening across welded UV seam");
+    var surface=new CapGeometry();
+    var verts=new System.Collections.Generic.List<Vector3>(points);
+    var uv=new System.Collections.Generic.List<Vector2>(new Vector2[points.Length]);
+    surface.Append(verts,uv,edges);
+    int size=1+CapGeometry.Segments*CapGeometry.Rings;
+    Check(CapGeometry.Segments>=32 && CapGeometry.Rings==4 && verts.Count==points.Length+size*2+2*CapGeometry.Segments+2,"dense cap topology");
+    int first=points.Length,second=first+size+CapGeometry.Segments;
+    Check(verts[first].x==.5f && verts[first].y==.5f && verts[second].x>3,"independent cap centres");
+    Check(uv[first].x==.5f && uv[first].y==.5f && uv.TrueForAll(t=>t.x>=0 && t.x<=1 && t.y>=0 && t.y<=1),"single UV disk");
+    Check(verts[first].z>verts[first+65].z,"core recessed relative to muscle");
+    bool valid=true;
+    for(int k=0;k<surface.Triangles.Count;k+=3)
+    {
+        int a=surface.Triangles[k],b=surface.Triangles[k+1],c=surface.Triangles[k+2];
+        valid &= a>=first && b>=first && c>=first && (a<second)==(b<second) && (b<second)==(c<second);
+        valid &= (uv[b].x-uv[a].x)*(uv[c].y-uv[a].y)-(uv[c].x-uv[a].x)*(uv[b].y-uv[a].y)>0;
+    }
+    Check(valid && surface.Triangles.Count==3*((2*CapGeometry.Rings+1)*CapGeometry.Segments*2+2),"no UV folds or bridges");
+    var originalCore=verts[second];
+    points[1].z=.4f;
+    verts.Clear();verts.AddRange(points);
+    uv.Clear();uv.AddRange(new Vector2[points.Length]);
+    surface.Append(verts,uv,edges);
+    Check(verts[first].z>.1f && verts[second].Equals(originalCore),"animated boundary follows only its limb");
     var solid=new SuitEdges(points,new[]{new[]{0,1,2,0,2,6,0,6,1,1,6,2}});
-    Check(solid.Count==0 && solid.Faces.Length==0,"no extra faces inside a closed mesh");
+    Check(solid.Count==0,"no extra faces inside a closed mesh");
 }
 Check(BoneNames.Sleeve("shoulder.L")==Report.LostLeftArm && BoneNames.Sleeve("arm.R_upper")==Report.LostRightArm,"v81 sleeve roots");
 Check(BoneNames.Sleeve("spine.003")==0,"never collapse shared sleeve root");
@@ -1065,7 +1138,7 @@ Check(wounded.Speed == .11f && wounded.PickLoss(true,true)==Limb.LeftArm, "secon
 wounded.Sever(Limb.RightArm);
 Check(wounded.Capacity == 2 && wounded.Utility && !wounded.CanHold(true) && wounded.Slots(4) == 2, "one hand retains two slots and utility");
 wounded.Sever(Limb.LeftArm);
-Check(wounded.Speed==0,"no independent movement without any limb");
+Check(wounded.Speed>0 && wounded.Speed<.04f,"slow spinal movement without limbs");
 Check(!wounded.Utility && !wounded.CanHold(false) && wounded.Slots(4) == 0 && wounded.PickLoss(true,false)==null, "both hand losses remove utility and all regular slots");
 Check((wounded.State() & Report.Loss)==Report.Loss && (wounded.State() & (Report.Leg | Report.Arm)) == 0, "missing limbs use independent network flags and never request splints");
 wounded.Reset();
@@ -1227,7 +1300,27 @@ local.Update();
 Check(local.rawSprint==0,"holding shift during crawl suppressed at input");
 local.sprintInput.axis=0;
 local.Crouch_performed();
-Check(local.isCrouching && MathF.Abs(local.velocity-.9f)<.001f, "crawl keeps controller low and applies speed once");
+Check(local.isCrouching && local.velocity==0, "stationary crawl keeps controller low without propulsion");
+{
+    float fastest=0,slowest=10,drift=0;
+    for(int frame=0;frame<100;frame++)
+    {
+        Time.frameCount++;
+        Time.deltaTime=1f/60;
+        local.moveInputVector=new Vector2{y=1};
+        local.Update();
+        fastest=Math.Max(fastest,local.velocity);
+        slowest=Math.Min(slowest,local.velocity);
+        drift+=local.moveInputVector.x;
+        if(Math.Abs(local.velocity-.9f*plugin.Body.Motor.Drive)>.0001f)
+            throw new Exception("crawl speed or crouch factor applied twice");
+    }
+    Check(fastest>1.5f && slowest<.1f && drift<0 && local.movementSpeed==5,"controller pulses and deflects towards absent left leg");
+    local.moveInputVector=default;
+    Time.frameCount++;
+    local.Update();
+    Check(local.velocity==0,"releasing movement stops drive");
+}
 int beforeLadder=local.interacts;
 local.hoveringOverTrigger=new InteractTrigger { isLadder=true };
 local.Interact_performed();

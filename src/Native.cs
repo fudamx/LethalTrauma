@@ -437,21 +437,24 @@ internal static partial class Native
         }
         // Bake before disabling the local renderers, including the first frame of a new loss.
         if(third && owner!=null && !body.Terminal && owner.gameplayCamera!=null) Visor.Body(owner);
-        if(owner!=null && (third || (!body.Terminal && body.Crawling)))
+        if(owner!=null && owner.IsOwner)
         {
-            Hide(owner.thisPlayerModel);Hide(owner.thisPlayerModelLOD1);Hide(owner.thisPlayerModelLOD2);
-            if(third)
+            bool crawl=!body.Terminal && body.Crawling;
+            bool lookingDown=owner.gameplayCamera!=null &&
+                Vector3.Dot(owner.gameplayCamera.transform.forward,Vector3.down)>=.12f;
+            if(third || crawl)
+                {Hide(owner.thisPlayerModel);Hide(owner.thisPlayerModelLOD1);Hide(owner.thisPlayerModelLOD2);}
+            if(third || crawl || lookingDown)
             {
+                // Hide only the local helmet renderers. The visor transform
+                // remains active and still drives the separate glass surface.
                 HideHead(owner.headCostumeContainerLocal);
                 HideHead(owner.localVisor);
             }
-            else
+            if(!third && (crawl || lookingDown))
             {
                 HideHead(owner.headCostumeContainer);
                 HideHead(owner.playerGlobalHead);
-                // Keep the screen-space glass overlay while hiding the local rim.
-                HideHead(owner.headCostumeContainerLocal);
-                HideHead(owner.localVisor);
             }
         }
         if(!third || owner==null || body.Terminal || owner.gameplayCamera==null) return;

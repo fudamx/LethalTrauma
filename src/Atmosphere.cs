@@ -25,7 +25,7 @@ internal sealed class Atmosphere
     float nextDiagnostic;
     internal string Performance=>frames.Summary;
     internal bool Diagnostic;
-    internal string Status="LT 0.27.8 | Waiting for player";
+    internal string Status="LT 0.27.9 | Waiting for player";
     Mesh? lower;
     SuitEdges? seams;
     readonly List<Vector3> pose=new();
@@ -233,17 +233,17 @@ internal sealed class Atmosphere
     {
         var skin=p.thisPlayerModel;var cam=p.gameplayCamera;
         if(skin==null || skin.sharedMesh==null || cam==null)
-        {Status="LT 0.27.8 | No suit or camera";return;}
-        if(Native.Third || b.Carried || b.Terminal || b.Life.Down ||
+        {Status="LT 0.27.9 | No suit or camera";return;}
+        if(!p.IsOwner || Native.Third || b.Carried || b.Terminal || b.Life.Down ||
            p.isPlayerDead || p.inVehicleAnimation || p.isClimbingLadder)
-        {Status="LT 0.27.8 | Legs hidden by player state";return;}
+        {Status="LT 0.27.9 | Legs hidden by player state";return;}
         if(!b.Crawling && Vector3.Dot(cam.transform.forward,Vector3.down)<.12f)
-        {Status="LT 0.27.8 | Look down";return;}
+        {Status="LT 0.27.9 | Look down";return;}
         if(lower==null){lower=new Mesh();lower.MarkDynamic();}
         if(indices!=null && lower.subMeshCount>indices.Length) lower.subMeshCount=indices.Length;
         skin.GetSharedMaterials(materials);
         var lost=b.State()&(b.Crawling?Report.Loss:Report.LostLegs);
-        Rig.Bake(skin,lower,lost|(b.Crawling && p.IsOwner?Report.Head:Report.None));
+        Rig.Bake(skin,lower,lost|Report.Head);
         if(source!=skin.sharedMesh || indices==null || cachedLoss!=lost || cachedCrawl!=b.Crawling)
         {
             cachedCrawl=b.Crawling;cachedLoss=lost;source=skin.sharedMesh;
@@ -257,27 +257,26 @@ internal sealed class Atmosphere
                 var visible=new bool[mask.Length];
                 var weights=skin.sharedMesh.isReadable?skin.sharedMesh.boneWeights:null;
                 var bones=skin.bones;
-                var pelvis=new bool[bones.Length];
+                var bodyBone=new bool[bones.Length];
                 for(int j=0;j<bones.Length;j++)
                 {
                     if(bones[j]==null) continue;
                     string key=bones[j].name.ToLowerInvariant();
-                    pelvis[j]=b.Crawling?MotionRules.CrawlBody(key):MotionRules.Torso(key);
+                    bodyBone[j]=b.Crawling?MotionRules.CrawlBody(key):MotionRules.Torso(key);
                 }
                 for(int j=0;j<mask.Length;j++)
                 {
                     if(b.Crawling)
                     {
-                        // Only the gameplay camera sees this baked copy. Neck,
-                        // helmet and the separate local sleeves are excluded.
-                        bool lowerBody=false;
+                        // Keep the entire shoulder chain, including unlabelled
+                        // torso vertices on suits without readable skin weights.
+                        bool keep=true;
                         if(weights!=null && j<weights.Length)
                         {
                             int k=weights[j].boneIndex0;
-                            lowerBody=(uint)k<(uint)pelvis.Length && pelvis[k];
-                            if((mask[j]&Report.LostArms)!=0 && !lowerBody) continue;
+                            keep=(uint)k>=(uint)bodyBone.Length || bodyBone[k];
                         }
-                        visible[j]=TraceRules.CrawlVertex(mask[j],lost,lowerBody);
+                        visible[j]=keep && TraceRules.CrawlVertex(mask[j],lost,true);
                         continue;
                     }
                     visible[j]=(mask[j]&Report.LostLegs&~lost)!=0;
@@ -285,20 +284,26 @@ internal sealed class Atmosphere
                     if(weights==null || j>=weights.Length)
                     {
                         var local=p.transform.InverseTransformPoint(skin.transform.TransformPoint(baked[j]));
-                        visible[j]=local.y>.68f && local.y<1.38f && Mathf.Abs(local.x)<.225f;
+                        visible[j]=local.y>.68f && local.y<1.54f && Mathf.Abs(local.x)<.225f;
                         continue;
                     }
                     int bone=weights[j].boneIndex0;
-                    if((uint)bone<(uint)pelvis.Length && pelvis[bone]) visible[j]=true;
+                    if((uint)bone<(uint)bodyBone.Length && bodyBone[bone]) visible[j]=true;
                 }
+                var cuts=new bool[mask.Length];
                 int count=0;
                 indices=new int[lower.subMeshCount][];
                 for(int i=0;i<indices.Length;i++)
                 {
                     var tris=lower.GetTriangles(i);var keep=new List<int>();
                     for(int j=0;j<tris.Length;j+=3)
-                        if(visible[tris[j]] && visible[tris[j+1]] && visible[tris[j+2]])
-                        {keep.Add(tris[j]);keep.Add(tris[j+1]);keep.Add(tris[j+2]);}
+                    {
+                        int a=tris[j],c=tris[j+1],d=tris[j+2];
+                        if(visible[a] && visible[c] && visible[d])
+                        {keep.Add(a);keep.Add(c);keep.Add(d);}
+                        else if(((mask[a]|mask[c]|mask[d])&lost)!=0)
+                            cuts[a]=cuts[c]=cuts[d]=true;
+                    }
                     indices[i]=keep.ToArray();
                     count+=keep.Count/3;
                 }
@@ -306,7 +311,7 @@ internal sealed class Atmosphere
                 triangles=count;
                 GeometryIndex.Collect(indices,visible,used);
                 SelectPoints(mask,baked,skin.transform,p.transform);
-                seams=lost==0 || b.Crawling?null:new SuitEdges(lower.vertices,indices);
+                seams=lost==0?null:new SuitEdges(baked,indices,cuts);
                 if(count>0) break;
             }
         }
@@ -314,20 +319,39 @@ internal sealed class Atmosphere
         for(int i=0;i<indices.Length;i++) lower!.SetTriangles(indices[i],i,false);
         int layer=0;
         while(layer<32 && (cam.cullingMask&(1<<layer))==0) layer++;
-        if(layer==32){Status="LT 0.27.8 | Empty camera mask";return;}
+        if(layer==32){Status="LT 0.27.9 | Empty camera mask";return;}
         var matrix=skin.transform.localToWorldMatrix;
         int draws=0;
-        if(!b.Crawling)
+        if(b.Crawling)
         {
-            // The camera is above the hips. Move the top rim behind the
-            // near field instead of drawing a flat disc over both legs.
+            // Keep the entire shoulder seam. Ease nearby cloth down around
+            // the eye when the wall probe has shortened the camera offset.
+            lower.GetVertices(pose);
+            var inverse=skin.transform.worldToLocalMatrix;
+            var eye=cam.transform.position;
+            float clearance=Mathf.Max(.11f,cam.nearClipPlane+.035f);
+            foreach(int j in used)
+            {
+                var offset=matrix.MultiplyPoint3x4(pose[j])-eye;
+                if(offset.y<=-clearance) continue;
+                float horizontal=Mathf.Sqrt(offset.x*offset.x+offset.z*offset.z);
+                float blend=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(clearance,clearance+.12f,horizontal));
+                pose[j]+=inverse.MultiplyVector(Vector3.down*((offset.y+clearance)*blend));
+            }
+            lower.SetVertices(pose);
+            lower.RecalculateBounds();
+        }
+        else
+        {
+            // Keep the chest visible. Only tuck the top of the collar away
+            // from the near plane, leaving the belt and boots connected.
             lower.GetVertices(pose);
             var inverse=skin.transform.worldToLocalMatrix;
             var origin=p.transform.position;
             var forward=p.transform.forward;
             var eyeOffset=Vector3.ProjectOnPlane(cam.transform.position-origin,Vector3.up);
             var shoe=Vector3.ClampMagnitude(eyeOffset+forward*.07f,.26f);
-            var waist=eyeOffset-forward*.19f;
+            var waist=eyeOffset-forward*.135f;
             var eye=cam.transform;
             var downEdge=cam.ViewportPointToRay(new Vector3(.5f,0,0)).direction;
             float slope=Vector3.Dot(downEdge,eye.up)/Mathf.Max(.1f,Vector3.Dot(downEdge,eye.forward));
@@ -338,7 +362,7 @@ internal sealed class Atmosphere
                 float t=BoneNames.Waist(point.y-origin.y);
                 // Tuck the shoulder/neck opening below the visor even at high FOV.
                 var shift=Vector3.Lerp(shoe,waist,t);
-                float blend=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.49f,.73f,(point.y-origin.y)/height));
+                float blend=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.81f,.96f,(point.y-origin.y)/height));
                 var relative=point+shift-eye.position;
                 float limit=slope*Mathf.Max(.1f,Vector3.Dot(relative,eye.forward))-.055f;
                 shift+=eye.up*(Mathf.Min(0,limit-Vector3.Dot(relative,eye.up))*blend);
@@ -349,11 +373,8 @@ internal sealed class Atmosphere
         }
         if(seams!=null && seams.Count>0)
         {
-            lower.GetVertices(pose);
-            seams.Close(pose);
-            lower.SetVertices(pose);
             lower.subMeshCount=indices.Length+1;
-            capSurface.Apply(lower,seams.Faces,indices.Length);
+            capSurface.Apply(lower,seams,indices.Length);
             var fabric=BloodArt.Cap();
             if(fabric!=null) Graphics.DrawMesh(lower,matrix,fabric,layer,cam,indices.Length,null,ShadowCastingMode.Off,true);
         }
@@ -396,7 +417,7 @@ internal sealed class Atmosphere
                     total++;
                     if(v.z>cam.nearClipPlane && v.z<cam.farClipPlane && v.x>=0 && v.x<=1 && v.y>=0 && v.y<=1) inside++;
                 }
-            Status=$"LT 0.27.8 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
+            Status=$"LT 0.27.9 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
         }
     }
 

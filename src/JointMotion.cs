@@ -10,25 +10,25 @@ internal sealed class CapSurface
     readonly System.Collections.Generic.List<Vector2> uv=new();
     readonly System.Collections.Generic.List<Vector3> normals=new();
     readonly System.Collections.Generic.List<Vector3> vertices=new();
-    readonly System.Collections.Generic.List<int> triangles=new();
-    internal void Apply(Mesh mesh,int[] faces,int sub)
+    readonly CapGeometry surface=new();
+    readonly System.Collections.Generic.List<Vector3> smooth=new();
+    internal void Apply(Mesh mesh,SuitEdges seams,int sub)
     {
         mesh.GetVertices(vertices);mesh.GetNormals(normals);mesh.GetUVs(0,uv);
         while(uv.Count<vertices.Count) uv.Add(Vector2.zero);
-        while(normals.Count<vertices.Count) normals.Add(Vector3.up);
-        triangles.Clear();
-        for(int i=0;i<faces.Length;i+=3)
+        int original=vertices.Count;
+        surface.Append(vertices,uv,seams);
+        mesh.SetVertices(vertices);mesh.SetUVs(0,uv);
+        mesh.SetTriangles(surface.Triangles,sub,false);
+        mesh.RecalculateNormals();
+        // Keep authored suit normals and the hard material boundary.
+        if(normals.Count==original)
         {
-            var a=vertices[faces[i]];var b=vertices[faces[i+1]];var c=vertices[faces[i+2]];
-            var n=Vector3.Cross(b-a,c-a).normalized;
-            int k=vertices.Count;
-            vertices.Add(a);vertices.Add(b);vertices.Add(c);
-            normals.Add(n);normals.Add(n);normals.Add(n);
-            uv.Add(new Vector2(1,0));uv.Add(new Vector2(1,1));uv.Add(new Vector2(0,.5f));
-            triangles.Add(k);triangles.Add(k+1);triangles.Add(k+2);
+            mesh.GetNormals(smooth);
+            for(int i=0;i<original;i++) smooth[i]=normals[i];
+            mesh.SetNormals(smooth);
         }
-        mesh.SetVertices(vertices);mesh.SetNormals(normals);mesh.SetUVs(0,uv);
-        mesh.SetTriangles(triangles,sub,false);
+        mesh.RecalculateBounds();
     }
 }
 
@@ -86,9 +86,8 @@ internal static class BloodArt
         for(int y=0;y<n;y++) for(int x=0;x<n;x++)
         {
             float u=x/255f,v=y/255f;
-            // Each wedge shares its rim endpoints with its neighbours.
-            float grain=Mathf.PerlinNoise(u*19,Mathf.Sin(v*Mathf.PI)*u*6);
-            float r=u+.044f*(grain-.5f);
+            float grain=Mathf.PerlinNoise(u*19,v*17);
+            float r=Mathf.Sqrt((u-.5f)*(u-.5f)+(v-.5f)*(v-.5f))/.49f+.044f*(grain-.5f);
             float bone=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.08f,.115f,r))*
                 (1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.23f,.27f,r)));
             Color flesh=Color.Lerp(new Color32(65,4,9,255),new Color32(158,24,31,255),grain);
@@ -100,6 +99,7 @@ internal static class BloodArt
         section.SetColor("_BaseColor",Color.white);
         section.SetTexture("_BaseColorMap",tissue);
         section.SetTexture("_MaskMap",mask);
+        section.SetFloat("_DoubleSidedEnable",1);
         section.SetFloat("_Metallic",0);
         section.SetFloat("_Smoothness",.8f);
         section.SetFloat("_SmoothnessRemapMin",0);

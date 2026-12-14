@@ -23,14 +23,7 @@ internal static class MotionRules
         return Severity(Limb.LeftLeg)-Severity(Limb.RightLeg);
     }
     internal static float Plant(float lift)=>1-Math.Clamp((lift-.035f)/.15f,0,1);
-    // The local crawl mesh keeps the waist and distal arms. Upper sleeves,
-    // collar and chest can intersect the near plane when looking down.
-    internal static bool CrawlBody(string key)=>
-        key is "hips" or "pelvis" or "spine" or "mixamorig:hips" or "mixamorig:spine" ||
-        key.Contains("forearm") || key.Contains("lowerarm") || key.Contains("arm.l_lower") ||
-        key.Contains("arm.r_lower") || key.Contains("hand") || key.Contains("finger") ||
-        key.Contains("thumb") || key.Contains("wrist") || key.Contains("pinky") ||
-        key.Contains("index") || key.Contains("middle") || key.Contains("ring");
+    internal static bool CrawlBody(string key)=>!BoneNames.Match(key,Limb.Head);
     internal static bool Torso(string bone)=>bone is "spine" or "hips" or "pelvis" or "mixamorig:hips"
         or "spine.001" or "spine.002" or "spine.003" or "chest" or "upperchest"
         or "mixamorig:spine" or "mixamorig:spine1" or "mixamorig:spine2";

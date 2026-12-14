@@ -197,6 +197,7 @@ internal static class TraumaWorld
                 var flag=TraumaState.Flag(limb);
                 var faces=new int[mesh.subMeshCount][];
                 var used=new bool[vertices.Length];
+                var cuts=new bool[vertices.Length];
                 int total=0;
                 for(int sub=0;sub<faces.Length;sub++)
                 {
@@ -205,7 +206,11 @@ internal static class TraumaWorld
                     for(int i=0;i<tris.Length;i+=3)
                     {
                         int a=tris[i],b=tris[i+1],c=tris[i+2];
-                        if(labels[a]!=flag || labels[b]!=flag || labels[c]!=flag) continue;
+                        if(labels[a]!=flag || labels[b]!=flag || labels[c]!=flag)
+                        {
+                            cuts[a]=cuts[b]=cuts[c]=true;
+                            continue;
+                        }
                         kept.Add(a);kept.Add(b);kept.Add(c);
                         used[a]=used[b]=used[c]=true;
                     }
@@ -213,7 +218,7 @@ internal static class TraumaWorld
                     total+=kept.Count;
                 }
                 if(total<36){Object.Destroy(mesh);return false;}
-                layout=new Layout{surfaces=faces,selected=used,seams=new SuitEdges(vertices,faces)};
+                layout=new Layout{surfaces=faces,selected=used,seams=new SuitEdges(vertices,faces,cuts)};
                 if(cache) layouts[key]=layout;
             }
             var selected=layout.selected;
@@ -227,15 +232,12 @@ internal static class TraumaWorld
             var centre=sum/count;
             for(int sub=0;sub<layout.surfaces.Length;sub++) mesh.SetTriangles(layout.surfaces[sub],sub,false);
             for(int i=0;i<vertices.Length;i++) vertices[i]=selected[i]?vertices[i]-centre:Vector3.zero;
-            seams.Close(vertices);
             mesh.vertices=vertices;
             var mats=new List<Material>(skin.sharedMaterials);
             if(seams.Count>0)
             {
-                var cap=seams.Faces;
                 int sub=mesh.subMeshCount;
                 mesh.subMeshCount=sub+1;
-                mesh.SetTriangles(cap,sub);
                 while(mats.Count>sub)mats.RemoveAt(mats.Count-1);
                 while(mats.Count<sub)mats.Add(skin.sharedMaterial);
                 mats.Add(BloodArt.Cap() ?? skin.sharedMaterial);
@@ -258,7 +260,7 @@ internal static class TraumaWorld
                 mesh.RecalculateBounds();
                 model.transform.rotation=root.rotation;
             }
-            if(seams.Count>0) new CapSurface().Apply(mesh,seams.Faces,mesh.subMeshCount-1);
+            if(seams.Count>0) new CapSurface().Apply(mesh,seams,mesh.subMeshCount-1);
             model.transform.position=centre;
             (model.GetComponent<MeshFilter>()??model.AddComponent<MeshFilter>()).sharedMesh=mesh;
             (model.GetComponent<MeshRenderer>()??model.AddComponent<MeshRenderer>()).sharedMaterials=mats.ToArray();

@@ -67,6 +67,22 @@ internal static partial class Visor
                     rng.Next(2,10),k%5==0?2:0,0);
             }
         }
+        // A height gradient across the alpha edge bends light around each bead.
+        relief=new Texture2D(w,h,TextureFormat.RGBA32,false,true){wrapMode=TextureWrapMode.Clamp};
+        var normals=new Color32[pixels.Length];
+        for(int k=0;k<pixels.Length;k++)
+        {
+            if(pixels[k].a==0 || k<w || k>=pixels.Length-w || k%w==0 || k%w==w-1)
+            {
+                normals[k]=new Color32(128,128,255,255);
+                continue;
+            }
+            float dx=(pixels[k-1].a-pixels[k+1].a)/255f;
+            float dy=(pixels[k-w].a-pixels[k+w].a)/255f;
+            var normal=new Vector3(dx,dy,1).normalized;
+            normals[k]=new Color(.5f+.5f*normal.x,.5f+.5f*normal.y,.5f+.5f*normal.z,1);
+        }
+        relief.SetPixels32(normals);relief.Apply(false,true);
         tex.SetPixels32(pixels);tex.Apply(false,true);return tex;
     }
     static Transform? wrist;
@@ -107,24 +123,124 @@ internal static partial class Visor
         }
         tex.SetPixels32(pixels);tex.Apply(false,true);return tex;
     }
+    // The visor is an inertial follower of localVisorTargetPoint. Store the
+    // eye pose in that frame and submit a curved surface for this camera only.
+    static Transform? glassAnchor;
+    static Mesh? film;
+    static Material? liquid;
+    static Texture2D? relief;
+    const int Columns=32,Rows=18;
+    static readonly Vector3[] positions=new Vector3[(Columns+1)*(Rows+1)];
+    static readonly Vector2[] coords=new Vector2[positions.Length];
+    static float lastLeft,lastRight;
+
+    static void Curve(float left,float right)
+    {
+        if(film!=null && lastLeft==left && lastRight==right) return;
+        lastLeft=left;lastRight=right;
+        for(int j=0;j<=Rows;j++)
+        for(int i=0;i<=Columns;i++)
+        {
+            float u=Mathf.Lerp(left,right,(float)i/Columns),v=(float)j/Rows;
+            int k=j*(Columns+1)+i;
+            float x=2*u-1,y=2*v-1;
+            float z=1-.14f*x*x-.05f*y*y;
+            coords[k]=new Vector2(u,v);
+            positions[k]=new Vector3(x*z,y*z,z);
+        }
+        if(film==null)
+        {
+            film=new Mesh{name="LT inner visor"};
+            film.MarkDynamic();
+            var indices=new int[Columns*Rows*6];
+            int t=0;
+            for(int j=0;j<Rows;j++)
+            for(int i=0;i<Columns;i++)
+            {
+                int a=j*(Columns+1)+i,b=a+Columns+1;
+                indices[t++]=a;indices[t++]=b;indices[t++]=a+1;
+                indices[t++]=a+1;indices[t++]=b;indices[t++]=b+1;
+            }
+            film.vertices=positions;
+            film.triangles=indices;
+        }
+        else film.vertices=positions;
+        film.uv=coords;
+        film.RecalculateNormals();
+        film.RecalculateTangents();
+        film.RecalculateBounds();
+    }
+
+    static void PrepareGlass()
+    {
+        var shader=Shader.Find("HDRP/Lit");
+        if(shader==null || !shader.isSupported) return;
+        spatter=Spatter();
+        liquid=new Material(shader){name="LT visor droplets",renderQueue=3050};
+        liquid.SetFloat("_SurfaceType",1);
+        liquid.SetFloat("_BlendMode",0);
+        liquid.SetFloat("_TransparentSortPriority",50);
+        liquid.SetFloat("_TransparentZWrite",0);
+        liquid.SetFloat("_EnableFogOnTransparent",0);
+        liquid.SetFloat("_AlphaCutoffEnable",1);
+        liquid.SetFloat("_AlphaCutoff",.012f);
+        liquid.SetFloat("_Smoothness",.72f);
+        liquid.SetFloat("_Metallic",0);
+        liquid.SetFloat("_RefractionModel",3); // HDRP thin glass
+        liquid.SetFloat("_Ior",1.34f);
+        liquid.SetFloat("_Thickness",.002f);
+        liquid.SetFloat("_ATDistance",.018f);
+        liquid.SetColor("_TransmittanceColor",new Color(.83f,.55f,.52f));
+        liquid.SetTexture("_BaseColorMap",spatter);
+        liquid.SetTexture("_NormalMap",relief);
+        UnityEngine.Rendering.HighDefinition.HDMaterial.ValidateMaterial(liquid);
+    }
+
+    internal static void DrawBlood(PlayerControllerB p,TraumaState body)
+    {
+        var trail=Plugin.Instance?.trails;
+        var cam=p.gameplayCamera;
+        var visor=p.localVisor;
+        if(!p.IsOwner || p.isPlayerDead || Native.Third || cam==null || visor==null ||
+            trail==null || trail.glass*trail.scale<=.01f || trail.wiping>=1) return;
+        if(liquid==null) PrepareGlass();
+        if(liquid==null) return;
+        if(glassAnchor==null || glassAnchor.parent!=visor)
+        {
+            if(glassAnchor!=null) Object.Destroy(glassAnchor.gameObject);
+            glassAnchor=new GameObject("LT visor blood").transform;
+            glassAnchor.SetParent(visor,false);
+            glassAnchor.SetPositionAndRotation(cam.transform.position,cam.transform.rotation);
+        }
+        var target=p.localVisorTargetPoint;
+        if(target!=null && target!=visor)
+        {
+            var relative=visor.rotation*Quaternion.Inverse(target.rotation);
+            var eye=cam.transform.position;
+            var lag=visor.position+relative*(eye-target.position)-eye;
+            // Keep the curved surface clear of the near plane during teleports.
+            glassAnchor.SetPositionAndRotation(eye+Vector3.ClampMagnitude(lag,.025f),
+                Quaternion.RotateTowards(cam.transform.rotation,relative*cam.transform.rotation,7));
+        }
+        bool leftHand=(body.State()&Report.LostRightArm)!=0 || p.isHoldingObject;
+        Curve(leftHand?trail.wiping:0,leftHand?1:1-trail.wiping);
+        float depth=Mathf.Max(.165f,(cam.nearClipPlane+.035f)/.66f);
+        float height=depth*Mathf.Tan(cam.fieldOfView*Mathf.Deg2Rad*.5f)*1.07f;
+        var matrix=Matrix4x4.TRS(glassAnchor.position,glassAnchor.rotation,
+            new Vector3(height*cam.aspect,height,depth));
+        int layer=0;
+        while(layer<32 && (cam.cullingMask&(1<<layer))==0) layer++;
+        if(layer>=32) return;
+        liquid.SetColor("_BaseColor",new Color(1,1,1,trail.glass*trail.scale));
+        Graphics.DrawMesh(film,matrix,liquid,layer,cam,0,null,UnityEngine.Rendering.ShadowCastingMode.Off,false);
+    }
+
     internal static void Glass(TraumaState b)
     {
         var old=GUI.color;
         var rect=new Rect(0,0,Screen.width,Screen.height);
         try
         {
-            var trail=Plugin.Instance?.trails;
-            if(trail!=null && trail.glass*trail.scale>.01f)
-            {
-                if(spatter==null) spatter=Spatter();
-                GUI.color=new Color(1,1,1,trail.glass*trail.scale);
-                float left=trail.wiping;
-                if((b.State()&Report.LostRightArm)==0 && GameNetworkManager.Instance.localPlayerController?.isHoldingObject!=true)
-                    left=0;
-                float width=1-trail.wiping;
-                GUI.DrawTextureWithTexCoords(new Rect(left*Screen.width,0,width*Screen.width,Screen.height),
-                    spatter,new Rect(left,0,width,1));
-            }
             if(b.Life.Fog>.015f)
             {
                 if(mist==null) mist=Overlay(false);
@@ -190,6 +306,10 @@ internal static partial class Visor
     {
         Hide();
         EndMenu();
+        if(glassAnchor!=null) Object.Destroy(glassAnchor.gameObject);
+        if(film!=null) Object.Destroy(film);
+        if(liquid!=null) Object.Destroy(liquid);
+        if(relief!=null) Object.Destroy(relief);
         if(spatter!=null) Object.Destroy(spatter);
         if(mist!=null) Object.Destroy(mist);
         if(scratches!=null) Object.Destroy(scratches);

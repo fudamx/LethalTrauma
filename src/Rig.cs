@@ -48,6 +48,47 @@ internal sealed partial class Rig
             rotation=(bind[parent]*bind[child].inverse).rotation;
             return true;
         }
+        // On the generic suit there may be no individual finger bones.
+        // Measure the wide axis of the glove in wrist bind space, independent
+        // of the current forearm twist or the orientation of the first frame.
+        internal bool Glove(Transform hand,ref Vector3 fingers,ref Vector3 inward)
+        {
+            int k=System.Array.IndexOf(bones,hand);
+            if(k<0 || k>=bind.Length || weights.Length!=rest.Length) return false;
+            Vector3 sum=Vector3.zero;
+            int count=0;
+            for(int j=0;j<weights.Length;j++)
+            {
+                if(weights[j].boneIndex0!=k) continue;
+                sum+=bind[k].MultiplyPoint3x4(rest[j]);
+                count++;
+            }
+            if(count<6 || sum.sqrMagnitude<1e-6f) return false;
+            var axis=fingers.sqrMagnitude>1e-6f?fingers.normalized:sum.normalized;
+            var u=Vector3.Cross(axis,Mathf.Abs(axis.y)<.9f?Vector3.up:Vector3.forward).normalized;
+            var v=Vector3.Cross(axis,u);
+            float xx=0,xy=0,yy=0;
+            for(int j=0;j<weights.Length;j++)
+            {
+                if(weights[j].boneIndex0!=k) continue;
+                var point=bind[k].MultiplyPoint3x4(rest[j]);
+                float x=Vector3.Dot(point,u),y=Vector3.Dot(point,v);
+                xx+=x*x;xy+=x*y;yy+=y*y;
+            }
+            float angle=.5f*Mathf.Atan2(2*xy,xx-yy);
+            var width=u*Mathf.Cos(angle)+v*Mathf.Sin(angle);
+            // The thumb protrudes from the inner edge of the glove.
+            float lo=0,hi=0;
+            for(int j=0;j<weights.Length;j++)
+            {
+                if(weights[j].boneIndex0!=k) continue;
+                float x=Vector3.Dot(width,bind[k].MultiplyPoint3x4(rest[j]));
+                lo=Mathf.Min(lo,x);hi=Mathf.Max(hi,x);
+            }
+            if(fingers.sqrMagnitude<1e-6f) fingers=axis;
+            inward=(inward.sqrMagnitude>1e-6f?Vector3.Dot(width,inward)<0:hi < -lo)?-width:width;
+            return true;
+        }
         Vector3 Point(int i,float w,Vector3 v)
         {
             if(w<=0 || (uint)i>=(uint)matrices.Length) return Vector3.zero;
@@ -236,9 +277,7 @@ internal sealed partial class Rig
         internal readonly bool[] Torso;
         readonly int[][] triangles;
         readonly SuitEdges seams;
-        readonly List<Vector3> positions=new();
         readonly CapSurface capSurface=new();
-        readonly int[] cap;
 
         readonly MeshRenderer? proxy;
         bool suppressed;
@@ -286,6 +325,7 @@ internal sealed partial class Rig
                 Debug.LogWarning($"[LT model] {skin.name} rejected mask {hiddenCount}/{removed.Length}, keeping suit");
                 System.Array.Clear(removed,0,removed.Length);
             }
+            var cuts=new bool[verts.Length];
             triangles=new int[Cut.subMeshCount][];
             for(int i=0;i<triangles.Length;i++)
             {
@@ -296,6 +336,7 @@ internal sealed partial class Rig
                     int a=src[j],b=src[j+1],c=src[j+2];
                     if(removed[a] || removed[b] || removed[c])
                     {
+                        cuts[a]=cuts[b]=cuts[c]=true;
                         continue;
                     }
                     kept.Add(a);kept.Add(b);kept.Add(c);
@@ -303,8 +344,7 @@ internal sealed partial class Rig
                 triangles[i]=kept.ToArray();
                 Cut.SetTriangles(triangles[i],i,false);
             }
-            seams=new SuitEdges(verts,triangles);
-            cap=seams.Faces;
+            seams=new SuitEdges(verts,triangles,cuts);
             Debug.Log($"[LT model] {skin.name} mesh={Mesh.name} vertices={verts.Length} hidden={System.Array.FindAll(removed,x=>x).Length} state={state} readable={Mesh.isReadable}");
             {
                 var obj=new GameObject("LT clipped suit");
@@ -325,7 +365,7 @@ internal sealed partial class Rig
                 if(previousSuit.Count>0 && System.Linq.Enumerable.SequenceEqual(currentSuit,previousSuit)) return;
                 previousSuit.Clear();previousSuit.AddRange(currentSuit);
                 var mats=new List<Material>(currentSuit);
-                if(cap.Length>0)
+                if(seams.Count>0)
                 {
                     while(mats.Count>triangles.Length) mats.RemoveAt(mats.Count-1);
                     while(mats.Count<triangles.Length) mats.Add(skin.sharedMaterial);
@@ -354,13 +394,10 @@ internal sealed partial class Rig
             }
             if(Cut.subMeshCount!=triangles.Length) Cut.subMeshCount=triangles.Length;
             Rig.Bake(skin,Cut,State&Report.LostArms);
-            if(cap.Length>0)
+            if(seams.Count>0)
             {
-                Cut.GetVertices(positions);
-                seams.Close(positions);
-                Cut.SetVertices(positions);
                 Cut.subMeshCount=triangles.Length+1;
-                capSurface.Apply(Cut,cap,triangles.Length);
+                capSurface.Apply(Cut,seams,triangles.Length);
             }
             for(int i=0;i<triangles.Length;i++) Cut.SetTriangles(triangles[i],i,false);
             Cut.RecalculateBounds();
@@ -534,11 +571,13 @@ internal sealed partial class Rig
     private sealed class Stride
     {
         internal Vector3 last;
-        internal float phase,weight;
+        internal float phase,weight,coast;
+        internal CrawlPattern pattern;
+        internal readonly CrawlMotor remote=new();
         internal int frame;
     }
     private readonly Dictionary<PlayerControllerB,Stride> strides=new();
-    private Stride Advance(PlayerControllerB p)
+    private Stride Advance(PlayerControllerB p,Report lost)
     {
         if(!strides.TryGetValue(p,out var cycle)) strides[p]=cycle=new Stride();
         var pos=p.transform.localPosition;
@@ -548,14 +587,30 @@ internal sealed partial class Rig
         float distance=cycle.frame==Time.frameCount-1 && delta.magnitude<.8f?delta.magnitude:0f;
         cycle.frame=Time.frameCount;
         cycle.last=pos;
-        cycle.phase=(cycle.phase+Mathf.Min(distance*6.8f,dt*8f))%(Mathf.PI*2);
-        cycle.weight=Mathf.MoveTowards(cycle.weight,Mathf.Clamp01(distance/(dt*.48f)),dt*6f);
+        cycle.pattern=new CrawlPattern(lost);
+        if(cycle.pattern.Style==CrawlStyle.Prone)
+        {
+            cycle.phase=(cycle.phase+Mathf.Min(distance*6.8f,dt*8f))%(Mathf.PI*2);
+            cycle.weight=Mathf.MoveTowards(cycle.weight,Mathf.Clamp01(distance/(dt*.48f)),dt*6f);
+            return cycle;
+        }
+        var motor=Plugin.StateFor(p)?.Motor;
+        if(motor==null)
+        {
+            // Remote packets contain displacement but no input. Bridge the
+            // quiet half of the stroke instead of freezing at every pause.
+            cycle.coast=distance>.0003f?.52f/cycle.pattern.Frequency:cycle.coast-dt;
+            motor=cycle.remote;
+            motor.Step(lost,Time.frameCount,dt,cycle.coast>0);
+        }
+        cycle.phase=motor.Phase;
+        cycle.weight=motor.Weight;
         return cycle;
     }
     readonly Dictionary<Transform,Quaternion> palms=new();
     // Map the knuckles and thumb to a local frame once per hand. The thumb
     // points inward on a planted hand, so the cross product changes sides.
-    static Quaternion PalmFrame(Transform hand,Transform fore,bool left)
+    static Quaternion PalmFrame(Transform hand,Transform fore,bool left,Pose? pose)
     {
         Vector3 fingers=Vector3.zero,thumb=Vector3.zero,index=Vector3.zero,little=Vector3.zero;
         foreach(Transform child in hand)
@@ -571,15 +626,18 @@ internal sealed partial class Rig
                 if(key.Contains("pinky") || key.Contains("little")) little=point;
             }
         }
+        var inward=index.sqrMagnitude>0 && little.sqrMagnitude>0?index-little:thumb;
+        // A curled thumb alone is not a reliable palm plane. Prefer the
+        // glove width unless both outer knuckles are available.
+        if(index.sqrMagnitude<1e-6f || little.sqrMagnitude<1e-6f ||
+            Vector3.Cross(fingers,inward).sqrMagnitude<1e-10f)
+            pose?.Glove(hand,ref fingers,ref inward);
         if(fingers.sqrMagnitude<1e-6f)
             fingers=hand.InverseTransformDirection(hand.position-fore.position);
-        var inward=index.sqrMagnitude>0 && little.sqrMagnitude>0?index-little:thumb;
+        // Blender metarig uses local Y along the fingers and X across the palm.
+        if(Vector3.Cross(fingers.normalized,inward.normalized).sqrMagnitude<.001f)
+            inward=(Mathf.Abs(fingers.normalized.x)<.9f?Vector3.right:Vector3.forward)*(left?1:-1);
         var back=Vector3.Cross(fingers,inward)*(left?1:-1);
-        // Fingerless rigs use the opposite face of the uncorrected wrist.
-        if(back.sqrMagnitude<1e-10f)
-            back=hand.InverseTransformDirection(Vector3.down);
-        if(Vector3.Cross(fingers.normalized,back.normalized).sqrMagnitude<.001f)
-            back=Mathf.Abs(fingers.normalized.y)<.9f?Vector3.up:Vector3.forward;
         return Quaternion.LookRotation(fingers,back);
     }
     private void CrawlArms(PlayerControllerB p, Report lost, Stride cycle)
@@ -597,15 +655,18 @@ internal sealed partial class Rig
             float side = i==0 ? -1 : 1;
             var forward = p.transform.forward;
             var outward = p.transform.right*side;
-            // Alternate a planted pull with a raised recovery. Solve both links at their real lengths.
-            float stroke=Mathf.Sin(cycle.phase)*side*speed;
-            float lift=Mathf.Max(0,Mathf.Cos(cycle.phase)*side)*speed;
+            float phase=cycle.pattern.HandPhase(cycle.phase,i==0);
+            float stroke=Mathf.Cos(phase)*speed;
+            float lift=Mathf.Max(0,-Mathf.Sin(phase))*speed;
             float upper=Vector3.Distance(fore.position,arm.position);
             float lower=Vector3.Distance(hand.position,fore.position);
             if(upper<.01f || lower<.01f) continue;
             // Reach in front of the shoulder, then pull the body over a bent elbow.
             float length=upper+lower;
-            var target=arm.position+forward*length*(.70f+.21f*stroke)+outward*.055f;
+            bool solo=cycle.pattern.Arm!=0;
+            float lateral=solo?-.035f-.095f*stroke:.055f;
+            float reachDistance=cycle.pattern.Style==CrawlStyle.SameSide?.31f:solo?.28f:.235f;
+            var target=arm.position+forward*length*(.65f+reachDistance*stroke)+outward*lateral;
             float floor=p.transform.position.y;
             var normal=Vector3.up;
             if(SolidSurface.Cast(target+Vector3.up*.45f,Vector3.down,out var contact,1.15f) &&
@@ -658,7 +719,7 @@ internal sealed partial class Rig
                 if(posesBySkin.TryGetValue(p.thisPlayerModel,out var pose) && pose.Rest(hand,out var rest))
                     hand.localRotation=rest;
                 if(!palms.TryGetValue(hand,out var local))
-                    palms[hand]=local=PalmFrame(hand,fore,i==0);
+                    palms[hand]=local=PalmFrame(hand,fore,i==0,pose);
                 var alongFloor=Vector3.ProjectOnPlane(forward,normal).normalized;
                 // Distribute pronation along the forearm without moving the wrist.
                 var axis=(hand.position-fore.position).normalized;
@@ -831,7 +892,7 @@ internal sealed partial class Rig
             // interpolated rotation feeds back into each child's target.
             var root=links[0].bone;
             rig.Save(root);
-            if(crawling) rig.CrawlPose(p,root,State,rig.Advance(p));
+            if(crawling) rig.CrawlPose(p,root,State,rig.Advance(p,State));
             var destination=root.position;
             for(int i=0;i<links.Count;i++)
                 if(links[i].bone!=null) targets[i]=links[i].bone.rotation;
@@ -1044,7 +1105,9 @@ internal sealed partial class Rig
             && !Native.Third && p.localVisorTargetPoint!=null)
         {
             Save(glass);
-            glass.SetPositionAndRotation(p.localVisorTargetPoint.position,p.localVisorTargetPoint.rotation);
+            // Translate the helmet with the eyes without cancelling its
+            // existing lag and angular motion relative to the camera.
+            glass.position+=delta;
         }
     }
 
@@ -1240,8 +1303,55 @@ internal sealed partial class Rig
 
     void CrawlPose(PlayerControllerB p,Transform root,Report lost,Stride cycle)
     {
-        float sway=Mathf.Sin(cycle.phase)*cycle.weight;
-        Prone(p,root,sway,Mathf.Sin(cycle.phase*2)*.018f*cycle.weight,TraumaState.Roll(lost));
+        var gait=cycle.pattern;
+        float wave=Mathf.Sin(cycle.phase)*cycle.weight;
+        float gather=Mathf.Cos(cycle.phase)*cycle.weight;
+        float push=Mathf.Max(0,wave);
+        // Positive rotation around forward lowers the left hip.
+        float roll=-TraumaState.Roll(lost),yaw=0,arch=0,slide=0,sway=wave;
+        switch(gait.Style)
+        {
+            case CrawlStyle.Tripod:
+                roll+=gait.Leg*10*push;sway=-gait.Leg*wave;
+                break;
+            case CrawlStyle.Paired:
+                sway=0;slide=.045f*gather;arch=6*gather;
+                break;
+            case CrawlStyle.Single:
+                yaw=-gait.Arm*15*gather;roll=gait.Arm*(9+10*push);
+                sway=-gait.Arm*wave;slide=.036f*gather;
+                break;
+            case CrawlStyle.SameSide:
+                roll=-gait.Leg*(9+12*push);yaw=-gait.Arm*12*gather;
+                sway=gait.Arm*wave;slide=.042f*gather;
+                break;
+            case CrawlStyle.Diagonal:
+                yaw=-gait.Arm*21*gather;roll+=gait.Leg*8*push;sway=gait.Arm*wave;
+                break;
+            case CrawlStyle.LegPush:
+                sway=-gait.Leg*wave;arch=15*(gather+cycle.weight)*.5f;
+                roll+=gait.Leg*8*push;slide=.045f*gather;
+                break;
+            case CrawlStyle.Spine:
+                arch=17*gather;roll=12*wave;slide=.063f*gather;
+                break;
+        }
+        Prone(p,root,sway,Mathf.Sin(cycle.phase*2)*.018f*cycle.weight,roll);
+        root.position+=p.transform.forward*slide;
+        var waist=root.Find("spine.001");
+        var chest=waist==null?null:waist.Find("spine.002");
+        if(waist!=null && (yaw!=0 || arch!=0))
+        {
+            Save(waist);
+            waist.rotation=Quaternion.AngleAxis(yaw,p.transform.up)*
+                Quaternion.AngleAxis(-arch,p.transform.right)*waist.rotation;
+            if(chest!=null)
+            {
+                Save(chest);
+                float bend=gait.Style==CrawlStyle.Spine?arch*1.6f-8*wave:arch*.35f;
+                chest.rotation=Quaternion.AngleAxis(bend,p.transform.right)*chest.rotation;
+            }
+        }
         LockMissing(p,root,lost);
         Ground(p,root);
         TrailLeg(p,root,lost,cycle);
@@ -1286,16 +1396,22 @@ internal sealed partial class Rig
                 if(pose.Rest(part,out var rotation)) {Save(part);part.localRotation=rotation;} }
             ResetPart(thigh); ResetPart(knee); ResetPart(foot);
         }
-        float phase=cycle.phase+(left?0:Mathf.PI);
-        float draw=(1+Mathf.Sin(phase))*.5f*cycle.weight;
-        float lift=Mathf.Max(0,Mathf.Cos(phase))*cycle.weight;
+        var gait=cycle.pattern;
+        float phase=cycle.phase+(gait.Style==CrawlStyle.Prone && !left?Mathf.PI:0);
+        float draw=(1+Mathf.Cos(phase))*.5f*cycle.weight;
+        float lift=Mathf.Max(0,-Mathf.Sin(phase))*cycle.weight;
+        float flex=gait.Style switch
+        {
+            CrawlStyle.LegPush=>.43f,CrawlStyle.SameSide=>.36f,
+            CrawlStyle.Diagonal=>.31f,CrawlStyle.Tripod=>.26f,_=>.10f
+        };
         float length=Vector3.Distance(thigh.position,knee.position)+Vector3.Distance(knee.position,foot.position);
-        var target=thigh.position+back*(length*(.963f-.065f*draw))+lateral*(.095f+.045f*draw);
+        var target=thigh.position+back*(length*(.963f-flex*draw))+lateral*(.095f+.13f*draw);
         float floor=p.transform.position.y;
         if(Physics.Raycast(target+Vector3.up*.45f,Vector3.down,out var hit,1.25f,
             StartOfRound.Instance.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore)
             && hit.normal.y>.55f) floor=hit.point.y;
-        target.y=floor+.115f+.018f*lift;
+        target.y=floor+.10f+.058f*lift;
         Reach(thigh,knee,foot,target,lateral+Vector3.up*.035f);
         float correction=target.y-foot.position.y;
         if(SolidSurface.Cast(knee.position+Vector3.up*.45f,Vector3.down,out var support,1.05f)
@@ -1490,7 +1606,7 @@ internal sealed partial class Rig
                     Save(bone);
                     var axis = carrier != null ? carrier.transform : p.transform;
                     var pivot = p.transform.position + Vector3.up*.97f;
-                    var cycle=crawl && !head && carrier==null?Advance(p):null;
+                    var cycle=crawl && !head && carrier==null?Advance(p,lost):null;
                     if(cycle!=null)
                     {
                         int start=poses.Count-1;

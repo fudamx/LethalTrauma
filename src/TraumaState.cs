@@ -183,9 +183,10 @@ internal sealed partial class TraumaState
     private bool Fixed(Limb a, Limb b) => this[a] == Condition.Splinted || this[b] == Condition.Splinted;
 
     public float Speed=>BaseSpeed*GaitScale*((Regional&Report.Pelvis)!=0 && !Crawling?.52f:1f)*(1-.35f*Math.Max(0,Shock-.25f)-.2f*Life.Recovery);
+    internal readonly CrawlMotor Motor=new();
     private float CrawlSpeed()
     {
-        if(LostLegs+LostArms==4) return 0;
+        if(LostLegs+LostArms==4) return .026f;
         float SupportOf(Limb side)=>this[side] switch
         {
             Condition.Missing=>0, Condition.Broken=>.35f, Condition.Splinted=>.75f, _=>1
@@ -223,6 +224,7 @@ internal sealed partial class TraumaState
 
     public void Reset()
     {
+        Motor.Reset();
         Array.Clear(limbs, 0, limbs.Length);
         Prone=false;
         Spring = false;

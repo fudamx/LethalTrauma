@@ -91,15 +91,39 @@ internal static class MovementHook
     private static float Walk(float original, PlayerControllerB player)
     {
         var b = Plugin.StateFor(player);
+        if(b==null) return original;
+        float speed=original*b.Speed*(1-.32f*b.Life.HeadTilt);
+        if(!b.Crawling) return speed;
         // Vanilla divides crouching speed by 1.5 after this read.
-        return b == null ? original : original * b.Speed * (1-.32f*b.Life.HeadTilt) * (b.Crawling && player.isCrouching ? 1.5f : 1f);
+        if(b.LostLegs!=0 && !Special(player))
+        {
+            Step(player,b);
+            speed*=b.Motor.Drive;
+        }
+        return speed*(player.isCrouching?1.5f:1f);
+    }
+
+    static bool Special(PlayerControllerB p)=>p.isClimbingLadder || p.inVehicleAnimation || p.inSpecialInteractAnimation;
+
+    static void Step(PlayerControllerB p,TraumaState b)
+    {
+        var input=p.moveInputVector;
+        bool moving=!p.disableMoveInput && !b.Immobile && !Plugin.GridOpen(p) &&
+            input.x*input.x+input.y*input.y>.0001f;
+        b.Motor.Step(b.State(),Time.frameCount,Time.deltaTime,moving);
     }
 
     private static void Balance(PlayerControllerB player)
     {
         var b=Plugin.StateFor(player);
-        if(b==null || b.Immobile || b.Crawling || b.Occupied || player.isClimbingLadder ||
-            player.inVehicleAnimation || player.inSpecialInteractAnimation) return;
+        if(b==null || b.Immobile || Special(player)) return;
+        if(b.LostLegs!=0)
+        {
+            Step(player,b);
+            new CrawlPattern(b.State()).Steer(ref player.moveInputVector.x,ref player.moveInputVector.y,b.Motor.Drive);
+            return;
+        }
+        if(b.Crawling || b.Occupied) return;
         MotionRules.Stagger(ref player.moveInputVector.x,ref player.moveInputVector.y,b.Life.HeadTilt);
     }
 

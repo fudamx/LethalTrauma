@@ -65,7 +65,7 @@ namespace UnityEngine
     public static class Cursor { public static bool visible; public static CursorLockMode lockState; }
     public struct Vector2 { public float x, y; }
     public struct Vector3 { public float x, y, z; public static Vector3 zero => default; }
-    public static class Time { public static float time, deltaTime; }
+    public static class Time { public static float time, deltaTime; public static int frameCount; }
     public class Component { public GameObject gameObject=new(); }
     public class CanvasGroup:Component { public float alpha=1; public bool blocksRaycasts=true; }
     public class GameObject
@@ -276,7 +276,9 @@ namespace GameNetcodeStuff
         public UnityEngine.InputSystem.InputAction sprintInput=new();
         public float rawSprint;
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public void Update() { rawSprint=sprintInput.FindAction("Sprint",false).ReadValue<float>(); totalWeight = carryWeight; velocity = movementSpeed * (isSprinting ? sprintMultiplier : 1f) / (isCrouching ? 1.5f : 1f); }
+        public Vector2 ReadMove(string name)=>moveInputVector;
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public void Update() { moveInputVector=ReadMove("Move"); rawSprint=sprintInput.FindAction("Sprint",false).ReadValue<float>(); totalWeight = carryWeight; velocity = movementSpeed * (isSprinting ? sprintMultiplier : 1f) / (isCrouching ? 1.5f : 1f); }
     }
 }
 
@@ -332,6 +334,7 @@ namespace LethalTrauma
         public static bool Visible=>false;
         public static void Hide(){}
         public static void Close(){}
+        public static void DrawBlood(PlayerControllerB p,TraumaState body){}
         public static void Glass(TraumaState body){}
         public static void Show(TraumaState b,string m,string a,string v){}
         public static bool Submerged(PlayerControllerB p)=>p.isUnderwater;
