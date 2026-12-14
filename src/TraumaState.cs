@@ -108,6 +108,7 @@ internal sealed class TraumaState
     public int Legs => Hurt(Limb.LeftLeg) + Hurt(Limb.RightLeg);
     public int Arms => Hurt(Limb.LeftArm) + Hurt(Limb.RightArm);
     public bool Injured => Bleeding != 0 || Legs != 0 || Arms != 0;
+    internal Rescue Transport;
     public bool Carried, Carrying, HoldingPart;
     public bool Spring;
     public bool Terminal => this[Limb.Head] == Condition.Missing;
@@ -168,7 +169,7 @@ internal sealed class TraumaState
         {
             if (Immobile) return 0f;
             if (Crawling) return (LostLegs == 2 ? .11f : .18f) * (LostArms == 2 ? .4f : LostArms == 1 ? .75f : 1f);
-            if (Carrying) return .58f;
+            if (Carrying) return Transport==Rescue.Stretcher?.78f:Transport==Rescue.Drag?.39f:.58f;
             bool supported = Fixed(Limb.LeftLeg, Limb.RightLeg);
             if (Legs == 2 && !NeedsSplint(Limb.LeftLeg, Limb.RightLeg)) return 0.55f;
             if (Legs == 2) return supported ? 0.35f : 0.18f;
@@ -191,6 +192,7 @@ internal sealed class TraumaState
         Array.Clear(limbs, 0, limbs.Length);
         Spring = false;
         HeadTime = 0;
+        Transport=Rescue.None;
         Carrying = Carried = HoldingPart = false;
         Heal();
         Equip(null);

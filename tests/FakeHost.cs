@@ -192,6 +192,7 @@ namespace GameNetcodeStuff
 {
     public class PlayerControllerB
     {
+        public float fallValue;
         public ulong actualClientId;
         public string playerUsername = "SomePlayer";
         public Vector2 moveInputVector;
@@ -377,7 +378,8 @@ namespace LethalTrauma
         public static void Clear() { aimed = last = 0; holder=Cases.NoId; }
         public static void Animate(PlayerControllerB? p,TraumaState body) {}
         public static int AimedPart(PlayerControllerB p) => aimed;
-        public static bool Follow(PlayerControllerB p,ulong carrier) => together;
+        public static void HideStretcher(ulong id){}
+        public static bool Follow(PlayerControllerB p,ulong carrier,Rescue mode,ulong second) => together;
         public static bool CanMove(ulong id) => true;
         public static bool Together(ulong a, ulong b) => together;
         public static Vector3 Landing(ulong owner, Limb part) => default;

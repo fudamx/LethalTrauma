@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.22.0")]
+[BepInPlugin(Id, "Lethal Trauma", "0.23.0")]
 public sealed class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -97,7 +97,7 @@ public sealed class Plugin : BaseUnityPlugin
             Instance = this;
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.22.0 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.23.0 loaded.");
         }
         catch (Exception ex)
         {
@@ -339,6 +339,7 @@ public sealed class Plugin : BaseUnityPlugin
             BindPlayer(null);
         }
         var p = ActivePlayer();
+        field?.Transition(round.shipHasLanded,round.shipIsLeaving);
         if (round.shipIsLeaving)
         {
             grid.Close();
@@ -387,7 +388,8 @@ public sealed class Plugin : BaseUnityPlugin
         if (p.isPlayerDead) { BindPlayer(null); field.Publish(Report.None); return; }
         effects.Sound(p, life.Down);
         field.Publish(Body.State(p.isInHangarShipRoom && !p.isInsideFactory));
-        if (Body.Carried && field.Passenger(field.Id,out var carrier) && !TraumaWorld.Follow(p,carrier))
+        if(Body.Carrying && p.fallValue < -8f) field.PutDown();
+        if (Body.Carried && field.Passenger(field.Id,out var carrier) && !TraumaWorld.Follow(p,carrier,field.Mode(field.Id),field.Partner(carrier)))
             field.PutDown();
         showHud = !busy && !life.Down;
         showPanel = showHud && KeyDown(keys, statusKey.Value, true);
@@ -396,7 +398,7 @@ public sealed class Plugin : BaseUnityPlugin
             grid.Close();
             Body.Cancel();
             releaseToContinue = true;
-            prompt = "[" + liftKey.Value + "]  " + (Body.Carried ? "Get down" : Body.Carrying ? "Lower teammate" : "Drop item");
+            prompt = "[" + liftKey.Value + "]  " + (Body.Carried ? "Get down" : Body.Carrying ? Body.Transport+" / Release" : "Drop item");
             if (showHud && KeyDown(keys, liftKey.Value)) field.PutDown();
             return;
         }
@@ -634,8 +636,8 @@ public sealed class Plugin : BaseUnityPlugin
         if (!p.isHoldingObject && Body.Capacity > 0)
         {
             if (TraumaWorld.AimedPart(p) > 0) prompt = "[E] Grab limb";
-            else if (target != null && (report & (Report.Loss | Report.Down)) != 0 && (report & Report.Head) == 0)
-                prompt = "["+liftKey.Value+"] Carry / " + target.playerUsername + (offer != Care.None ? "   ["+otherKey.Value+"] Treat" : "");
+            else if (target != null && (report & (Report.Loss | Report.Down | Report.Leg)) != 0 && (report & Report.Head) == 0)
+                prompt = "["+liftKey.Value+"] "+(link.Passenger(target.actualClientId,out _)?"Join stretcher":FieldSession.Select(report,p.isCrouching).ToString())+" / " + target.playerUsername + (offer != Care.None ? "   ["+otherKey.Value+"] Treat" : "");
         }
         if (!hold || releaseToContinue) { Body.Cancel(); return; }
         var motion = p.thisController != null ? p.thisController.velocity : Vector3.zero;

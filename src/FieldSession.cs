@@ -22,7 +22,7 @@ internal sealed partial class FieldSession
         internal int Reading;
         internal Report Awaiting;
         internal float Deadline;
-        internal float Started, nextBreath;
+        internal float Started, nextBreath, Seen;
     }
 
     private readonly Dictionary<ulong, Member> members = new();
@@ -184,6 +184,7 @@ internal sealed partial class FieldSession
             bool fresh = !members.TryGetValue(sender, out var entry);
             if (entry == null) members[sender] = entry = new Member();
             // A status can precede its PlayerController. Consume loss flags only after spawning.
+            entry.Seen=Time.time;
             var incoming=(Report)p.Data & Report.All;
             if((entry.State&Report.Treating)!=0 && (incoming&Report.Treating)==0) entry.Begin=default;
             entry.State=incoming;

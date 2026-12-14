@@ -1053,6 +1053,9 @@ internal sealed class Rig
             Mask(p.thisPlayerModelLOD2,p.playerBodyAnimator,lost);
 
             var carrier = link.Passenger(id,out var whom) ? World.Player(whom) : null;
+            var rescue=link.Mode(id);
+            var partner=carrier==null?Cases.NoId:link.Partner(whom);
+            var helper=partner==Cases.NoId?null:World.Player(partner);
             bool head = (lost & Report.Head) != 0;
             bool crawl = (lost & Report.LostLegs) != 0;
 
@@ -1080,6 +1083,28 @@ internal sealed class Rig
                     var pivot = p.transform.position + Vector3.up*.97f;
                     var cycle=crawl && !head && carrier==null?Advance(p):null;
                     if(cycle!=null) CrawlPose(p,bone,lost,cycle);
+                    else if(rescue==Rescue.Support)
+                    {
+                        var tilt=axis.rotation*Quaternion.Euler(7,0,14)*Quaternion.Inverse(p.transform.rotation);
+                        bone.SetPositionAndRotation(pivot+tilt*(bone.position-pivot),tilt*bone.rotation);
+                        var arm=bone.Find("spine.001/spine.002/spine.003");
+                        if(arm!=null && p.playerBodyAnimator!=null && (lost&Report.LostLeftArm)==0)
+                        {
+                            if(!reach.TryGetValue(p.playerBodyAnimator,out var chain)) reach[p.playerBodyAnimator]=chain=ArmBones(p,p.playerBodyAnimator);
+                            if(chain[0]!=null && chain[1]!=null && chain[2]!=null)
+                                Reach(chain[0]!,chain[1]!,chain[2]!,axis.position+Vector3.up*1.48f-axis.forward*.1f,-axis.forward);
+                        }
+                    }
+                    else if(rescue==Rescue.Drag || rescue==Rescue.Stretcher)
+                    {
+                        bool pair=rescue==Rescue.Stretcher && helper!=null;
+                        var direction=pair?axis.position-helper!.transform.position:axis.forward;
+                        var orientation=direction.sqrMagnitude>.04f?Quaternion.LookRotation(direction,Vector3.up):axis.rotation;
+                        var bed=(pair?TraumaWorld.Position(axis,rescue,helper):p.transform.position)+Vector3.up*(pair?.86f:0);
+                        if(pair) TraumaWorld.DrawStretcher(id,bed,orientation,direction.magnitude);
+                        var turn=orientation*Quaternion.Euler(-90,0,180)*Quaternion.Inverse(p.transform.rotation);
+                        bone.SetPositionAndRotation(bed+Vector3.up*.21f+turn*(bone.position-pivot),turn*bone.rotation);
+                    }
                     else
                     {
                         var centre=axis.position+Vector3.up*1.12f+axis.forward*.48f;
@@ -1106,7 +1131,10 @@ internal sealed class Rig
                 else camera.position = p.transform.position + Vector3.up*.28f;
             }
             else if (carrier != null)
-                camera.position = carrier.transform.position + Vector3.up*1.56f - carrier.transform.forward*.45f;
+                camera.position=rescue==Rescue.Drag?p.transform.position+Vector3.up*.38f:
+                    rescue==Rescue.Stretcher?p.transform.position+Vector3.up*1.26f:
+                    rescue==Rescue.Support?p.transform.position+Vector3.up*1.48f:
+                    carrier.transform.position+Vector3.up*1.56f-carrier.transform.forward*.45f;
             else CrawlView(p,camera);
         }
         foreach(var p in round.allPlayerScripts)

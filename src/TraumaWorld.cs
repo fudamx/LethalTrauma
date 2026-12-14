@@ -36,14 +36,48 @@ internal static class TraumaWorld
             (a.transform.position-b.transform.position).sqrMagnitude < 16f;
     }
 
-    internal static bool Follow(PlayerControllerB rider, ulong carrier)
+    private static readonly Dictionary<ulong,GameObject> stretchers=new();
+    internal static void HideStretcher(ulong patient)
+    {
+        if(stretchers.TryGetValue(patient,out var obj) && obj!=null) Object.Destroy(obj);
+        stretchers.Remove(patient);
+    }
+    internal static void DrawStretcher(ulong id,Vector3 centre,Quaternion rotation,float length)
+    {
+        if(!stretchers.TryGetValue(id,out var frame) || frame==null)
+        {
+            frame=new GameObject("LT rescue stretcher");
+            stretchers[id]=frame;
+            World.Part(frame,PrimitiveType.Cube,Vector3.zero,new Vector3(.66f,.035f,1.8f),0xCF6526);
+            foreach(float sign in new[]{-1f,1f})
+            {
+                World.Part(frame,PrimitiveType.Cube,new Vector3(sign*.35f,.018f,0),new Vector3(.045f,.055f,2.18f),0x9DA19E);
+                World.Part(frame,PrimitiveType.Cube,new Vector3(0,.026f,sign*.5f),new Vector3(.67f,.014f,.1f),0x313336);
+                foreach(float end in new[]{-1f,1f})
+                    World.Part(frame,PrimitiveType.Cube,new Vector3(sign*.35f,.018f,end*.99f),new Vector3(.06f,.07f,.2f),0x191B1D);
+            }
+        }
+        frame.transform.SetPositionAndRotation(centre,rotation);
+        frame.transform.localScale=new Vector3(1,1,Mathf.Clamp(length/2.1f,.88f,1.3f));
+    }
+
+    internal static Vector3 Position(Transform lead,Rescue mode,PlayerControllerB? other)
+    {
+        if(mode==Rescue.Stretcher && other!=null) return (lead.position+other.transform.position)*.5f;
+        if(mode==Rescue.Support) return lead.position+lead.right*.64f;
+        return lead.position-lead.forward*(mode==Rescue.Drag?1.18f:.83f);
+    }
+
+    internal static bool Follow(PlayerControllerB rider, ulong carrier,Rescue mode,ulong second)
     {
         var a = World.Player(carrier);
         var c = rider.thisController;
         if (a == null || c == null || !c.enabled || !Together(carrier,rider.actualClientId)) return false;
         // The owner continues to send the regular movement updates. Move the
         // collider behind the rescuer using collision-aware controller motion.
-        var target = a.transform.position - a.transform.forward*.83f;
+        var helper=second==Cases.NoId?null:World.Player(second);
+        if(mode==Rescue.Stretcher && helper==null) return false;
+        var target=Position(a.transform,mode,helper);
         Vector3 delta = target - rider.transform.position;
         c.Move(Vector3.ClampMagnitude(delta, 8.5f * Time.deltaTime));
         return true;
@@ -280,5 +314,7 @@ internal static class TraumaWorld
     {
         foreach (var piece in pieces.Values) if (piece.Model != null) Object.Destroy(piece.Model);
         pieces.Clear();
+        foreach(var frame in stretchers.Values) if(frame!=null) Object.Destroy(frame);
+        stretchers.Clear();
     }
 }

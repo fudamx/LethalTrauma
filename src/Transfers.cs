@@ -5,6 +5,8 @@ namespace LethalTrauma;
 
 // The host owns the floor position and the single carrier of every part or passenger.
 // CarryState.Arg is zero for a survivor, positive for a part, and -1 for release.
+internal enum Rescue { None, Support, Drag, Stretcher, Carry }
+
 internal sealed partial class FieldSession
 {
     private readonly Dictionary<int,Packet> parts = new();
@@ -12,11 +14,39 @@ internal sealed partial class FieldSession
     private readonly Dictionary<ulong,ulong> riders = new();
     private readonly List<ulong> releaseQueue = new();
     private readonly Dictionary<ulong,Report> losses = new();
+    // A single host snapshot owns both rescuers. CaseId stores the second rescuer only on stretchers.
+    private readonly Dictionary<ulong,ulong> helpers=new();
     private int nextPart;
+    private bool landed=StartOfRound.Instance!=null && StartOfRound.Instance.shipHasLanded;
+    internal Rescue Mode(ulong id)
+    {
+        if(riders.TryGetValue(id,out var lead) || helpers.TryGetValue(id,out lead)) id=lead;
+        return loads.TryGetValue(id,out var load) && load.Arg==0?(Rescue)load.Data:Rescue.None;
+    }
+    internal ulong Partner(ulong lead)=>loads.TryGetValue(lead,out var load) && load.Data==(int)Rescue.Stretcher?
+        load.CaseId:Cases.NoId;
+    internal static Rescue Select(Report state,bool crouch)
+    {
+        if(crouch || (state&Report.Down)!=0 || (state&Report.LostLegs)==Report.LostLegs) return Rescue.Drag;
+        if((state&(Report.Leg|Report.LostLegs))!=0) return Rescue.Support;
+        return Rescue.Carry;
+    }
+    internal void Transition(bool now,bool leaving)
+    {
+        if(!leaving && landed==now) return;
+        landed=now;
+        if(wire.Server)
+        {
+            releaseQueue.Clear();
+            releaseQueue.AddRange(loads.Keys);
+            foreach(var lead in releaseQueue) Release(lead);
+        }
+        else if(BusyWithCarry(Id)) PutDown();
+    }
     private float nextSweep;
 
     internal bool Passenger(ulong id, out ulong carrier) => riders.TryGetValue(id, out carrier);
-    internal bool BusyWithCarry(ulong id) => loads.ContainsKey(id) || riders.ContainsKey(id);
+    internal bool BusyWithCarry(ulong id) => loads.ContainsKey(id) || riders.ContainsKey(id) || helpers.ContainsKey(id);
     internal Report Missing(ulong id) => losses.TryGetValue(id, out var r) ? r : Report.None;
 
     internal void Lift(ulong patient, int part = 0) =>
@@ -64,7 +94,12 @@ internal sealed partial class FieldSession
         }
         if (loads.TryGetValue(msg.Actor, out var old))
         {
-            if (old.Arg == 0) riders.Remove(old.Peer);
+            if (old.Arg == 0)
+            {
+                riders.Remove(old.Peer);
+                if(old.Data==(int)Rescue.Stretcher) helpers.Remove(old.CaseId);
+                if(msg.Arg<0) TraumaWorld.HideStretcher(old.Peer);
+            }
             else if (parts.TryGetValue(old.Arg, out var item))
             {
                 item.Point = msg.Point;
@@ -76,11 +111,16 @@ internal sealed partial class FieldSession
         if (msg.Arg >= 0)
         {
             loads[msg.Actor] = msg;
-            if (msg.Arg == 0) riders[msg.Peer] = msg.Actor;
+            if (msg.Arg == 0)
+            {
+                riders[msg.Peer] = msg.Actor;
+                if(msg.Data==(int)Rescue.Stretcher) helpers[msg.CaseId]=msg.Actor;
+            }
             else TraumaWorld.SetHolder(msg.Arg, msg.Actor, msg.Point);
         }
         body.Carried = riders.ContainsKey(Id);
-        body.Carrying = loads.TryGetValue(Id, out var held) && held.Arg == 0;
+        body.Carrying = loads.TryGetValue(Id, out var held) && held.Arg == 0 || helpers.ContainsKey(Id);
+        body.Transport=Mode(Id);
         body.HoldingPart = held.Arg > 0;
         if (body.Carried || body.Occupied) body.Cancel();
     }
@@ -88,7 +128,7 @@ internal sealed partial class FieldSession
     private bool ValidCarrier(ulong carrier, bool patient)
     {
         var p = World.Player(carrier);
-        if (p == null || !members.TryGetValue(carrier, out var member)) return false;
+        if (p == null || !members.TryGetValue(carrier, out var member) || Time.time-member.Seen>3.5f || p.fallValue < -8f) return false;
         var state = member.State;
         if ((state & (Report.Active | Report.Down | Report.Head)) != Report.Active ||
             (state & Report.LostArms) == Report.LostArms || p.isHoldingObject || p.isGrabbingObjectAnimation ||
@@ -98,14 +138,24 @@ internal sealed partial class FieldSession
 
     private bool ValidPatient(ulong id) => members.TryGetValue(id, out var patient) &&
         (patient.State & (Report.Active | Report.Head)) == Report.Active &&
-        (patient.State & (Report.Loss | Report.Down)) != 0 && World.Alive(id) && TraumaWorld.CanMove(id);
+        Time.time-patient.Seen<=3.5f && (patient.State & (Report.Loss | Report.Down | Report.Leg)) != 0 && World.Alive(id) && TraumaWorld.CanMove(id);
 
     private void TryLift(ulong sender, Packet request)
     {
-        if (BusyWithCarry(sender) || !ValidCarrier(sender, request.Arg == 0))
+        if (StartOfRound.Instance.shipIsLeaving || BusyWithCarry(sender) || !ValidCarrier(sender, request.Arg == 0))
         { Reject(sender); return; }
         if (request.Arg == 0)
         {
+            if(sender!=request.Peer && riders.TryGetValue(request.Peer,out var lead) &&
+                loads.TryGetValue(lead,out var group) && group.Data!=(int)Rescue.Stretcher &&
+                ValidPatient(request.Peer) && ValidCarrier(lead,true) && World.WithinReach(sender,request.Peer) &&
+                TraumaWorld.Together(sender,lead))
+            {
+                group.Data=(int)Rescue.Stretcher;
+                group.CaseId=sender;
+                Announce(group);
+                return;
+            }
             if (sender == request.Peer || BusyWithCarry(request.Peer) || !ValidPatient(request.Peer) ||
                 !World.WithinReach(sender, request.Peer)) { Reject(sender); return; }
         }
@@ -116,12 +166,13 @@ internal sealed partial class FieldSession
             foreach (var held in loads.Values)
                 if (held.Arg == request.Arg) { Reject(sender); return; }
         }
-        Announce(new Packet { Op=Op.CarryState, Actor=sender, Peer=request.Arg==0 ? request.Peer : Cases.NoId, Arg=request.Arg });
+        Announce(new Packet { Op=Op.CarryState, Actor=sender, Peer=request.Arg==0 ? request.Peer : Cases.NoId, Arg=request.Arg,
+            Data=request.Arg==0?(int)Select(members[request.Peer].State,World.Player(sender)!.isCrouching):0, CaseId=Cases.NoId });
     }
 
     private void Release(ulong sender)
     {
-        if (riders.TryGetValue(sender, out var carrier)) sender = carrier;
+        if (riders.TryGetValue(sender, out var carrier) || helpers.TryGetValue(sender,out carrier)) sender = carrier;
         if (!loads.TryGetValue(sender, out var load)) return;
         Vector3 point = default;
         if (load.Arg > 0 && parts.TryGetValue(load.Arg, out var part))
@@ -141,7 +192,10 @@ internal sealed partial class FieldSession
         {
             var load = x.Value;
             if (!ValidCarrier(load.Actor,load.Arg==0) || (load.Arg == 0 &&
-                (!ValidPatient(load.Peer) || !TraumaWorld.Together(load.Actor,load.Peer))))
+                (!ValidPatient(load.Peer) || !TraumaWorld.Together(load.Actor,load.Peer) ||
+                 (load.Data==(int)Rescue.Support && (members[load.Peer].State&Report.Down)!=0) ||
+                 (load.Data==(int)Rescue.Stretcher && (!ValidCarrier(load.CaseId,true) ||
+                  !TraumaWorld.Together(load.Actor,load.CaseId) || !TraumaWorld.Together(load.CaseId,load.Peer))))))
                 releaseQueue.Add(x.Key);
         }
         foreach (ulong sender in releaseQueue) Release(sender);
@@ -149,7 +203,7 @@ internal sealed partial class FieldSession
 
     private void ClearTransfers()
     {
-        loads.Clear(); riders.Clear(); parts.Clear(); losses.Clear();
+        helpers.Clear();body.Transport=Rescue.None;loads.Clear(); riders.Clear(); parts.Clear(); losses.Clear();
         body.Carried = body.Carrying = body.HoldingPart = false;
         TraumaWorld.Clear();
     }
