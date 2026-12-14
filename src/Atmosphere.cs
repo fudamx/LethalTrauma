@@ -25,7 +25,7 @@ internal sealed class Atmosphere
     float nextDiagnostic;
     internal string Performance=>frames.Summary;
     internal bool Diagnostic;
-    internal string Status="LT 0.27.2 | Waiting for player";
+    internal string Status="LT 0.27.3 | Waiting for player";
     Mesh? lower;
     SuitEdges? seams;
     readonly List<Vector3> pose=new();
@@ -233,17 +233,17 @@ internal sealed class Atmosphere
     {
         var skin=p.thisPlayerModel;var cam=p.gameplayCamera;
         if(skin==null || skin.sharedMesh==null || cam==null)
-        {Status="LT 0.27.2 | No suit or camera";return;}
-        if(Native.Third || b.LostLegs==2 || b.Carried || b.Terminal || b.Life.Down ||
+        {Status="LT 0.27.3 | No suit or camera";return;}
+        if(Native.Third || b.Carried || b.Terminal || b.Life.Down ||
            p.isPlayerDead || p.inVehicleAnimation || p.isClimbingLadder)
-        {Status="LT 0.27.2 | Legs hidden by player state";return;}
-        if(Vector3.Dot(cam.transform.forward,Vector3.down)<.12f)
-        {Status="LT 0.27.2 | Look down";return;}
+        {Status="LT 0.27.3 | Legs hidden by player state";return;}
+        if(!b.Crawling && Vector3.Dot(cam.transform.forward,Vector3.down)<.12f)
+        {Status="LT 0.27.3 | Look down";return;}
         if(lower==null){lower=new Mesh();lower.MarkDynamic();}
         if(indices!=null && lower.subMeshCount>indices.Length) lower.subMeshCount=indices.Length;
         skin.GetSharedMaterials(materials);
         Rig.Bake(skin,lower);
-        var lost=b.State()&Report.LostLegs;
+        var lost=b.State()&(b.Crawling?Report.Loss:Report.LostLegs);
         if(source!=skin.sharedMesh || indices==null || cachedLoss!=lost || cachedCrawl!=b.Crawling)
         {
             cachedCrawl=b.Crawling;cachedLoss=lost;source=skin.sharedMesh;
@@ -266,8 +266,21 @@ internal sealed class Atmosphere
                 }
                 for(int j=0;j<mask.Length;j++)
                 {
+                    if(b.Crawling)
+                    {
+                        // Only the gameplay camera sees this baked copy. Neck,
+                        // helmet and the separate local sleeves are excluded.
+                        bool torso=true;
+                        if(weights!=null && j<weights.Length)
+                        {
+                            int k=weights[j].boneIndex0;
+                            torso=(uint)k<(uint)pelvis.Length && pelvis[k];
+                        }
+                        visible[j]=TraceRules.CrawlVertex(mask[j],lost,torso);
+                        continue;
+                    }
                     visible[j]=(mask[j]&Report.LostLegs&~lost)!=0;
-                    if(b.Crawling || mask[j]!=Report.None) continue;
+                    if(mask[j]!=Report.None) continue;
                     if(weights==null || j>=weights.Length)
                     {
                         var local=p.transform.InverseTransformPoint(skin.transform.TransformPoint(baked[j]));
@@ -300,7 +313,7 @@ internal sealed class Atmosphere
         for(int i=0;i<indices.Length;i++) lower!.SetTriangles(indices[i],i,false);
         int layer=0;
         while(layer<32 && (cam.cullingMask&(1<<layer))==0) layer++;
-        if(layer==32){Status="LT 0.27.2 | Empty camera mask";return;}
+        if(layer==32){Status="LT 0.27.3 | Empty camera mask";return;}
         var matrix=skin.transform.localToWorldMatrix;
         int draws=0;
         if(!b.Crawling)
@@ -350,8 +363,9 @@ internal sealed class Atmosphere
             Graphics.DrawMesh(lower,matrix,material,layer,cam,i,null,ShadowCastingMode.Off,true);
             draws++;
         }
+        if(b.Crawling && draws>0) Native.HideCrawlSleeves(p);
         var trails=Plugin.Instance?.trails;
-        if(trails!=null && trails.LocalWear(p,out var chart,out float soil))
+        if(!b.Crawling && trails!=null && trails.LocalWear(p,out var chart,out float soil))
         {
             lower.GetVertices(pose);
             for(int i=0;i<suitPoints.Length;i++)
@@ -381,7 +395,7 @@ internal sealed class Atmosphere
                     total++;
                     if(v.z>cam.nearClipPlane && v.z<cam.farClipPlane && v.x>=0 && v.x<=1 && v.y>=0 && v.y<=1) inside++;
                 }
-            Status=$"LT 0.27.2 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
+            Status=$"LT 0.27.3 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
         }
     }
 

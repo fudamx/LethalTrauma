@@ -189,6 +189,7 @@ internal sealed partial class Trails
         spot.packet=p;spot.kind=Print.Drop;spot.point=p.Point;spot.normal=normal;spot.anchor=anchor;
         spot.age=p.Peer*.01f;spot.turn=Quaternion.FromToRotation(Vector3.up,normal)*Quaternion.Euler(0,p.Arg,0);
         spot.ship=(p.Stock&1)!=0;spot.outdoors=(p.Stock&2)!=0;spot.size=1.1f+(p.Arg%8)*.16f;
+        StackSpot(spot);
     }
     void Strike(RaycastHit hit,FieldSession link,bool outside)
     {
@@ -304,14 +305,13 @@ internal sealed partial class Trails
         }
         if(spray.Count==0) return;
         PrepareBead();
-        var mat=World.Surface(BloodArt.Shade(1));
+        var mat=BloodMaterial(0);
         for(int i=spray.Count-1;i>=0;i--)
         {
             var d=spray[i];d.age+=dt;
             d.velocity+=Physics.gravity*dt;
             var path=d.velocity*dt;
-            bool hit=Physics.Raycast(d.pos,path.normalized,out var contact,path.magnitude,
-                StartOfRound.Instance.collidersAndRoomMaskAndDefault | (1<<6),QueryTriggerInteraction.Ignore);
+            bool hit=SolidSurface.Cast(d.pos,path.normalized,out var contact,path.magnitude);
             if(link.HostTraces && HitHand(d.pos,hit?contact.point-d.pos:path,link)){spray[i]=spray[spray.Count-1];spray.RemoveAt(spray.Count-1);continue;}
             if(hit || d.age>1.8f)
             {

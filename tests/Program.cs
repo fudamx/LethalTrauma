@@ -52,6 +52,21 @@ Check(BoneNames.Sleeve("spine.003")==0,"never collapse shared sleeve root");
 Check(BoneNames.CanMaskSleeve(Report.LostLeftArm,14,14) && BoneNames.CanMaskSleeve(Report.LostRightArm,14,14),"retain animated side");
 Check(!BoneNames.CanMaskSleeve(Report.LostLeftArm,29,0) && !BoneNames.CanMaskSleeve(Report.LostArms,14,14),"reject invalid sleeve mapping");
 Check(BoneNames.Waist(.1f)==0 && BoneNames.Waist(.7f) is >0 and <1 && BoneNames.Waist(1.1f)==1,"smooth hip projection");
+{
+    int layers273=0;
+    for(int k273=0;k273<16;k273++)
+    {
+        int slot273=TraceRules.NextDepth(layers273);
+        Check(slot273==k273 && (k273==0 || TraceRules.Offset(k273)>TraceRules.Offset(k273-1)),"progressive stain offset "+k273);
+        layers273|=1<<slot273;
+    }
+    Check(TraceRules.NextDepth(layers273)==-1 && TraceRules.Offset(500)<.008f,"saturated blood depth remains bounded");
+    Check(TraceRules.NextDepth(layers273 ^ 32)==5,"reuse gap in overlapping marks");
+    Check(TraceRules.Gloss(0)>=.85f && TraceRules.Gloss(0)<=.95f && TraceRules.Gloss(3)<TraceRules.Gloss(1),"fresh blood glossier than dry");
+    Check(TraceRules.CrawlVertex(Report.None,Report.LostLegs,true) && !TraceRules.CrawlVertex(Report.Head,Report.LostLegs,true),"crawl torso without helmet or legs");
+    Check(!TraceRules.CrawlVertex(Report.LostRightArm,Report.LostRightArm,false) && TraceRules.CrawlVertex(Report.LostLeftArm,Report.LostRightArm,false),"crawl displays only surviving arm");
+    Check(!TraceRules.CrawlVertex(Report.LostLeftLeg,Report.LostLegs,false) && !TraceRules.CrawlVertex(Report.LostRightLeg,Report.LostLegs,false),"crawl excludes both lost legs");
+}
 Check(TraceRules.Samples(.01f)==0 && TraceRules.Samples(2)==0,"no trail on jitter or teleport");
 Check(TraceRules.Step<2*.048f*.74f*3.5f,"fresh stamps overlap at smallest radius");
 foreach(int fps272 in new[]{15,30,60,144})

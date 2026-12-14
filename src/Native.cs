@@ -32,6 +32,7 @@ internal static partial class Native
     private static readonly List<ulong> dead=new();
     private static bool third;
     private static readonly List<Renderer> hidden=new();
+    internal static void HideCrawlSleeves(PlayerControllerB player)=>Hide(player.thisPlayerModelArms);
     private static void Hide(Renderer? r)
     {
         if(r==null || r.forceRenderingOff)return;

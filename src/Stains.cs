@@ -73,9 +73,35 @@ internal sealed partial class Trails
         internal Vector3 point,normal;
         internal Quaternion turn;
         internal float age,size;
+        internal int layer;
         internal bool ship,outdoors;
         internal Transform? anchor;
         internal Vector3 World(Transform deck)=>anchor!=null?anchor.TransformPoint(point):ship?deck.TransformPoint(point):point;
+    }
+    // Allocate depth only among neighbours on the same physical surface.
+    static bool Overlap(Spot s,Spot other)
+    {
+        if(s.anchor!=other.anchor || s.ship!=other.ship || Vector3.Dot(s.normal,other.normal)<.97f) return false;
+        var diff=s.point-other.point;
+        float radius=.09f*(s.size+other.size);
+        return diff.sqrMagnitude<=radius*radius && Mathf.Abs(Vector3.Dot(diff,s.normal))<=.012f;
+    }
+    void StackSpot(Spot s)
+    {
+        int occupied=0,oldest=0;
+        for(int i=spots.Count-2;i>=0;i--)
+        {
+            var other=spots[i];
+            if(!Overlap(s,other)) continue;
+            occupied|=1<<other.layer;
+            oldest=other.layer;
+        }
+        s.layer=TraceRules.NextDepth(occupied);
+        if(s.layer>=0) return;
+        // A wide new pool can overlap several otherwise disjoint marks on one layer.
+        s.layer=oldest;
+        for(int i=spots.Count-2;i>=0;i--)
+            if(spots[i].layer==oldest && Overlap(s,spots[i])) Recycle(i);
     }
     readonly List<Spot> spots=new(TraceRules.Limit);
     readonly Stack<Spot> pool=new(TraceRules.Limit);
@@ -99,6 +125,8 @@ internal sealed partial class Trails
     internal void Clear()
     {
         ResetSpray();
+        foreach(var mat in wetMaterials.Values) if(mat!=null) Object.Destroy(mat);
+        wetMaterials.Clear();
         foreach(var shape in shapes.Values) Object.Destroy(shape);
         shapes.Clear();while(spots.Count>0) Recycle(spots.Count-1);warm=0;crew.Clear();gone.Clear();
         glass=wiping=nextScan=nextScent=0;
@@ -156,10 +184,31 @@ internal sealed partial class Trails
         mesh.SetVertices(vertices);mesh.SetTriangles(indices,0);mesh.RecalculateNormals();
         return shapes[type]=mesh;
     }
-    internal void Draw(Print type,Vector3 position,Quaternion rotation,float size,int tint,int layer=0,Camera? camera=null)
+    readonly Dictionary<int,Material> wetMaterials=new();
+    Material? BloodMaterial(int stage)
+    {
+        if(wetMaterials.TryGetValue(stage,out var cached) && cached!=null) return cached;
+        var source=World.Surface(BloodArt.Shade(fade[stage]));
+        if(source==null) return null;
+        // HDRP Lit uses the scene probe atlas and sky fallback automatically.
+        // Keep the dielectric specular response separate from the suit palette.
+        var mat=new Material(source){name="LT blood "+stage};
+        float gloss=TraceRules.Gloss(stage);
+        if(mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness",gloss);
+        if(mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness",gloss);
+        if(mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic",0);
+        if(mat.HasProperty("_SpecularHighlights")) mat.SetFloat("_SpecularHighlights",1);
+        if(mat.HasProperty("_SpecularColor")) mat.SetColor("_SpecularColor",new Color(.04f,.04f,.04f,1));
+        if(mat.HasProperty("_Cube") && ReflectionProbe.defaultTexture!=null)
+            mat.SetTexture("_Cube",ReflectionProbe.defaultTexture);
+        mat.DisableKeyword("_SPECULARHIGHLIGHTS_OFF");
+        mat.DisableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
+        return wetMaterials[stage]=mat;
+    }
+    internal void Draw(Print type,Vector3 position,Quaternion rotation,float size,int tint,int layer=0,Camera? camera=null,int stage=-1)
     {
         if(scale<=0 || size<=0) return;
-        var material=World.Surface(tint);
+        var material=stage<0?World.Surface(tint):BloodMaterial(stage);
         if(material!=null) Graphics.DrawMesh(Shape(type),Matrix4x4.TRS(position,rotation,Vector3.one*(size*Mathf.Sqrt(scale))),
             material,layer,camera,0,null,ShadowCastingMode.Off,false);
     }
@@ -180,8 +229,7 @@ internal sealed partial class Trails
         bool ship=(p.Stock&1)!=0;
         if((p.Stock&4)!=0){ImpactSpot(p,deck);return;}
         var at=ship?deck.TransformPoint(p.Point):p.Point;
-        if(!Physics.Raycast(at+Vector3.up*.4f,Vector3.down,out var hit,1.15f,
-            StartOfRound.Instance.collidersAndRoomMaskAndDefault & ~(1<<2),QueryTriggerInteraction.Ignore) || hit.normal.y<.46f) return;
+        if(!SolidSurface.Cast(at+Vector3.up*.4f,Vector3.down,out var hit,1.15f) || hit.normal.y<.46f) return;
 
         var normal=ship?deck.InverseTransformDirection(hit.normal):hit.normal;
         var spot=Rent();
@@ -189,6 +237,7 @@ internal sealed partial class Trails
         spot.normal=normal;spot.ship=ship;spot.outdoors=(p.Stock&2)!=0;spot.kind=(Print)p.Data;
         spot.turn=Quaternion.FromToRotation(Vector3.up,normal)*Quaternion.Euler(0,p.Arg,0);
         spot.size=spot.kind==Print.Pool?5.8f:spot.kind==Print.Drop?3.5f:1;
+        StackSpot(spot);
     }
     static void PrintAt(PlayerControllerB p,FieldSession link,Print type,Vector3 offset)
     {
@@ -320,7 +369,7 @@ internal sealed partial class Trails
             if(s.age>=100){Recycle(i);continue;}
             if(s.anchor is not null && s.anchor==null){Recycle(i);continue;}
             var rot=s.anchor!=null?s.anchor.rotation*s.turn:s.ship?deck.rotation*s.turn:s.turn;
-            Draw(s.kind,s.World(deck)+rot*Vector3.up*.005f,rot,s.size*Mathf.Clamp01((100-s.age)/18),BloodArt.Shade(fade[TraceRules.Dry(s.age)]));
+            Draw(s.kind,s.World(deck)+rot*Vector3.up*TraceRules.Offset(s.layer),rot,s.size*Mathf.Clamp01((100-s.age)/18),0,stage:TraceRules.Dry(s.age));
         }
         Spray(link,owner,body);
         if(link.HostTraces) Sense(deck);
@@ -357,7 +406,7 @@ internal sealed partial class Trails
             for(int i=0;i<(int)Site.None;i++) w.damage.Record((Site)i,chart[(Site)i]);
             if((state&Report.Down)!=0) continue;
             if(!w.damage.Any && w.soil==0 && w.gloves[0]==0 && w.gloves[1]==0) continue;
-            w.marks.Draw(this,p,state,w.damage,w.soil,w.gloves,self && !Native.Third);
+            w.marks.Draw(this,p,state,w.damage,w.soil,w.gloves,self && !Native.Third && !body.Crawling);
         }
     }
 }
@@ -473,5 +522,35 @@ internal sealed class SuitMarks
                 if(lesion>=Lesion.Fracture) anchor.Paint(t,Print.Tear,.75f,0x241815,layer,camera,.008f);
             }
         }
+    }
+}
+
+internal static class SolidSurface
+{
+    static readonly int mask=LayerMask.GetMask("Default","Room","Terrain","Props","Colliders","Walkable","Railing","Ship","Environment","Ground");
+    static readonly RaycastHit[] hits=new RaycastHit[24];
+    internal static bool Cast(Vector3 origin,Vector3 direction,out RaycastHit hit,float distance)
+    {
+        hit=default;
+        int n=Physics.RaycastNonAlloc(origin,direction,hits,distance,mask,QueryTriggerInteraction.Ignore);
+        float nearest=float.MaxValue;
+        for(int i=0;i<n;i++)
+        {
+            var h=hits[i];
+            if(h.distance>=nearest) continue;
+            var c=h.collider;
+            if(c==null || c.isTrigger || c is CharacterController ||
+                c.GetComponentInParent<PlayerControllerB>()!=null || c.GetComponentInParent<EnemyAI>()!=null ||
+                c.GetComponentInParent<DeadBodyInfo>()!=null || c.GetComponentInParent<ScanNodeProperties>()!=null ||
+                c.GetComponent<InteractTrigger>()!=null) continue;
+            // Do not accept bare default-layer gameplay volumes as walls.
+            if(c.gameObject.layer==0 && !(c is TerrainCollider) && c.GetComponentInParent<GrabbableObject>()==null)
+            {
+                var renderer=c.GetComponentInParent<Renderer>();
+                if(renderer==null || !renderer.enabled || renderer.forceRenderingOff) continue;
+            }
+            nearest=h.distance;hit=h;
+        }
+        return nearest<float.MaxValue;
     }
 }

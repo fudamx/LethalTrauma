@@ -4,6 +4,19 @@ namespace LethalTrauma;
 internal enum Print { Drop, Pool, Palm, Boot, Tear }
 internal static class TraceRules
 {
+    internal static int NextDepth(int occupied)
+    {
+        if((occupied&65535)==65535) return -1;
+        int highest=15;
+        while(highest>=0 && (occupied&(1<<highest))==0) highest--;
+        int slot=(highest+1)%16;
+        while((occupied&(1<<slot))!=0) slot=(slot+1)%16;
+        return slot;
+    }
+    internal static float Offset(int layer)=>.0012f+Math.Clamp(layer,0,15)*.0004f;
+    internal static float Gloss(int stage)=>stage switch {0=>.91f,1=>.69f,2=>.42f,_=>.23f};
+    internal static bool CrawlVertex(Report region,Report missing,bool torso)=>
+        region==Report.None?torso:(region&Report.Loss)!=0 && (region&missing)==0;
     internal const float Step=.135f;
     internal static int Samples(float distance)=>distance>=2 || distance<Step?0:(int)(distance/Step);
     internal static float JetSpeed(float pulse,bool detached)=>.42f+(detached?7:12)*pulse;

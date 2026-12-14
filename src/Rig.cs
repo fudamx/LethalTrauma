@@ -539,11 +539,10 @@ internal sealed partial class Rig
             float length=upper+lower;
             var target=arm.position+forward*length*(.70f+.21f*stroke)+outward*.055f;
             float floor=p.transform.position.y;
-            if(Physics.Raycast(target+Vector3.up*.45f,Vector3.down,out var contact,1.15f,
-                StartOfRound.Instance.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore) &&
+            if(SolidSurface.Cast(target+Vector3.up*.45f,Vector3.down,out var contact,1.15f) &&
                 contact.normal.y>.55f && Mathf.Abs(contact.point.y-floor)<.36f)
                 floor=contact.point.y;
-            target.y=floor+.053f+.058f*lift;
+            target.y=floor+.077f+.065f*lift;
             if(holding)
             {
                 target=arm.position+forward*.39f+outward*.12f;
@@ -572,6 +571,17 @@ internal sealed partial class Rig
             arm.rotation = Quaternion.FromToRotation(fore.position-arm.position,armDirection)*arm.rotation;
             Save(fore);
             fore.rotation = Quaternion.FromToRotation(hand.position-fore.position,foreDirection)*fore.rotation;
+            if(!holding)
+            {
+                // Correct the entire chain when the elbow meets a higher step.
+                float support=floor;
+                if(SolidSurface.Cast(fore.position+Vector3.up*.42f,Vector3.down,out var step,.95f)
+                    && step.normal.y>.55f) support=step.point.y;
+                float raise=Mathf.Max(support+.075f-fore.position.y,floor+.073f-hand.position.y);
+                if(raise>0) arm.position+=Vector3.up*Mathf.Min(.15f,raise);
+                if(posesBySkin.TryGetValue(p.thisPlayerModel,out var pose) && pose.Rest(hand,out var rest))
+                {Save(hand);hand.localRotation=rest;}
+            }
         }
     }
     internal void Mask(SkinnedMeshRenderer? mesh, Animator? animator, Report state)
@@ -857,8 +867,8 @@ internal sealed partial class Rig
         var item=Cases.Held(p);
         if(item==null || item.isPocketed || !item.isHeld || item.itemProperties==null) return;
         int side=TraumaState.Grip(lost);
-        bool first=local && !Native.Third;
         bool crawling=(lost&(Report.LostLegs|Report.Prone))!=0;
+        bool first=local && !Native.Third && !crawling;
         if(side<0 || (side==1 && !crawling && !(local && Native.Third))) return;
         var socket=first?p.localItemHolder:p.serverItemHolder;
         var anchor=item.parentObject;
@@ -1083,10 +1093,45 @@ internal sealed partial class Rig
         return 0;
     }
 
+    // LateUpdate overlay only. Restore() removes these overrides before animation.
+    readonly Dictionary<Transform,Quaternion> fixedLegs=new();
+    void LockMissing(PlayerControllerB p,Transform root,Report lost)
+    {
+        if((lost&Report.LostLegs)==0) return;
+        posesBySkin.TryGetValue(p.thisPlayerModel,out var pose);
+        for(int i=0;i<2;i++)
+        {
+            if((lost&(i==0?Report.LostLeftLeg:Report.LostRightLeg))==0) continue;
+            bool left=i==0;
+            var thigh=root.Find(left?"thigh.L":"thigh.R");
+            var shin=thigh==null?null:thigh.Find(left?"shin.L":"shin.R");
+            var foot=shin==null?null:shin.Find(left?"foot.L":"foot.R");
+            var a=p.playerBodyAnimator;
+            if(foot==null && a!=null && a.isHuman)
+            {
+                thigh=a.GetBoneTransform(left?HumanBodyBones.LeftUpperLeg:HumanBodyBones.RightUpperLeg);
+                shin=a.GetBoneTransform(left?HumanBodyBones.LeftLowerLeg:HumanBodyBones.RightLowerLeg);
+                foot=a.GetBoneTransform(left?HumanBodyBones.LeftFoot:HumanBodyBones.RightFoot);
+            }
+            Lock(thigh);Lock(shin);Lock(foot);
+        }
+        void Lock(Transform? bone)
+        {
+            if(bone==null) return;
+            if(!fixedLegs.TryGetValue(bone,out var rest))
+            {
+                if(pose==null || !pose.Rest(bone,out rest)) rest=bone.localRotation;
+                fixedLegs[bone]=rest;
+            }
+            Save(bone);bone.localRotation=rest;
+        }
+    }
+
     void CrawlPose(PlayerControllerB p,Transform root,Report lost,Stride cycle)
     {
         float sway=Mathf.Sin(cycle.phase)*cycle.weight;
         Prone(p,root,sway,Mathf.Sin(cycle.phase*2)*.018f*cycle.weight,TraumaState.Roll(lost));
+        LockMissing(p,root,lost);
         Ground(p,root);
         TrailLeg(p,root,lost,cycle);
         CrawlArms(p,lost,cycle);
@@ -1417,7 +1462,7 @@ internal sealed partial class Rig
         {
             if(p==null || !p.isPlayerControlled || p.isPlayerDead) continue;
             var loss=p==owner?body.State():link.Read(p.actualClientId);
-            Tend(p,p==owner && !Native.Third,loss);
+            Tend(p,p==owner && !Native.Third && !body.Crawling,loss);
             if(!p.isHoldingObject) continue;
             if(p!=owner) loss=link.Missing(p.actualClientId)|(loss&Report.Prone);
             if((loss&Report.Head)==0) HeldPose(p,p==owner,loss);
@@ -1450,7 +1495,7 @@ internal sealed partial class Rig
         spiral.Clear();
         corpses.Clear();
         reach.Clear();leftHands.Clear();
-        strides.Clear(); motion.Clear();
+        strides.Clear(); motion.Clear();fixedLegs.Clear();
         foreach(var fall in falls.Values) fall.Dispose();
         falls.Clear();
         foreach(var sample in samples.Values) Object.Destroy(sample);

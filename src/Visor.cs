@@ -106,7 +106,7 @@ internal static partial class Visor
     static void Watch(TraumaState b,PlayerControllerB p,TextMeshProUGUI source)
     {
         if(Native.Third || MenuVisible || p.gameplayCamera==null || b.LostArms==2) return;
-        var skin=p.thisPlayerModelArms;
+        var skin=b.Crawling?p.thisPlayerModel:p.thisPlayerModelArms;
         if(skin==null) return;
         int wanted=b[Limb.LeftArm]==Condition.Missing?1:0;
         if(armMesh!=skin || side!=wanted)

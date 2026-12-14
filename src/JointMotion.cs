@@ -70,7 +70,7 @@ internal static class BloodArt
     internal static int Shade(float strength)
     {
         var c=Tint;
-        return ((int)(Mathf.Max(222,c.r)*strength)<<16)|((int)(Mathf.Min(12,c.g)*strength)<<8)|(int)(Mathf.Min(19,c.b)*strength);
+        return ((int)(Mathf.Clamp(c.r*.53f,81,103)*strength)<<16)|((int)(6*strength)<<8)|(int)(20*strength);
     }
     internal static Material? Cap()
     {
