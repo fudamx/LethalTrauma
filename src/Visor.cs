@@ -14,7 +14,6 @@ internal static partial class Visor
         var pixels=new Color32[w*h];
         var rng=new System.Random(271);
         tex.wrapMode=TextureWrapMode.Clamp;
-        Color dark=new Color32(61,4,6,255),wet=new Color32(82,8,8,255);
         void Stamp(int x,int y,int radius,float length,float drift)
         {
             int extent=2*radius;
@@ -47,7 +46,9 @@ internal static partial class Visor
                     // Feather away from the sight line even for long runs.
                     float cx=(x+u-w*.5f)/290,cy=(y+v-h*.5f)/215;
                     opacity*=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.6f,1.45f,cx*cx+cy*cy));
-                    var colour=Color.Lerp(dark,wet,.55f*broad+.45f*d);
+                    // Tint once in the material. The map only modulates density.
+                    float shade=Mathf.Lerp(.82f,1f,.55f*broad+.45f*d);
+                    var colour=new Color(shade,shade,shade);
                     colour.a=opacity*(.94f-.22f*Mathf.Clamp01(d));
                     int index=(y+v)*w+x+u;
                     if(colour.a*255>pixels[index].a) pixels[index]=colour;
@@ -67,7 +68,7 @@ internal static partial class Visor
                     rng.Next(2,10),k%5==0?2:0,0);
             }
         }
-        // A height gradient across the alpha edge bends light around each bead.
+        // The opacity gradient gives each droplet a shallow normal profile.
         relief=new Texture2D(w,h,TextureFormat.RGBA32,false,true){wrapMode=TextureWrapMode.Clamp};
         var normals=new Color32[pixels.Length];
         for(int k=0;k<pixels.Length;k++)
@@ -128,6 +129,7 @@ internal static partial class Visor
     static Transform? glassAnchor;
     static Mesh? film;
     static Material? liquid;
+    static readonly Color bloodTint=new Color32(61,4,6,255);
     static Texture2D? relief;
     const int Columns=32,Rows=18;
     static readonly Vector3[] positions=new Vector3[(Columns+1)*(Rows+1)];
@@ -168,7 +170,8 @@ internal static partial class Visor
         film.uv=coords;
         film.RecalculateNormals();
         film.RecalculateTangents();
-        film.RecalculateBounds();
+        // Writing positions during a wipe invalidates the previous bounds.
+        film.bounds=new Bounds(Vector3.zero,Vector3.one*10f);
     }
 
     static void PrepareGlass()
@@ -182,15 +185,15 @@ internal static partial class Visor
         liquid.SetFloat("_TransparentSortPriority",50);
         liquid.SetFloat("_TransparentZWrite",0);
         liquid.SetFloat("_EnableFogOnTransparent",0);
-        liquid.SetFloat("_AlphaCutoffEnable",1);
-        liquid.SetFloat("_AlphaCutoff",.012f);
-        liquid.SetFloat("_Smoothness",.72f);
+        // A new HDRP/Lit material defaults to no refraction. Keep specular
+        // lighting subject to alpha so clear texels cannot reflect ship lights.
+        liquid.SetFloat("_EnableBlendModePreserveSpecularLighting",0);
+        liquid.SetFloat("_ReceivesSSRTransparent",0);
+        liquid.SetFloat("_AlphaCutoffEnable",0);
+        liquid.SetFloat("_Smoothness",.45f);
         liquid.SetFloat("_Metallic",0);
-        liquid.SetFloat("_RefractionModel",3); // HDRP thin glass
-        liquid.SetFloat("_Ior",1.34f);
-        liquid.SetFloat("_Thickness",.002f);
-        liquid.SetFloat("_ATDistance",.018f);
-        liquid.SetColor("_TransmittanceColor",new Color(.83f,.55f,.52f));
+        liquid.SetFloat("_NormalScale",.35f);
+        liquid.SetColor("_BaseColor",bloodTint);
         liquid.SetTexture("_BaseColorMap",spatter);
         liquid.SetTexture("_NormalMap",relief);
         UnityEngine.Rendering.HighDefinition.HDMaterial.ValidateMaterial(liquid);
@@ -231,7 +234,9 @@ internal static partial class Visor
         int layer=0;
         while(layer<32 && (cam.cullingMask&(1<<layer))==0) layer++;
         if(layer>=32) return;
-        liquid.SetColor("_BaseColor",new Color(1,1,1,trail.glass*trail.scale));
+        var tint=bloodTint;
+        tint.a=Mathf.Clamp01(trail.glass*trail.scale);
+        liquid.SetColor("_BaseColor",tint);
         Graphics.DrawMesh(film,matrix,liquid,layer,cam,0,null,UnityEngine.Rendering.ShadowCastingMode.Off,false);
     }
 

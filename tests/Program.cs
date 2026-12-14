@@ -73,11 +73,29 @@ for(int bits=0;bits<16;bits++)
                 "alternate on one leg and synchronise with no legs");
     }
 }
-foreach(string bone279 in new[]{"head","spine.004","mixamorig:head"})
-    Check(!MotionRules.CrawlBody(bone279),"hide head "+bone279);
-foreach(string bone279 in new[]{"spine.002","spine.003","chest","neck","shoulder.l","arm.r_upper","hips",
-    "arm.l_lower","arm.r_lower","hand.l","hand.r","mixamorig:leftforearm"})
-    Check(MotionRules.CrawlBody(bone279),"connected first-person body "+bone279);
+foreach(string bone280 in new[]{"head","spine.004","mixamorig:head","neck","mixamorig:neck","neck.001",
+    "scavmodel_backpack","oxygen_tank.l","airpack","upper_collar","helmet","visorrim"})
+    Check(!MotionRules.CrawlBody(bone280),"exclude first person obstruction "+bone280);
+foreach(string bone280 in new[]{"spine.002","spine.003","chest","shoulder.l","arm.r_upper","hips",
+    "arm.l_lower","arm.r_lower","hand.l","hand.r","mixamorig:leftforearm","scavmodel"})
+    Check(MotionRules.CrawlBody(bone280),"connected first-person body "+bone280);
+{
+    Check(MotionRules.ObstructsView(.92f,.12f,.09f),"central collar ring removed even with chest weights");
+    Check(MotionRules.ObstructsView(.4f,-.2f,-.28f) && MotionRules.ObstructsView(.75f,.2f,-.18f),
+        "both rear cylinders excluded");
+    Check(!MotionRules.ObstructsView(.68f,.12f,.2f) && !MotionRules.ObstructsView(.89f,.42f,.08f)
+        && !MotionRules.ObstructsView(0,0,-.12f),"front torso, shoulder and pelvis retained");
+    float reach=0;
+    foreach(float chest in new[]{-.06f,.03f,.12f,.05f,.14f,.02f})
+    {
+        float next=MotionRules.CrawlReach(chest,reach);
+        Check(next>=reach && next>=chest+.25f,"eye ahead of chest throughout stroke "+chest);
+        reach=next;
+    }
+    Check(MotionRules.CrawlReach(0,0)==.25f && MotionRules.CrawlReach(12,0)<=.65f,"new crawl and invalid spine offsets bounded");
+    Check(MotionRules.CrawlPitch(90)==78 && MotionRules.CrawlPitch(-90)==-85 &&
+        MotionRules.CrawlPitch(45)==45 && MotionRules.CrawlPitch(0)==0,"limit vertical pitch without altering ordinary view");
+}
 Check(BoneNames.InvalidMask(3558,3558,false,Report.LostLegs|Report.LostLeftArm),"reject complete LOD2 loss");
 Check(BoneNames.InvalidMask(2302,2302,false,Report.LostLeftArm),"reject complete LOD3 loss");
 Check(!BoneNames.InvalidMask(7998,4717,false,Report.Loss),"retain valid torso");

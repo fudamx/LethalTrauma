@@ -1074,19 +1074,37 @@ internal sealed partial class Rig
         item.transform.SetPositionAndRotation(pos+rot*delta,rot*Quaternion.Euler(item.itemProperties.rotationOffset));
     }
 
+    int lastCrawlFrame=-2;
+    float crawlReach;
     void CrawlView(PlayerControllerB p,Transform camera)
     {
         var start=camera.position;
         var destination=p.transform.position+Vector3.up*.39f;
         if(p.IsOwner && !Native.Third)
         {
-            var forward=p.transform.forward;
+            // Work in the controller's horizontal frame. Looking down or
+            // retracting a shoulder must never pull the eye back into the suit.
+            var forward=Vector3.ProjectOnPlane(p.transform.forward,Vector3.up).normalized;
+            var chest=p.thisPlayerModel?.rootBone?.Find("spine.001/spine.002/spine.003");
+            float z=chest==null?0:Vector3.Dot(chest.position-p.transform.position,forward);
+            if(lastCrawlFrame!=Time.frameCount-1) crawlReach=0;
+            lastCrawlFrame=Time.frameCount;
+            crawlReach=MotionRules.CrawlReach(z,crawlReach);
             destination+=Vector3.up*.055f;
-            float offset=.29f;
+            float offset=crawlReach;
             if(Physics.SphereCast(destination,.075f,forward,out var wall,offset+.025f,
                 StartOfRound.Instance.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore))
                 offset=Mathf.Clamp(wall.distance-.025f,0,offset);
             destination+=forward*offset;
+
+            float pitch=Mathf.Asin(Mathf.Clamp(-camera.forward.y,-1,1))*Mathf.Rad2Deg;
+            float correction=MotionRules.CrawlPitch(pitch)-pitch;
+            if(Mathf.Abs(correction)>.001f)
+            {
+                var right=Vector3.Cross(Vector3.up,camera.forward);
+                if(right.sqrMagnitude<.0001f) right=p.transform.right;
+                camera.rotation=Quaternion.AngleAxis(correction,right.normalized)*camera.rotation;
+            }
         }
         var delta=destination-start;
         camera.position=destination;
@@ -1725,6 +1743,7 @@ internal sealed partial class Rig
     {
         Restore();
         ResetSleeves();
+        lastCrawlFrame=-2;
 
         foreach (var x in skins) x.Value.Restore(x.Key);
         skins.Clear();

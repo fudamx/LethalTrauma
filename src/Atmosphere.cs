@@ -25,7 +25,7 @@ internal sealed class Atmosphere
     float nextDiagnostic;
     internal string Performance=>frames.Summary;
     internal bool Diagnostic;
-    internal string Status="LT 0.27.9 | Waiting for player";
+    internal string Status="LT 0.28.0 | Waiting for player";
     Mesh? lower;
     SuitEdges? seams;
     readonly List<Vector3> pose=new();
@@ -229,16 +229,61 @@ internal sealed class Atmosphere
         }
     }
 
+    // Build the first-person exclusion mask only when the suit or limb set changes.
+    // Use bind space for readable suits so arm strokes never change visibility.
+    static void ExcludeGear(SkinnedMeshRenderer skin,Transform player,Transform[] bones,
+        Vector3[] baked,Report[] mask,bool[] visible)
+    {
+        int hip=System.Array.IndexOf(bones,skin.rootBone),neck=-1,chest=-1,left=-1,right=-1;
+        for(int i=0;i<bones.Length;i++)
+        {
+            if(bones[i]==null) continue;
+            string name=bones[i].name.ToLowerInvariant();
+            if(name is "hips" or "pelvis" or "mixamorig:hips") hip=i;
+            if(name is "spine.003" or "chest" or "upperchest" or "mixamorig:spine2") chest=i;
+            if(name is "neck" or "mixamorig:neck" or "spine.004") neck=i;
+            else if(neck<0 && BoneNames.Match(name,Limb.Head)) neck=i;
+            if(BoneNames.Match(name,Limb.LeftLeg)) left=i;
+            if(BoneNames.Match(name,Limb.RightLeg)) right=i;
+        }
+        var mesh=skin.sharedMesh;
+        var bind=mesh.isReadable?mesh.bindposes:null;
+        bool rest=bind!=null && bind.Length==bones.Length && neck>=0 &&
+            left>=0 && right>=0 && mesh.vertexCount==baked.Length;
+        var points=rest?mesh.vertices:baked;
+        var matrix=skin.transform.localToWorldMatrix;
+        Vector3 Anchor(int k)=>rest?matrix.MultiplyPoint3x4(bind![k].inverse.MultiplyPoint3x4(Vector3.zero)):bones[k].position;
+        var origin=left>=0 && right>=0?(Anchor(left)+Anchor(right))*.5f:
+            hip>=0 && bones[hip]!=null?Anchor(hip):player.position+Vector3.up*.92f;
+        var top=neck>=0?Anchor(neck):chest>=0?origin+(Anchor(chest)-origin)*1.2f:
+            player.position+Vector3.up*1.52f;
+        var up=top-origin;
+        float length=up.magnitude;
+        if(length<.01f) return;
+        up/=length;
+        var across=rest?Anchor(right)-Anchor(left):player.right;
+        var forward=Vector3.Cross(across,up).normalized;
+        if(forward.sqrMagnitude<.5f) return;
+        var lateral=Vector3.Cross(up,forward);
+        for(int i=0;i<visible.Length;i++)
+        {
+            if(!visible[i] || mask[i]!=Report.None) continue;
+            var point=(matrix.MultiplyPoint3x4(points[i])-origin)/length;
+            if(MotionRules.ObstructsView(Vector3.Dot(point,up),Vector3.Dot(point,lateral),Vector3.Dot(point,forward)))
+                visible[i]=false;
+        }
+    }
+
     void Legs(PlayerControllerB p,TraumaState b)
     {
         var skin=p.thisPlayerModel;var cam=p.gameplayCamera;
         if(skin==null || skin.sharedMesh==null || cam==null)
-        {Status="LT 0.27.9 | No suit or camera";return;}
+        {Status="LT 0.28.0 | No suit or camera";return;}
         if(!p.IsOwner || Native.Third || b.Carried || b.Terminal || b.Life.Down ||
            p.isPlayerDead || p.inVehicleAnimation || p.isClimbingLadder)
-        {Status="LT 0.27.9 | Legs hidden by player state";return;}
+        {Status="LT 0.28.0 | Legs hidden by player state";return;}
         if(!b.Crawling && Vector3.Dot(cam.transform.forward,Vector3.down)<.12f)
-        {Status="LT 0.27.9 | Look down";return;}
+        {Status="LT 0.28.0 | Look down";return;}
         if(lower==null){lower=new Mesh();lower.MarkDynamic();}
         if(indices!=null && lower.subMeshCount>indices.Length) lower.subMeshCount=indices.Length;
         skin.GetSharedMaterials(materials);
@@ -258,43 +303,52 @@ internal sealed class Atmosphere
                 var weights=skin.sharedMesh.isReadable?skin.sharedMesh.boneWeights:null;
                 var bones=skin.bones;
                 var bodyBone=new bool[bones.Length];
+                var blocked=new bool[bones.Length];
                 for(int j=0;j<bones.Length;j++)
                 {
                     if(bones[j]==null) continue;
                     string key=bones[j].name.ToLowerInvariant();
-                    bodyBone[j]=b.Crawling?MotionRules.CrawlBody(key):MotionRules.Torso(key);
+                    blocked[j]=!MotionRules.CrawlBody(key);
+                    bodyBone[j]=MotionRules.Torso(key);
                 }
+                bool Hidden(int bone,float weight)=>
+                    weight>.001f && (uint)bone<(uint)blocked.Length && blocked[bone];
                 for(int j=0;j<mask.Length;j++)
                 {
+                    bool weighted=weights!=null && j<weights.Length;
+                    if(weighted)
+                    {
+                        var w=weights![j];
+                        if(Hidden(w.boneIndex0,w.weight0) || Hidden(w.boneIndex1,w.weight1) ||
+                           Hidden(w.boneIndex2,w.weight2) || Hidden(w.boneIndex3,w.weight3)) continue;
+                    }
                     if(b.Crawling)
                     {
-                        // Keep the entire shoulder chain, including unlabelled
-                        // torso vertices on suits without readable skin weights.
-                        bool keep=true;
-                        if(weights!=null && j<weights.Length)
-                        {
-                            int k=weights[j].boneIndex0;
-                            keep=(uint)k>=(uint)bodyBone.Length || bodyBone[k];
-                        }
-                        visible[j]=keep && TraceRules.CrawlVertex(mask[j],lost,true);
+                        visible[j]=TraceRules.CrawlVertex(mask[j],lost,true);
                         continue;
                     }
                     visible[j]=(mask[j]&Report.LostLegs&~lost)!=0;
                     if(mask[j]!=Report.None) continue;
-                    if(weights==null || j>=weights.Length)
+                    if(!weighted)
                     {
                         var local=p.transform.InverseTransformPoint(skin.transform.TransformPoint(baked[j]));
                         visible[j]=local.y>.68f && local.y<1.54f && Mathf.Abs(local.x)<.225f;
                         continue;
                     }
-                    int bone=weights[j].boneIndex0;
+                    int bone=weights![j].boneIndex0;
                     if((uint)bone<(uint)bodyBone.Length && bodyBone[bone]) visible[j]=true;
                 }
+                ExcludeGear(skin,p.transform,bones,baked,mask,visible);
                 var cuts=new bool[mask.Length];
                 int count=0;
                 indices=new int[lower.subMeshCount][];
                 for(int i=0;i<indices.Length;i++)
                 {
+                    if(i<materials.Count && materials[i]!=null && MotionRules.Gear(materials[i].name.ToLowerInvariant()))
+                    {
+                        indices[i]=System.Array.Empty<int>();
+                        continue;
+                    }
                     var tris=lower.GetTriangles(i);var keep=new List<int>();
                     for(int j=0;j<tris.Length;j+=3)
                     {
@@ -319,7 +373,7 @@ internal sealed class Atmosphere
         for(int i=0;i<indices.Length;i++) lower!.SetTriangles(indices[i],i,false);
         int layer=0;
         while(layer<32 && (cam.cullingMask&(1<<layer))==0) layer++;
-        if(layer==32){Status="LT 0.27.9 | Empty camera mask";return;}
+        if(layer==32){Status="LT 0.28.0 | Empty camera mask";return;}
         var matrix=skin.transform.localToWorldMatrix;
         int draws=0;
         if(b.Crawling)
@@ -417,7 +471,7 @@ internal sealed class Atmosphere
                     total++;
                     if(v.z>cam.nearClipPlane && v.z<cam.farClipPlane && v.x>=0 && v.x<=1 && v.y>=0 && v.y<=1) inside++;
                 }
-            Status=$"LT 0.27.9 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
+            Status=$"LT 0.28.0 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
         }
     }
 

@@ -23,7 +23,22 @@ internal static class MotionRules
         return Severity(Limb.LeftLeg)-Severity(Limb.RightLeg);
     }
     internal static float Plant(float lift)=>1-Math.Clamp((lift-.035f)/.15f,0,1);
-    internal static bool CrawlBody(string key)=>!BoneNames.Match(key,Limb.Head);
+    internal static bool Gear(string key)=>key.Contains("backpack") || key.Contains("tank") ||
+        key.Contains("oxygen") || key.Contains("airpack") || key.Contains("collar") ||
+        key.Contains("neck") || key.Contains("helmet") || key.Contains("visorrim");
+    internal static bool CrawlBody(string key)=>!BoneNames.Match(key,Limb.Head) && !Gear(key);
+
+    // Normalised hip-to-neck coordinates. The centre of the collar and the
+    // rear equipment are part of the torso submesh on the standard suit.
+    internal static bool ObstructsView(float height,float side,float front)=>
+        (height>.81f && Math.Abs(side)<.31f) ||
+        (height>.12f && front<-.055f && Math.Abs(side)<.56f);
+
+    internal const float EyeLead=.25f;
+    internal static float CrawlReach(float chest,float previous)=>
+        Math.Max(previous,Math.Clamp(chest,0,.4f)+EyeLead);
+    internal static float CrawlPitch(float degrees)=>Math.Clamp(degrees,-85f,78f);
+
     internal static bool Torso(string bone)=>bone is "spine" or "hips" or "pelvis" or "mixamorig:hips"
         or "spine.001" or "spine.002" or "spine.003" or "chest" or "upperchest"
         or "mixamorig:spine" or "mixamorig:spine1" or "mixamorig:spine2";

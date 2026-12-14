@@ -39,11 +39,61 @@ internal static partial class Native
         hidden.Add(r);r.forceRenderingOff=true;
     }
     private static readonly List<Renderer> headMeshes=new();
-    private static void HideHead(Transform? root)
+    private static Transform? currentVisor;
+    private static readonly List<SkinnedMeshRenderer> offscreen=new();
+    private static void TrackVisor(Transform? root)
+    {
+        if(ReferenceEquals(root,currentVisor)) return;
+        foreach(var skin in offscreen)
+            if(skin!=null) skin.updateWhenOffscreen=false;
+        offscreen.Clear();
+        currentVisor=root;
+        gearSkin=null;
+        gear.Clear();
+        if(root==null) return;
+        foreach(var skin in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+        {
+            if(skin.updateWhenOffscreen) continue;
+            skin.updateWhenOffscreen=true;
+            offscreen.Add(skin);
+        }
+    }
+
+    // Some replacement suits supply the tanks and helmet ring as separate
+    // renderers. Only collect equipment on this avatar, never held props.
+    static SkinnedMeshRenderer? gearSkin;
+    static readonly List<Renderer> gear=new();
+    static void HideGear(PlayerControllerB owner)
+    {
+        var skin=owner.thisPlayerModel;
+        if(skin==null) return;
+        if(gearSkin!=skin)
+        {
+            gearSkin=skin;
+            gear.Clear();
+            owner.GetComponentsInChildren(true,headMeshes);
+            foreach(var r in headMeshes)
+            {
+                if(r==skin || r==owner.thisPlayerModelArms || r.transform==owner.localVisor) continue;
+                string key=r.name.ToLowerInvariant();
+                if(owner.localVisor!=null && r.transform.IsChildOf(owner.localVisor))
+                {
+                    if(key.Contains("rim") || key.Contains("collar")) gear.Add(r);
+                    continue;
+                }
+                if(MotionRules.Gear(key) && r.GetComponentInParent<GrabbableObject>()==null) gear.Add(r);
+            }
+            headMeshes.Clear();
+        }
+        foreach(var r in gear) Hide(r);
+    }
+
+    private static void HideHead(Transform? root,Transform? keep=null)
     {
         if(root==null) return;
         root.GetComponentsInChildren(true,headMeshes);
-        foreach(var r in headMeshes) Hide(r);
+        foreach(var r in headMeshes)
+            if(keep==null || !r.transform.IsChildOf(keep)) Hide(r);
         headMeshes.Clear();
     }
     private static Transform? view;
@@ -437,6 +487,7 @@ internal static partial class Native
         }
         // Bake before disabling the local renderers, including the first frame of a new loss.
         if(third && owner!=null && !body.Terminal && owner.gameplayCamera!=null) Visor.Body(owner);
+        TrackVisor(owner!=null && owner.IsOwner && !third?owner.localVisor:null);
         if(owner!=null && owner.IsOwner)
         {
             bool crawl=!body.Terminal && body.Crawling;
@@ -444,17 +495,18 @@ internal static partial class Native
                 Vector3.Dot(owner.gameplayCamera.transform.forward,Vector3.down)>=.12f;
             if(third || crawl)
                 {Hide(owner.thisPlayerModel);Hide(owner.thisPlayerModelLOD1);Hide(owner.thisPlayerModelLOD2);}
-            if(third || crawl || lookingDown)
+            if(third)
             {
-                // Hide only the local helmet renderers. The visor transform
-                // remains active and still drives the separate glass surface.
                 HideHead(owner.headCostumeContainerLocal);
                 HideHead(owner.localVisor);
             }
-            if(!third && (crawl || lookingDown))
+            else if(crawl || lookingDown)
             {
-                HideHead(owner.headCostumeContainer);
-                HideHead(owner.playerGlobalHead);
+                HideGear(owner);
+                // Some suits nest the actual glass below a costume container.
+                HideHead(owner.headCostumeContainerLocal,owner.localVisor);
+                HideHead(owner.headCostumeContainer,owner.localVisor);
+                HideHead(owner.playerGlobalHead,owner.localVisor);
             }
         }
         if(!third || owner==null || body.Terminal || owner.gameplayCamera==null) return;
@@ -468,5 +520,19 @@ internal static partial class Native
         if(arms!=null){off=arms.forceRenderingOff;arms.forceRenderingOff=true;}
     }
     static PhysicMaterial? rubber;
-    internal static void Clear(){if(rubber!=null) Object.Destroy(rubber);rubber=null;Restore();third=false;foreach(var e in table.Values) {e.joint?.End();if(e.item!=null) Object.Destroy(e.item);}table.Clear();}
+    internal static void Clear()
+    {
+        TrackVisor(null);
+        gear.Clear();gearSkin=null;
+        if(rubber!=null) Object.Destroy(rubber);
+        rubber=null;
+        Restore();
+        third=false;
+        foreach(var e in table.Values)
+        {
+            e.joint?.End();
+            if(e.item!=null) Object.Destroy(e.item);
+        }
+        table.Clear();
+    }
 }
