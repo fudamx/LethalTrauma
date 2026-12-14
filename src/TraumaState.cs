@@ -183,12 +183,26 @@ internal sealed partial class TraumaState
     private bool Fixed(Limb a, Limb b) => this[a] == Condition.Splinted || this[b] == Condition.Splinted;
 
     public float Speed=>BaseSpeed*GaitScale*((Regional&Report.Pelvis)!=0 && !Crawling?.52f:1f)*(1-.35f*Math.Max(0,Shock-.25f)-.2f*Life.Recovery);
+    private float CrawlSpeed()
+    {
+        if(LostLegs+LostArms==4) return 0;
+        float SupportOf(Limb side)=>this[side] switch
+        {
+            Condition.Missing=>0, Condition.Broken=>.35f, Condition.Splinted=>.75f, _=>1
+        };
+        float hands=SupportOf(Limb.LeftArm)+SupportOf(Limb.RightArm);
+        float legs=SupportOf(Limb.LeftLeg)+SupportOf(Limb.RightLeg);
+        float stride=legs<=1?.11f+.07f*legs:.18f+.12f*(legs-1);
+        float pull=hands<=1?.4f+.35f*hands:.75f+.25f*(hands-1);
+        return stride*pull;
+    }
+
     private float BaseSpeed
     {
         get
         {
             if (Immobile) return 0f;
-            if (Crawling) return (LostLegs == 2 ? .11f : LostLegs==1?.18f:.30f) * (LostArms == 2 ? .4f : LostArms == 1 ? .75f : 1f);
+            if (Crawling) return CrawlSpeed();
             if (Carrying) return Transport==Rescue.Stretcher?.78f:Transport==Rescue.Drag?.39f:.58f;
             bool supported = Fixed(Limb.LeftLeg, Limb.RightLeg);
             if (Legs == 2 && !NeedsSplint(Limb.LeftLeg, Limb.RightLeg)) return 0.55f;

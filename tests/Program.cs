@@ -41,6 +41,14 @@ Check(BoneNames.CanMaskSleeve(Report.LostLeftArm,14,14) && BoneNames.CanMaskSlee
 Check(!BoneNames.CanMaskSleeve(Report.LostLeftArm,29,0) && !BoneNames.CanMaskSleeve(Report.LostArms,14,14),"reject invalid sleeve mapping");
 Check(BoneNames.Waist(.1f)==0 && BoneNames.Waist(.7f) is >0 and <1 && BoneNames.Waist(1.1f)==1,"smooth hip projection");
 {
+    var crawlTest=new TraumaState {Prone=true};
+    float intact=crawlTest.Speed;
+    crawlTest.Hit(Impact.Blow,30,true,20,20,0);
+    float hurt=crawlTest.Speed;
+    crawlTest.ApplyCare(Care.Arm);
+    Check(hurt>0 && hurt<crawlTest.Speed && crawlTest.Speed<intact,"arm splint restores partial crawl support");
+}
+{
     float lateral=0,forwardInput=0;
     MotionRules.Stagger(ref lateral,ref forwardInput,1);
     Check(lateral==0 && forwardInput==0,"no drift at rest");
@@ -885,7 +893,7 @@ Check(wounded.Speed == .11f && wounded.PickLoss(true,true)==Limb.LeftArm, "secon
 wounded.Sever(Limb.RightArm);
 Check(wounded.Capacity == 2 && wounded.Utility && !wounded.CanHold(true) && wounded.Slots(4) == 2, "one hand retains two slots and utility");
 wounded.Sever(Limb.LeftArm);
-Check(Math.Abs(wounded.Speed-.044f)<.00001f,"limbless crawl is 4.4 percent");
+Check(wounded.Speed==0,"no independent movement without any limb");
 Check(!wounded.Utility && !wounded.CanHold(false) && wounded.Slots(4) == 0 && wounded.PickLoss(true,false)==null, "both hand losses remove utility and all regular slots");
 Check((wounded.State() & Report.Loss)==Report.Loss && (wounded.State() & (Report.Leg | Report.Arm)) == 0, "missing limbs use independent network flags and never request splints");
 wounded.Reset();
