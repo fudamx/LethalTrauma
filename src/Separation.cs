@@ -177,38 +177,32 @@ internal sealed partial class Trails
         return false;
     }
 
-    void ImpactSpot(Packet p,Transform deck)
+    void ImpactSpot(Packet p)
     {
-        Transform? anchor=null;
-        if(p.CaseId!=Cases.NoId) anchor=World.ObjectById(p.CaseId)?.transform;
-        if(p.CaseId!=Cases.NoId && anchor==null) return;
-        var normal=SeverRules.Decode(p.Detail.Low).normalized;
-        if(normal.sqrMagnitude<.9f) return;
+        var encoded=SeverRules.Decode(p.Detail.Low);
+        float coverage=Mathf.Clamp01(encoded.magnitude);
+        if(coverage<.01f || p.CaseId!=Cases.NoId) return;
+        var normal=encoded.normalized;
 
         var spot=splashes.Rent();spot.impact=true;
-        spot.packet=p;spot.kind=Print.Drop;spot.point=p.Point;spot.normal=normal;spot.anchor=anchor;
+        spot.packet=p;spot.kind=Print.Drop;spot.point=p.Point;spot.normal=normal;spot.anchor=null;
         spot.age=p.Peer*.01f;spot.turn=Quaternion.FromToRotation(Vector3.up,normal)*Quaternion.Euler(0,p.Arg,0);
-        spot.ship=(p.Stock&1)!=0;spot.outdoors=(p.Stock&2)!=0;spot.size=1.75f+(p.Arg%8)*.21f;
+        spot.ship=(p.Stock&1)!=0;spot.outdoors=(p.Stock&2)!=0;spot.size=(1.75f+(p.Arg%8)*.21f)*coverage;
         StackSpot(spot);
     }
+    int impactPhase;
     void Strike(RaycastHit hit,FieldSession link,bool outside)
     {
+        if(!TraceRules.AdmitHit(ref impactPhase)) return;
+        float coverage=SolidSurface.Footprint(hit,hit.normal);
+        if(coverage<=0) return;
         var deck=StartOfRound.Instance.elevatorTransform;
-        var prop=hit.collider.GetComponentInParent<GrabbableObject>();
         bool ship=hit.transform.IsChildOf(deck);
-        Transform? basis=prop!=null && prop.IsSpawned?prop.transform:ship?deck:null;
-        bool item=basis!=null && basis!=deck;
-        var normal=basis==null?hit.normal:basis.InverseTransformDirection(hit.normal);
-        var local=basis==null?hit.point:basis.InverseTransformPoint(hit.point);
-        var spots=splashes.active;
-        for(int i=spots.Count-1;i>=0 && i>=spots.Count-16;i--)
-        {
-            var s=spots[i];
-            if(s.age<.25f && s.anchor==(item?basis:null) && s.ship==(ship && !item) && (s.point-local).sqrMagnitude<.0025f && Vector3.Dot(s.normal,normal)>.96f) return;
-        }
-        link.EmitTrace(new Packet{Op=Op.Trace,Stock=4|(ship && !item?1:0)|(outside && !ship?2:0),
-            CaseId=item?Cases.Id(prop):Cases.NoId,Point=basis==null?hit.point:basis.InverseTransformPoint(hit.point),
-            Arg=Time.frameCount%360,Detail=new Anatomy{Low=SeverRules.Encode(normal)}});
+        var normal=ship?deck.InverseTransformDirection(hit.normal):hit.normal;
+        var local=ship?deck.InverseTransformPoint(hit.point):hit.point;
+        link.EmitTrace(new Packet{Op=Op.Trace,Stock=4|(ship?1:0)|(outside && !ship?2:0),
+            CaseId=Cases.NoId,Point=local,Arg=Time.frameCount%360,
+            Detail=new Anatomy{Low=SeverRules.Encode(normal*coverage)}});
     }
     void Emit(Jet j,bool part,float pressure)
     {
@@ -240,7 +234,8 @@ internal sealed partial class Trails
             if(owner==null || owner.thisPlayerModel==null) return;
             TraumaWorld.Prepare(owner,(Limb)(warm-10));
         }
-        else if(warm>=15 && warm<20) Pattern(warm-15);
+        else if(warm>=15 && warm<19) Film.Prepare();
+        else if(warm==19) Film.Shared();
         else if(warm>=20) return;
         warm++;
     }
@@ -307,13 +302,13 @@ internal sealed partial class Trails
         }
         if(spray.Count==0) return;
         PrepareBead();
-        var mat=BloodMaterial(0);
+        var mat=World.Surface(0x4B0608);
         for(int i=spray.Count-1;i>=0;i--)
         {
             var d=spray[i];d.age+=dt;
             d.velocity+=Physics.gravity*dt;
             var path=d.velocity*dt;
-            bool hit=SolidSurface.Cast(d.pos,path.normalized,out var contact,path.magnitude);
+            bool hit=SolidSurface.Cast(d.pos,path.normalized,out var contact,path.magnitude,true);
             if(link.HostTraces && HitHand(d.pos,hit?contact.point-d.pos:path,link)){spray[i]=spray[spray.Count-1];spray.RemoveAt(spray.Count-1);continue;}
             if(hit || d.age>1.8f)
             {

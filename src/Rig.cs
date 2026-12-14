@@ -28,7 +28,7 @@ internal sealed partial class Rig
             foreach(var root in bones)
             {
                 if(root==null || root.name.ToLowerInvariant().Contains("shoulder")) continue;
-                var side=BoneNames.Sleeve(root.name);
+                var side=BoneNames.Match(root.name,Limb.Head)?Report.Head:BoneNames.Sleeve(root.name);
                 if(side==0) continue;
                 foreach(var child in root.GetComponentsInChildren<Transform>(true))
                     if(visited.Add(child)) branches.Add((child,side));
@@ -116,7 +116,7 @@ internal sealed partial class Rig
             pose=new Pose(skin);
             posesBySkin.Add(skin,pose);
         }
-        if((missing&Report.LostArms)==0){pose.Write(skin,mesh);return;}
+        if((missing&(Report.LostArms|Report.Head))==0){pose.Write(skin,mesh);return;}
         // Collapse the entire arm chain only for this render snapshot. Restore
         // sockets and any custom bone scales before the next game callback.
         try
@@ -353,7 +353,7 @@ internal sealed partial class Rig
                 }
             }
             if(Cut.subMeshCount!=triangles.Length) Cut.subMeshCount=triangles.Length;
-            Rig.Bake(skin,Cut,State);
+            Rig.Bake(skin,Cut,State&Report.LostArms);
             if(cap.Length>0)
             {
                 Cut.GetVertices(positions);
@@ -615,7 +615,12 @@ internal sealed partial class Rig
                 float support=floor;
                 if(SolidSurface.Cast(fore.position+Vector3.up*.42f,Vector3.down,out var step,.95f)
                     && step.normal.y>.55f) support=step.point.y;
-                float raise=Mathf.Max(support+.075f-fore.position.y,floor+.073f-hand.position.y);
+                // The IK target can differ from the actual palm when the arm
+                // reaches full extension or crosses the edge of a stair.
+                var palm=hand.position+forward*.064f;
+                if(SolidSurface.Cast(palm+Vector3.up*.39f,Vector3.down,out var pad,.86f)
+                    && pad.normal.y>.55f) floor=Mathf.Max(floor,pad.point.y);
+                float raise=Mathf.Max(support+.075f-fore.position.y,floor+.078f-hand.position.y);
                 if(raise>0) arm.position+=Vector3.up*Mathf.Min(.15f,raise);
                 if(posesBySkin.TryGetValue(p.thisPlayerModel,out var pose) && pose.Rest(hand,out var rest))
                 {Save(hand);hand.localRotation=rest;}
@@ -968,7 +973,7 @@ internal sealed partial class Rig
         if(p.IsOwner && !Native.Third)
         {
             var forward=p.transform.forward;
-            float offset=.22f;
+            float offset=.20f;
             if(Physics.SphereCast(destination,.075f,forward,out var wall,offset+.025f,
                 StartOfRound.Instance.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore))
                 offset=Mathf.Clamp(wall.distance-.025f,0,offset);
@@ -1226,13 +1231,22 @@ internal sealed partial class Rig
         float draw=(1+Mathf.Sin(phase))*.5f*cycle.weight;
         float lift=Mathf.Max(0,Mathf.Cos(phase))*cycle.weight;
         float length=Vector3.Distance(thigh.position,knee.position)+Vector3.Distance(knee.position,foot.position);
-        var target=thigh.position+back*(length*(.945f-.29f*draw))+lateral*(.13f+.14f*draw);
+        var target=thigh.position+back*(length*(.963f-.065f*draw))+lateral*(.095f+.045f*draw);
         float floor=p.transform.position.y;
         if(Physics.Raycast(target+Vector3.up*.45f,Vector3.down,out var hit,1.25f,
             StartOfRound.Instance.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore)
             && hit.normal.y>.55f) floor=hit.point.y;
-        target.y=floor+.094f+.053f*lift;
-        Reach(thigh,knee,foot,target,lateral-Vector3.up*.12f);
+        target.y=floor+.115f+.018f*lift;
+        Reach(thigh,knee,foot,target,lateral+Vector3.up*.035f);
+        float correction=target.y-foot.position.y;
+        if(SolidSurface.Cast(knee.position+Vector3.up*.45f,Vector3.down,out var support,1.05f)
+            && support.normal.y>.55f)
+            correction=Mathf.Max(correction,support.point.y+.093f-knee.position.y);
+        if(correction>0)
+        {
+            Save(thigh);
+            thigh.position+=Vector3.up*Mathf.Min(correction,.12f);
+        }
     }
 
     readonly Dictionary<SkinnedMeshRenderer,(Mesh source,bool[] trunk)> supportMasks=new();

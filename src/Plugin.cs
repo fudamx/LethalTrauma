@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.27.5")]
+[BepInPlugin(Id, "Lethal Trauma", "0.27.6")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -28,6 +28,7 @@ public sealed partial class Plugin : BaseUnityPlugin
     partial void RestoreCargo(FieldSession session);
     partial void UpdateStains(PlayerControllerB? player,FieldSession session);
     partial void ClearStains();
+    partial void ReleaseStainAtlas();
     partial void SetupStains();
     private Harmony? patches;
     private ConfigEntry<int> legDamage = null!, armDamage = null!, woundDamage = null!, airSeconds = null!;
@@ -117,7 +118,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             Instance = this;
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.27.5 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.27.6 loaded.");
         }
         catch (Exception ex)
         {
@@ -134,6 +135,7 @@ public sealed partial class Plugin : BaseUnityPlugin
     private void OnDestroy()
     {
         if (ReferenceEquals(Instance, this)) Instance = null;
+        ReleaseStainAtlas();
         grid.Close();
         atmosphere.Clear();
         ClearStains();

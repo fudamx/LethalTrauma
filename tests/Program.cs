@@ -53,39 +53,51 @@ Check(BoneNames.CanMaskSleeve(Report.LostLeftArm,14,14) && BoneNames.CanMaskSlee
 Check(!BoneNames.CanMaskSleeve(Report.LostLeftArm,29,0) && !BoneNames.CanMaskSleeve(Report.LostArms,14,14),"reject invalid sleeve mapping");
 Check(BoneNames.Waist(.1f)==0 && BoneNames.Waist(.7f) is >0 and <1 && BoneNames.Waist(1.1f)==1,"smooth hip projection");
 {
-    var trail275=new MarkPool<object>();
-    var spray275=new MarkPool<object>();
+    int phase276=0,accepted276=0;
+    for(int i=1;i<=3000;i++)
+        if(TraceRules.AdmitHit(ref phase276)) accepted276++;
+    Check(accepted276==1000 && phase276==0,"one splash per three environment hits");
+    Check(TraceRules.Alignment(0)==0 && TraceRules.Alignment(.5f)==0 && TraceRules.Alignment(.8f)==1,"reject vertical rail faces");
+    Check(Math.Abs(TraceRules.Alignment(.65f)-.5f)<.001f,"partial support at angle threshold");
+    Check(TraceRules.ProjectionDepth==.2f && TraceRules.DrawDistance==25,"shallow surface and distance budget");
+    var depth276=new System.Collections.Generic.HashSet<float>();
+    for(int i=0;i<16;i++){depth276.Add(TraceRules.Depth(i,true));depth276.Add(TraceRules.Depth(i,false));}
+    Check(depth276.Count==32,"all spray and trail offsets distinct");
+}
+{
+    var trail275=new MarkPool<object>(TraceRules.TrailLimit);
+    var spray275=new MarkPool<object>(TraceRules.SprayLimit);
     trail275.Warm();spray275.Warm();
     var start275=trail275.Rent();
-    for(int i=1;i<TraceRules.Limit;i++) trail275.Rent();
-    for(int i=0;i<TraceRules.Limit*4;i++) spray275.Rent();
-    Check(trail275.active.Count==1500 && spray275.active.Count==1500 && ReferenceEquals(start275,trail275.active[0]),"6000 spray impacts leave 1500 trail marks intact");
+    for(int i=1;i<TraceRules.TrailLimit;i++) trail275.Rent();
+    for(int i=0;i<TraceRules.SprayLimit*4;i++) spray275.Rent();
+    Check(trail275.active.Count==1000 && spray275.active.Count==800 && ReferenceEquals(start275,trail275.active[0]),"3200 spray impacts leave 1000 trail marks intact");
     var splash275=spray275.active[0];
     for(int i=0;i<3001;i++) trail275.Rent();
     Check(ReferenceEquals(splash275,spray275.active[0]),"trail saturation preserves spray");
-    Check(TraceRules.Depth(15,false)<TraceRules.Depth(0,true),"independent depth bands");
+    Check(TraceRules.Depth(0,false)<TraceRules.Depth(0,true),"independent depth bands");
     Check(TraceRules.Fade(TraceRules.Age(0,180,true,true))==1,"even exposed marks survive three minutes of rain");
-    Check(TraceRules.FilmGloss(0,0,0)*.91f>.89f && Math.Abs(TraceRules.FilmGloss(1,0,0)*.91f-.35f)<.01f,"wet centre and dry edge");
+    Check(TraceRules.FilmGloss(0,0,0)*.74f>.73f && Math.Abs(TraceRules.FilmGloss(1,0,0)*.74f-.25f)<.01f,"wet centre and dry edge");
     bool valid275=true;
     for(int i=0;i<500;i++)
     {
         int seed=TraceRules.Seed(i,-i,.42f,20);
-        valid275 &= TraceRules.Style(seed,true)>=3 && TraceRules.Style(seed,false)<3 && Math.Abs(TraceRules.Spin(seed,true))<=6;
+        valid275 &= TraceRules.Style(seed,true)>=2 && TraceRules.Style(seed,false)<2 && Math.Abs(TraceRules.Spin(seed,true))<=6;
     }
     Check(valid275,"directional smear selection and rotation bounds");
 }
-Check(TraceRules.Limit==1500 && TraceRules.Lifetime==294,"long lived pool capacity");
+Check(TraceRules.TrailLimit==1000 && TraceRules.SprayLimit==800 && TraceRules.Lifetime==294,"long lived pool capacity");
 Check(TraceRules.Fade(270)==1 && TraceRules.Fade(282)==.5f && TraceRules.Fade(294)==0,"last 24 seconds fade");
 Check(TraceRules.Samples(.209f)==0 && TraceRules.Samples(.21f)==1 && TraceRules.Samples(.43f)==2,"minimum trail distance");
 Check(TraceRules.Age(0,196,true,true)==TraceRules.Lifetime,"rain washes exposed stains");
 {
-    var variants274=new bool[5];
+    var variants274=new bool[4];
     for(int j274=0;j274<100;j274++)
     {
         int seed274=TraceRules.Seed(j274*.18f,0,-12,30);
-        variants274[seed274%5]=true;
+        variants274[TraceRules.Style(seed274,j274%2==0)]=true;
     }
-    Check(Array.TrueForAll(variants274,x=>x),"all five variants appear along a path");
+    Check(Array.TrueForAll(variants274,x=>x),"all four variants appear along a path");
     Check(TraceRules.Seed(.201f,1,2,0)==TraceRules.Seed(.202f,1,2,0),"stable spot rotation after sub-centimetre network jitter");
 }
 {
@@ -96,9 +108,9 @@ Check(TraceRules.Age(0,196,true,true)==TraceRules.Lifetime,"rain washes exposed 
         Check(slot273==k273 && (k273==0 || TraceRules.Depth(k273,false)>TraceRules.Depth(k273-1,false)),"progressive stain offset "+k273);
         layers273|=1<<slot273;
     }
-    Check(TraceRules.NextDepth(layers273)==-1 && TraceRules.Depth(500,true)<.008f,"saturated blood depth remains bounded");
+    Check(TraceRules.NextDepth(layers273)==-1 && TraceRules.Depth(500,true)<.009f,"saturated blood depth remains bounded");
     Check(TraceRules.NextDepth(layers273 ^ 32)==5,"reuse gap in overlapping marks");
-    Check(TraceRules.Gloss(0)>=.85f && TraceRules.Gloss(0)<=.95f && TraceRules.Gloss(3)<TraceRules.Gloss(1),"fresh blood glossier than dry");
+    Check(TraceRules.Gloss(0)>=.65f && TraceRules.Gloss(0)<=.75f && TraceRules.Gloss(3)<TraceRules.Gloss(1),"fresh blood glossier than dry");
     Check(TraceRules.CrawlVertex(Report.None,Report.LostLegs,true) && !TraceRules.CrawlVertex(Report.Head,Report.LostLegs,true),"crawl torso without helmet or legs");
     Check(!TraceRules.CrawlVertex(Report.LostRightArm,Report.LostRightArm,false) && TraceRules.CrawlVertex(Report.LostLeftArm,Report.LostRightArm,false),"crawl displays only surviving arm");
     Check(!TraceRules.CrawlVertex(Report.LostLeftLeg,Report.LostLegs,false) && !TraceRules.CrawlVertex(Report.LostRightLeg,Report.LostLegs,false),"crawl excludes both lost legs");

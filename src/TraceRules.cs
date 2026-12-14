@@ -14,18 +14,25 @@ internal static class TraceRules
         return slot;
     }
     internal static float FilmGloss(float edge,float noise,float streak)=>
-        Math.Clamp(.99f-.61f*edge+.12f*noise-.25f*streak,0,1);
-    internal static float Gloss(int stage)=>stage switch {0=>.91f,1=>.69f,2=>.42f,_=>.23f};
+        Math.Clamp(1-.66f*edge+.08f*noise-.23f*streak,0,1);
+    internal static float Gloss(int stage)=>stage switch {0=>.74f,1=>.56f,2=>.37f,_=>.21f};
     internal static bool CrawlVertex(Report region,Report missing,bool torso)=>
         region==Report.None?torso:(region&Report.Loss)!=0 && (region&missing)==0;
     internal const float Step=.21f;
     internal static int Samples(float distance)=>distance>=2 || distance<Step?0:(int)(distance/Step);
     internal static float JetSpeed(float pulse,bool detached)=>.42f+(detached?7:12)*pulse;
     internal static float Pressure(float age,float bpm)=>age>=1.8f?0:.53f+.47f*SeverRules.Pulse(age,bpm);
-    internal const int Limit=1500;
+    internal const int TrailLimit=1000,SprayLimit=800;
+    internal const float DrawDistance=25f,ProjectionDepth=.20f;
+    internal static float Alignment(float cosine)=>Math.Clamp((cosine-.5f)/.3f,0,1);
+    internal static bool AdmitHit(ref int phase)
+    {
+        phase=(phase+1)%3;
+        return phase==0;
+    }
     internal const float Lifetime=294;
-    internal static float Depth(int slot,bool spray)=>.001f+Math.Clamp(slot,0,15)*.00022f+(spray?.0036f:0);
-    internal static int Style(int seed,bool smear)=>smear?3+seed%2:seed%3;
+    internal static float Depth(int slot,bool spray)=>.0006f+Math.Clamp(slot,0,15)*.0005f+(spray?.00025f:0);
+    internal static int Style(int seed,bool smear)=>smear?2+seed%2:seed%2;
     internal static float Spin(int seed,bool smear)=>smear?((seed>>16)%13)-6:(seed>>16)%360;
     internal static float Fade(float age)=>Math.Clamp((Lifetime-age)/24,0,1);
     internal static int Seed(float x,float y,float z,int angle)
@@ -75,15 +82,20 @@ internal static class SeverRules
 // Capacity is per stream. Retiring one stream never borrows from the other.
 internal sealed class MarkPool<T> where T:class,new()
 {
-    readonly System.Collections.Generic.Stack<T> free=new(TraceRules.Limit);
-    internal readonly System.Collections.Generic.List<T> active=new(TraceRules.Limit);
+    readonly int limit;
+    readonly System.Collections.Generic.Stack<T> free;
+    internal readonly System.Collections.Generic.List<T> active;
+    internal MarkPool(int capacity)
+    {
+        limit=capacity;free=new(capacity);active=new(capacity);
+    }
     internal void Warm()
     {
-        while(active.Count+free.Count<TraceRules.Limit) free.Push(new T());
+        while(active.Count+free.Count<limit) free.Push(new T());
     }
     internal T Rent()
     {
-        if(active.Count==TraceRules.Limit) Return(0);
+        if(active.Count==limit) Return(0);
         var mark=free.Count==0?new T():free.Pop();
         active.Add(mark);
         return mark;
