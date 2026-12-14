@@ -21,13 +21,14 @@ internal sealed class Atmosphere
     readonly List<Material> materials=new();
     int triangles;
     internal bool Diagnostic;
-    internal string Status="LT 0.23.0 | Waiting for player";
+    internal string Status="LT 0.24.0 | Waiting for player";
     Mesh? lower;
     SuitEdges? seams;
     readonly List<Vector3> pose=new();
     Report cachedLoss;
     Mesh? source;
     int[][]? indices;
+    readonly List<int> used=new();
 
     readonly Dictionary<int,AudioClip> sounds=new();
     float nextBeat,scan,threat;
@@ -43,9 +44,10 @@ internal sealed class Atmosphere
     internal void NearbyBreath(PlayerControllerB p)
     {
         var go=new GameObject("LT nearby breath");
-        go.transform.position=p.transform.position+Vector3.up;
+        go.transform.SetParent(p.transform,false);
+        go.transform.localPosition=Vector3.up*1.45f;
         var source=go.AddComponent<AudioSource>();
-        source.clip=Sound(4); source.volume=.11f; source.spatialBlend=1; source.maxDistance=4;
+        source.clip=Sound(4); source.volume=.055f; source.dopplerLevel=0; source.spatialBlend=1; source.maxDistance=4;
         source.rolloffMode=AudioRolloffMode.Linear;
         source.Play();Object.Destroy(go,1.3f);
     }
@@ -178,12 +180,12 @@ internal sealed class Atmosphere
     {
         var skin=p.thisPlayerModel;var cam=p.gameplayCamera;
         if(skin==null || skin.sharedMesh==null || cam==null)
-        {Status="LT 0.23.0 | No suit or camera";return;}
+        {Status="LT 0.24.0 | No suit or camera";return;}
         if(Native.Third || b.LostLegs==2 || b.Carried || b.Terminal || b.Life.Down ||
            p.isPlayerDead || p.inVehicleAnimation || p.isClimbingLadder)
-        {Status="LT 0.23.0 | Legs hidden by player state";return;}
+        {Status="LT 0.24.0 | Legs hidden by player state";return;}
         if(Vector3.Dot(cam.transform.forward,Vector3.down)<.12f)
-        {Status="LT 0.23.0 | Look down";return;}
+        {Status="LT 0.24.0 | Look down";return;}
         if(lower==null){lower=new Mesh();lower.MarkDynamic();}
         if(indices!=null && lower.subMeshCount>indices.Length) lower.subMeshCount=indices.Length;
         skin.GetSharedMaterials(materials);
@@ -228,6 +230,7 @@ internal sealed class Atmosphere
                 }
                 Debug.Log($"[LT legs] {skin.name} triangles={count} missing={lost} camera={cam.cullingMask}");
                 triangles=count;
+                GeometryIndex.Collect(indices,visible,used);
                 seams=lost==0?null:new SuitEdges(lower.vertices,indices);
                 if(count>0) break;
             }
@@ -236,7 +239,7 @@ internal sealed class Atmosphere
         for(int i=0;i<indices.Length;i++) lower!.SetTriangles(indices[i],i,false);
         int layer=0;
         while(layer<32 && (cam.cullingMask&(1<<layer))==0) layer++;
-        if(layer==32){Status="LT 0.23.0 | Empty camera mask";return;}
+        if(layer==32){Status="LT 0.24.0 | Empty camera mask";return;}
         var matrix=skin.transform.localToWorldMatrix;
         int draws=0;
         if(!b.Crawling)
@@ -250,7 +253,7 @@ internal sealed class Atmosphere
             var eyeOffset=Vector3.ProjectOnPlane(cam.transform.position-origin,Vector3.up);
             var shoe=Vector3.ClampMagnitude(eyeOffset+forward*.07f,.26f);
             var waist=eyeOffset-forward*.42f;
-            for(int j=0;j<pose.Count;j++)
+            foreach(int j in used)
             {
                 var point=matrix.MultiplyPoint3x4(pose[j]);
                 float t=BoneNames.Waist(point.y-origin.y);
@@ -279,7 +282,8 @@ internal sealed class Atmosphere
         if(Diagnostic)
         {
             int inside=0,total=0;
-            var verts=lower.vertices;
+            lower.GetVertices(pose);
+            var verts=pose;
             foreach(var group in indices)
                 for(int i=0;i<group.Length;i+=15)
                 {
@@ -287,7 +291,7 @@ internal sealed class Atmosphere
                     total++;
                     if(v.z>cam.nearClipPlane && v.z<cam.farClipPlane && v.x>=0 && v.x<=1 && v.y>=0 && v.y<=1) inside++;
                 }
-            Status=$"LT 0.23.0 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
+            Status=$"LT 0.24.0 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
         }
     }
 

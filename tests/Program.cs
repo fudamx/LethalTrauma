@@ -1144,6 +1144,35 @@ keys[Key.F3].wasPressedThisFrame=true;
 Tick();
 keys[Key.F3].wasPressedThisFrame=false;
 Check(Native.third,"third person test toggles in orbit");
+{
+    var sales=ShopPrices.Expand(new[]{60,90,45,75},2,7,2);
+    Check(sales.Length==9 && sales[7]==45 && sales[8]==75 && sales[0]==60 && sales[2]==100 && sales[6]==100,"store retains both vehicle prices after medical additions");
+    Check(ShopPrices.Expand(null,0,6,1)[6]==100,"vehicle stock before first sale");
+    var thump=BreathSound.Fall();
+    Check(Array.TrueForAll(thump,x=>float.IsFinite(x)&&Math.Abs(x)<1)&&Array.Exists(thump,x=>Math.Abs(x)>.4),"fall sound has audible unclipped impact");
+    Hold(local,null);
+    keys[Key.LeftAlt].isPressed=true;
+    keys[Key.T].wasPressedThisFrame=true; Tick(); keys[Key.T].wasPressedThisFrame=false;
+    Check(Training.Active,"spawn training patient alone");
+    World.aimed=true;
+    keys[Key.Digit3].wasPressedThisFrame=true;Tick();keys[Key.Digit3].wasPressedThisFrame=false;
+    keys[Key.LeftAlt].isPressed=false;
+    keys[Key.H].isPressed=true; Tick();
+    Check(plugin.Body.Subject=="Training" && (plugin.Body.Exam&Report.LostLeftArm)!=0 && plugin.Body.LostArms==0,"H inspects simulated patient after targeted injury");
+    keys[Key.H].isPressed=false;
+    var dressing24=Give(local,Supply.Bandage);
+    local.ActivateItem_performed(); Tick(2.3f);
+    Check(!dressing24.IsSpawned && Training.Patient.Bleeding==0,"practice uses actual held bandage");
+    Hold(local,null);
+    keys.f5Key.wasPressedThisFrame=true;Tick();keys.f5Key.wasPressedThisFrame=false;
+    Check(Training.Patient.Life.Down && !plugin.Body.Life.Down,"practice unconscious patient");
+    keys[Key.U].isPressed=true;Tick(2.7f);keys[Key.U].isPressed=false;
+    Check(!Training.Patient.Life.Down,"wake simulated teammate");
+    keys.f9Key.wasPressedThisFrame=true;Tick();keys.f9Key.wasPressedThisFrame=false;
+    Check(Training.Patient.LostArms==0,"reset practice patient");
+    round.connectedPlayersAmount=1;Tick();round.connectedPlayersAmount=0;World.aimed=false;
+    Check(!Training.Active,"remove training patient when guest joins");
+}
 keys[Key.LeftAlt].isPressed=true;
 keys[Key.Digit1].wasPressedThisFrame=true;
 Tick();
@@ -1156,5 +1185,36 @@ GameNetworkManager.Instance.localPlayerController = null;
 Tick();
 Call("OnDestroy");
 Check(Plugin.Instance == null, "unload");
+{
+    var used=new System.Collections.Generic.List<int>();
+    GeometryIndex.Collect(new[]{new[]{3,1,2},new[]{2,3,4}},new bool[5],used);
+    Check(used.Count==4 && used[0]==3 && used[3]==4,"pose only transforms referenced vertices across submeshes");
+    GeometryIndex.Collect(new[]{new[]{2,2,2}},new bool[5],used);
+    Check(used.Count==1 && used[0]==2,"pose invalidates old indices after loss");
+    if(Environment.GetEnvironmentVariable("LT_BENCH")=="1")
+    {
+        var points=new System.Numerics.Vector3[7998];
+        var tris=new int[1944*3];
+        for(int i=0;i<points.Length;i++) points[i]=new(i*.002f,i*.003f,i*.001f);
+        for(int i=0;i<tris.Length;i++) tris[i]=(i*17)%1856;
+        GeometryIndex.Collect(new[]{tris},new bool[points.Length],used);
+        var mat=System.Numerics.Matrix4x4.CreateRotationX(.75f);
+        float TransformPoint(int i)=>System.Numerics.Vector3.Transform(points[i],mat).Y;
+        foreach(bool indexed in new[]{false,true,false,true})
+        {
+            float sum=0;
+            var timer=System.Diagnostics.Stopwatch.StartNew();
+            long before=GC.GetAllocatedBytesForCurrentThread();
+            for(int frame=0;frame<3000;frame++)
+            {
+                if(indexed) foreach(int i in used) sum+=TransformPoint(i);
+                else for(int i=0;i<points.Length;i++) sum+=TransformPoint(i);
+            }
+            long bytes=GC.GetAllocatedBytesForCurrentThread()-before;
+            timer.Stop();
+            Console.WriteLine($"Pose indexed={indexed} ms={timer.Elapsed.TotalMilliseconds:F2} allocated={bytes} sum={sum}");
+        }
+    }
+}
 if (args.Length != 0) new SvgPanel().Save(args[0]);
 Console.WriteLine($"{count} checks passed");

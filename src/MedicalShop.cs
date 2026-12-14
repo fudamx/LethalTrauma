@@ -46,6 +46,7 @@ internal static class MedicalShop
             n.result.terminalOptions!=null && n.result.terminalOptions.Any(o=>o.noun!=null && o.noun.word=="confirm" && o.result!=null));
         if(template==null || buy==null || sample==null){Debug.LogWarning("[LT shop] Missing purchase template");return;}
         var items=t.buyableItemsList.ToList();
+        int originalCount=items.Count;
         var keywords=t.terminalNodes.allKeywords.ToList();
         var nouns=buy.compatibleNouns.ToList();
 
@@ -107,7 +108,8 @@ internal static class MedicalShop
         buy.compatibleNouns=nouns.ToArray();
         t.terminalNodes.allKeywords=keywords.ToArray();
         t.buyableItemsList=items.ToArray();
-        Array.Resize(ref t.itemSalesPercentages,items.Count);
+        // Terminal indexes vehicles after all items, in the same sales array.
+        t.itemSalesPercentages=ShopPrices.Expand(t.itemSalesPercentages,originalCount,items.Count,t.buyableVehicles?.Length??0);
         for(int j=0;j<items.Count;j++)
             if(t.itemSalesPercentages[j]==0 || Bag(items[j]) || (items[j]!=null && products.ContainsKey(items[j]))) t.itemSalesPercentages[j]=100;
         Debug.Log("[LT shop] Medical catalog registered");

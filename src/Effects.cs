@@ -11,6 +11,24 @@ internal sealed class Effects
     private AudioLowPassFilter? lowPass;
     readonly AudioClip?[] breaths=new AudioClip?[4];
     int next;
+    AudioSource? helmet;
+    static AudioClip? impact;
+    internal static void Fall(Vector3 position)
+    {
+        if(impact==null)
+        {
+            var samples=BreathSound.Fall();
+            impact=AudioClip.Create("LT suit impact",samples.Length,1,BreathSound.Rate,false);
+            impact.SetData(samples,0);
+        }
+        var go=new GameObject("LT fall");
+        go.transform.position=position;
+        var source=go.AddComponent<AudioSource>();
+        source.clip=impact; source.spatialBlend=1; source.volume=.74f;
+        source.minDistance=2; source.maxDistance=11; source.rolloffMode=AudioRolloffMode.Linear;
+        source.PlayDelayed(.22f);
+        Object.Destroy(go,1f);
+    }
     public static void Whisper(PlayerControllerB player)
     {
         if(player==null || player.isPlayerDead || RoundManager.Instance==null) return;
@@ -32,7 +50,16 @@ internal sealed class Effects
             clip.SetData(samples,0);
             breaths[slot]=clip;
         }
-        AudioSource.PlayClipAtPoint(clip,p.gameplayCamera.transform.position,.23f);
+        if(helmet==null || helmet.transform!=p.gameplayCamera.transform)
+        {
+            if(helmet!=null) Object.Destroy(helmet);
+            helmet=p.gameplayCamera.gameObject.AddComponent<AudioSource>();
+            helmet.playOnAwake=false;
+            helmet.spatialBlend=0;
+            helmet.dopplerLevel=0;
+            helmet.reverbZoneMix=0;
+        }
+        helmet.PlayOneShot(clip,.088f);
     }
 
     public void Sound(PlayerControllerB? p, bool down)
@@ -79,6 +106,9 @@ internal sealed class Effects
     {
 
         ClearFilters();
+        if(helmet!=null) Object.Destroy(helmet);
+        if(impact!=null) Object.Destroy(impact);
+        helmet=null; impact=null;
         for(int i=0;i<breaths.Length;i++)
         {
             if(breaths[i]!=null) Object.Destroy(breaths[i]);

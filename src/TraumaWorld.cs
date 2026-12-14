@@ -107,6 +107,12 @@ internal static class TraumaWorld
 
     // Snapshot the posed suit before hiding the lost bones. Keep the source UVs
     // and submeshes. Some Unity builds strip CPU-readable skin weight buffers.
+    internal static void DisposeModel(GameObject model)
+    {
+        var filter=model.GetComponent<MeshFilter>();
+        if(filter!=null && filter.sharedMesh!=null) Object.Destroy(filter.sharedMesh);
+        Object.Destroy(model);
+    }
     private static bool Snapshot(GameObject model,PlayerControllerB p,Limb limb)
     {
         foreach(bool geometric in new[]{false,true})
@@ -177,6 +183,16 @@ internal static class TraumaWorld
                 Debug.LogWarning($"[LT part] {skin.name} {limb} rejected bounds={mesh.bounds.size} distance={(centre-p.transform.position).magnitude:F2}");
                 Object.Destroy(mesh);return false;
             }
+            if(limb==Limb.Head)
+            {
+                // Bake in helmet space so initial camera yaw matches the player.
+                var inverse=Quaternion.Inverse(p.transform.rotation);
+                for(int i=0;i<vertices.Length;i++) vertices[i]=inverse*vertices[i];
+                mesh.vertices=vertices;
+                mesh.RecalculateNormals();
+                mesh.RecalculateBounds();
+                model.transform.rotation=p.transform.rotation;
+            }
             model.transform.position=centre;
             model.AddComponent<MeshFilter>().sharedMesh=mesh;
             model.AddComponent<MeshRenderer>().sharedMaterials=mats.ToArray();
@@ -187,7 +203,7 @@ internal static class TraumaWorld
 
     internal static void Spawn(int number, ulong owner, Limb limb, Vector3 end, bool animate)
     {
-        if (pieces.TryGetValue(number,out var prev) && prev.Model != null) Object.Destroy(prev.Model);
+        if (pieces.TryGetValue(number,out var prev) && prev.Model != null) DisposeModel(prev.Model);
         var p = World.Player(owner);
         if(p==null && StartOfRound.Instance!=null)
             foreach(var candidate in StartOfRound.Instance.allPlayerScripts)
@@ -199,6 +215,7 @@ internal static class TraumaWorld
         var piece = new Piece { Owner=owner, Limb=limb, Model=model, Start=start, End=end,
             Born=Time.time - (animate ? 0f : 5f), Facing=p == null ? Quaternion.identity : p.transform.rotation };
         pieces[number] = piece;
+        if(limb==Limb.Head && p!=null) model.transform.rotation=p.transform.rotation;
         if(p!=null && Snapshot(model,p,limb))
         {
             piece.Start=model.transform.position;
@@ -284,7 +301,7 @@ internal static class TraumaWorld
             if (piece.Model == null) continue;
             var tr = piece.Model.transform;
             bool head = piece.Limb == Limb.Head;
-            bool hide = head && body.Terminal && owner != null && owner.actualClientId == piece.Owner;
+            bool hide = head && !Native.Third && body.Terminal && owner != null && owner.actualClientId == piece.Owner;
             if (piece.Hidden != hide) { foreach (var mesh in piece.Model.GetComponentsInChildren<Renderer>(true)) mesh.forceRenderingOff=hide; piece.Hidden = hide; }
             if (Native.Owns(piece.Model) || (piece.Model.transform.parent!=null && piece.Model.transform.parent==StartOfRound.Instance.elevatorTransform)) continue;
             if (piece.Holder != Cases.NoId)
@@ -312,7 +329,7 @@ internal static class TraumaWorld
 
     internal static void Clear()
     {
-        foreach (var piece in pieces.Values) if (piece.Model != null) Object.Destroy(piece.Model);
+        foreach (var piece in pieces.Values) if (piece.Model != null) DisposeModel(piece.Model);
         pieces.Clear();
         foreach(var frame in stretchers.Values) if(frame!=null) Object.Destroy(frame);
         stretchers.Clear();

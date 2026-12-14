@@ -26,6 +26,21 @@ internal static class BreathSound
         }
         return samples;
     }
+    internal static float[] Fall()
+    {
+        var samples=new float[Rate/2];
+        var random=new Random(416);
+        double cloth=0;
+        for(int i=0;i<samples.Length;i++)
+        {
+            double t=i/(double)Rate;
+            cloth+=.28*(random.NextDouble()*2-1-cloth);
+            double thud=Math.Sin(t*(530-310*t))*Math.Exp(-19*t);
+            double buckle=t<.115?0:Math.Sin(2950*(t-.115))*Math.Exp(-42*(t-.115));
+            samples[i]=(float)((.72*thud+.22*buckle+.48*cloth*Math.Exp(-9*t))*Math.Min(1,t*360));
+        }
+        return samples;
+    }
     // Turbulent airflow shaped by a few broad vocal tract resonances.
     internal static float[] Make(int variant)
     {
@@ -33,7 +48,7 @@ internal static class BreathSound
         double length=.78+.055*variant;
         var data=new float[(int)(Rate*length)];
         double[] a=new double[3],b=new double[3],x=new double[3],y=new double[3];
-        double[] hz={475,1270,2540},width={215,490,850};
+        double[] hz={325,870,1750},width={160,360,660};
         for(int j=0;j<3;j++)
         {
             double r=Math.Exp(-Math.PI*width[j]/Rate);
@@ -53,7 +68,9 @@ internal static class BreathSound
                 y[j]=x[j];x[j]=z;
             }
             double env=Math.Pow(Math.Sin(Math.PI*t),1.35)*(1.36-t)*(.93+.07*Math.Sin(t*19+variant)+flutter*2);
-            double sample=(x[0]*.37+x[1]*(.88-.36*t)+x[2]*.36)*env;
+            // Short internal reflection and a low regulator resonance.
+            double reflected=i>=144?data[i-144]*.24:0;
+            double sample=(x[0]*.86+x[1]*(.52-.26*t)+x[2]*.08+reflected)*env;
             peak=Math.Max(peak,Math.Abs(sample));
             data[i]=(float)sample;
         }

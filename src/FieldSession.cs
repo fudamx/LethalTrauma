@@ -247,6 +247,17 @@ internal sealed partial class FieldSession
             if (active != null) Reply(sender, Snapshot(active));
             return;
         }
+        Member? dummy=null;
+        bool training=treating && p.Peer==Training.Id;
+        if(training)
+        {
+            if(sender!=Id || !wire.Server || player==null || !Training.Aim(player) ||
+                StartOfRound.Instance.connectedPlayersAmount!=0 || (Care)p.Data==Care.Ship)
+            { Reject(sender); return; }
+            dummy=new Member();
+            dummy.State=Training.Patient.State();
+        }
+        var recipient=dummy??(members.TryGetValue(p.Peer,out var member)?member:null);
         switch (p.Op)
         {
             case Op.Move:
@@ -255,10 +266,10 @@ internal sealed partial class FieldSession
                 return;
             case Op.Begin:
                 actor.Begin=default;
-                if(!members.TryGetValue(p.Peer,out var start) || !World.Alive(p.Peer) ||
-                    (sender!=p.Peer && !World.WithinReach(sender,p.Peer))) break;
-                var initial=TraumaState.Exact((Care)p.Data,start.State);
-                if(TraumaState.Need(initial)==0 || (start.State&TraumaState.Need(initial))!=TraumaState.Need(initial)
+                if(recipient==null || (!training && !World.Alive(p.Peer)) ||
+                    (!training && sender!=p.Peer && !World.WithinReach(sender,p.Peer))) break;
+                var initial=TraumaState.Exact((Care)p.Data,recipient.State);
+                if(TraumaState.Need(initial)==0 || (recipient.State&TraumaState.Need(initial))!=TraumaState.Need(initial)
                     || !TraumaState.Hands(actor.State,initial)) break;
                 p.Data=(int)initial;
                 actor.Begin = p;
@@ -276,21 +287,26 @@ internal sealed partial class FieldSession
                 if (needed == Report.None || begin.Op != Op.Begin || begin.Peer != p.Peer ||
                     begin.CaseId != p.CaseId || begin.Arg != p.Arg || !TraumaState.Hands(actor.State,c) || (!free && begin.Stock!=p.Stock) || Time.time - actor.Started + .25f < duration
                     || Time.time - actor.Started > duration + 4f) break;
-                if (!members.TryGetValue(p.Peer, out var patient) || !World.Alive(p.Peer) ||
-                    (patient.State & needed) != needed || (patient.State & Report.Active) == 0) break;
-                if ((patient.State & Report.Head) != 0) break;
-                if (sender != p.Peer && (c == Care.Ship || !World.WithinReach(sender, p.Peer))) break;
+                if (recipient==null || (!training && !World.Alive(p.Peer)) ||
+                    (recipient.State & needed) != needed || (recipient.State & Report.Active) == 0) break;
+                if ((recipient.State & Report.Head) != 0) break;
+                if (!training && sender != p.Peer && (c == Care.Ship || !World.WithinReach(sender, p.Peer))) break;
                 if (c == Care.Ship && !World.OnShip(sender)) break;
                 if(c==Care.Wake && sender==p.Peer) break;
                 if(!free && (use==Supply.Empty || !drops.Remove(p.Arg))) break;
-                patient.State &= ~needed;
+                if(training)
+                {
+                    Training.Patient.ApplyCare(c);
+                    World.PoseDummy(Training.Patient);
+                }
+                recipient.State &= ~needed;
                 if(c!=Care.Ship)
                 {
-                    patient.Awaiting|=needed;
-                    patient.Deadline=Time.time+2f;
+                    recipient.Awaiting|=needed;
+                    recipient.Deadline=Time.time+2f;
                 }
-                if (c == Care.Wake) patient.State &= ~Report.Eyes;
-                if (c == Care.Ship) patient.State = Report.Active | Report.Ship;
+                if (c == Care.Wake) recipient.State &= ~Report.Eyes;
+                if (c == Care.Ship) recipient.State = Report.Active | Report.Ship;
                 Announce(new Packet { Op = Op.Treated, Actor = sender, Peer = p.Peer, Data = (int)c,
                     CaseId = Cases.NoId, Arg=free?-1:p.Arg });
                 return;

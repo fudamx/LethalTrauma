@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.23.0")]
+[BepInPlugin(Id, "Lethal Trauma", "0.24.0")]
 public sealed class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -91,13 +91,13 @@ public sealed class Plugin : BaseUnityPlugin
         dropKey = Config.Bind("Controls", "DropMedical", Key.X, "Place selected supply on the floor.");
         pickupKey = Config.Bind("Controls", "TakeMedical", Key.C, "Pick up nearby medical supply.");
         testMode = Config.Bind("Testing", "SoloKeys", false,
-            "While alone, F5 faints, F6 simulates a fall, F7 a blow, F8 a wound, F9 clears trauma. Left Alt + 1-4 remove legs then arms. Left Alt + 5 starts a fatal head injury.");
+            "While alone, Left Alt + T toggles a training patient. Aim at it to redirect test injuries. F5 faints, F6 simulates a fall, F7 a blow, F8 a wound, F9 clears trauma. Left Alt + 1-4 remove legs then arms. Left Alt + 5 starts a fatal head injury.");
         try
         {
             Instance = this;
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.23.0 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.24.0 loaded.");
         }
         catch (Exception ex)
         {
@@ -150,6 +150,7 @@ public sealed class Plugin : BaseUnityPlugin
         grid.Close();
         openWhenReady = Cases.NoId;
         Crawl(null);
+        Training.Clear();
         owner = player;
         pendingDeath = null;
         atmosphere.Clear();
@@ -289,6 +290,7 @@ public sealed class Plugin : BaseUnityPlugin
     {
         if(keys[Key.LeftAlt].isPressed && keys[Key.F3].wasPressedThisFrame) atmosphere.Diagnostic=!atmosphere.Diagnostic;
         if (!testMode.Value || StartOfRound.Instance.connectedPlayersAmount != 0) return;
+        if(owner!=null && Training.Input(owner,keys,t=>Notify(t))) return;
         if (!keys[Key.LeftAlt].isPressed && keys[Key.F3].wasPressedThisFrame) Native.Toggle();
         if (keys[Key.LeftAlt].isPressed && keys[Key.Digit1].wasPressedThisFrame) RemoveLimb(Limb.LeftLeg);
         else if (keys[Key.LeftAlt].isPressed && keys[Key.Digit2].wasPressedThisFrame) RemoveLimb(Limb.RightLeg);
@@ -363,6 +365,7 @@ public sealed class Plugin : BaseUnityPlugin
 
         var keys = Keyboard.current;
         bool busy = Busy(p);
+        if(Training.Active && (!testMode.Value || round.connectedPlayersAmount!=0)) Training.Clear();
         if (!busy && keys != null) SoloTest(keys);
         if (Body.Terminal) return;
         SlotLoss.Update(p,Body);
@@ -438,12 +441,13 @@ public sealed class Plugin : BaseUnityPlugin
         link.EquipHeld();
         if(link.Pending || Body.Treatment!=Care.None || Body.LostArms==2 || p.isGrabbingObjectAnimation) return;
         var target=World.Aim(p,link);
-        var id=target==null?link.Id:target.actualClientId;
-        var state=target==null?Body.State():link.Read(id);
+        bool practice=Training.Aim(p);
+        var id=practice?Training.Id:target==null?link.Id:target.actualClientId;
+        var state=practice?Training.Patient.State():target==null?Body.State():link.Read(id);
         if((state&Report.Head)!=0) return;
         if(kind==Supply.Monitor)
         {
-            int m=target==null?Body.Monitor:link.Reading(id);
+            int m=practice?Training.Patient.Monitor:target==null?Body.Monitor:link.Reading(id);
             Notify(m==0?"No signal":$"{m&255} BPM / Air {(m>>22)&127}% / Blood {(m>>8)&127}%");
             return;
         }
@@ -594,12 +598,13 @@ public sealed class Plugin : BaseUnityPlugin
         if (!showHud || link.Pending) { Body.Cancel(); return; }
         var kit = Body.Kit;
         var target = World.Aim(p, link);
-        var report = target == null ? Report.None : link.Read(target.actualClientId);
-        bool remote=showPanel && target!=null && (!self || help);
-        Body.Subject=remote?target!.playerUsername:"";
+        bool practice=Training.Aim(p);
+        var report = practice?Training.Patient.State():target == null ? Report.None : link.Read(target.actualClientId);
+        bool remote=showPanel && (practice || target!=null) && (!self || help);
+        Body.Subject=remote?practice?"Training":target!.playerUsername:"";
         Body.Exam=remote?report:Body.State();
-        Body.ExamHealth=remote?target!.health:p.health;
-        Body.Reading=remote?link.Reading(target!.actualClientId):Body.Monitor;
+        Body.ExamHealth=remote?practice?Training.Health:target!.health:p.health;
+        Body.Reading=remote?practice?Training.Patient.Monitor:link.Reading(target!.actualClientId):Body.Monitor;
         Body.ExamKey=(remote?otherKey.Value:careKey.Value).ToString();
         var offer = (report&Report.Down)!=0?Care.Wake:Care.None;
         if(applying!=Cases.NoId)
@@ -607,7 +612,7 @@ public sealed class Plugin : BaseUnityPlugin
             bool other=patientId!=link.Id;
             var velocity=p.thisController?.velocity??Vector3.zero;
             if(Body.Treatment!=procedure || applying!=Cases.Id(Cases.Held(p)) ||
-                other && (target==null || patientId!=target.actualClientId) ||
+                other && (practice?patientId!=Training.Id:target==null || patientId!=target.actualClientId) ||
                 ((other?report:Body.State())&TraumaState.Need(procedure))==0 ||
                 velocity.x*velocity.x+velocity.z*velocity.z>=.09f || p.isClimbingLadder ||
                 p.inSpecialInteractAnimation || p.thisController==null || !p.thisController.isGrounded)
@@ -625,10 +630,11 @@ public sealed class Plugin : BaseUnityPlugin
         var heldKind=link.Held(Cases.Held(p));
         if(heldKind!=Supply.Empty)
         {
-            prompt="[LMB] "+MedicalKit.Name(heldKind)+" / "+(target==null?"Self":target.playerUsername);
+            prompt="[LMB] "+MedicalKit.Name(heldKind)+" / "+(practice?"Training":target==null?"Self":target.playerUsername);
             return;
         }
-        if (target != null && offer != Care.None)
+        if(practice) prompt=offer==Care.Wake?"[U] Wake / Training":"[H] Inspect / Training";
+        else if (target != null && offer != Care.None)
             prompt = "[" + otherKey.Value + "]  " + PanelLayout.ActionName(offer) + " • " + target.playerUsername;
         else if (kit.Available && World.Nearest(p) != 0) prompt = "[E] Grab   [LMB] Pack";
         else if (kit.Available) prompt = "[LMB] Medic bag   " + (4-kit.Count(Supply.Empty)) + " / 4";
@@ -668,7 +674,7 @@ public sealed class Plugin : BaseUnityPlugin
                 (Body.State() & Report.Injured) != 0 ? ("Equip a supply and click LMB") : Body.Injured ? "Limbs restored in orbit" : "No injuries");
             return;
         }
-        ulong id = help ? target!.actualClientId : link.Id;
+        ulong id = help ? practice?Training.Id:target!.actualClientId : link.Id;
         if(Body.Treatment!=Care.None && (patientId!=id || Body.Treatment!=action))
         {
             Body.Cancel();

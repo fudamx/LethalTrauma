@@ -41,7 +41,7 @@ namespace UnityEngine.InputSystem
         public float axis;
         public T ReadValue<T>()=>(T)(object)axis;
     }
-    public enum Key { None, H, J, U, Q, V, Z, X, C, M, Escape, Y, Digit1, Digit2, Digit3, Digit4, Digit5, F3, LeftAlt, LeftArrow, RightArrow }
+    public enum Key { None, H, J, U, Q, V, Z, X, C, M, Escape, Y, Digit1, Digit2, Digit3, Digit4, Digit5, F3, LeftAlt, LeftArrow, RightArrow, T }
     public class KeyState { public bool isPressed, wasPressedThisFrame, wasReleasedThisFrame; }
     public class Mouse
     {
@@ -54,7 +54,7 @@ namespace UnityEngine.InputSystem
     {
         public static Keyboard current = new();
         public KeyState f5Key = new(), f6Key = new(), f7Key = new(), f8Key = new(), f9Key = new();
-        private KeyState[] map = { new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new() };
+        private KeyState[] map = System.Array.ConvertAll(new int[64], _ => new KeyState());
         public KeyState this[Key k] => map[(int)k];
     }
 }
@@ -296,6 +296,7 @@ namespace LethalTrauma
 {
     internal static class World
     {
+        internal static bool aimed; internal static bool CreateDummy(PlayerControllerB p)=>true; internal static void RemoveDummy(){} internal static bool AimDummy(PlayerControllerB p)=>aimed; internal static void PoseDummy(TraumaState body){}
         public static bool near = true;
         internal static readonly System.Collections.Generic.Dictionary<ulong,PlayerControllerB> players = new();
         internal static readonly System.Collections.Generic.Dictionary<ulong,GrabbableObject> items = new();

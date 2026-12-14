@@ -158,7 +158,15 @@ internal static class Native
         if(e.part && p.Data<4)
         {
             var filter=e.model.GetComponent<MeshFilter>();
-            if(filter!=null) e.vertices=filter.sharedMesh.vertices;
+            if(filter!=null)
+            {
+                var vertices=filter.sharedMesh.vertices;
+                // Extract zeroes unused suit vertices. Skip them during all 41 settling passes.
+                int count=0;
+                foreach(var v in vertices) if(v.sqrMagnitude>0) vertices[count++]=v;
+                System.Array.Resize(ref vertices,count);
+                e.vertices=vertices;
+            }
         }
         var item=Object.Instantiate(g.itemProperties);
         e.item=item;
@@ -214,7 +222,8 @@ internal static class Native
             ball.mass=p.Data==4?3.5f:p.Data<2?5f:2.5f;
             ball.isKinematic=!g.IsServer;
             sphere.enabled=g.IsServer;
-            sphere.material = new PhysicMaterial("LT rubber") {bounciness=.36f,dynamicFriction=.52f,staticFriction=.55f};
+            if(rubber==null) rubber=new PhysicMaterial("LT rubber") {bounciness=.16f,dynamicFriction=.52f,staticFriction=.55f};
+            sphere.sharedMaterial=rubber;
             e.model.layer=0;
             if(g.IsServer)
             {
@@ -228,8 +237,10 @@ internal static class Native
 
                     ball.angularDrag=.75f;
                     ball.maxAngularVelocity=22f;
-                    ball.velocity=Vector3.ClampMagnitude(a.thisController!=null?a.thisController.velocity:Vector3.zero,e.deck!=null?1.5f:5f)+a.transform.forward*2.7f+Vector3.up*1.25f;
-                    ball.angularVelocity=a.transform.right*10f+a.transform.forward*4f;
+                    ball.interpolation=RigidbodyInterpolation.Interpolate;
+                    ball.velocity=Vector3.ClampMagnitude(a.thisController!=null?a.thisController.velocity:Vector3.zero,4f)
+                        +a.transform.forward*.68f+a.transform.right*.33f+Vector3.up*.48f;
+                    ball.angularVelocity=a.transform.right*2.1f+a.transform.forward*1.25f;
                     if(p.Data!=4)
                     {
                         float side=p.Data%2==0?-1f:1f;
@@ -403,12 +414,12 @@ internal static class Native
         {
             var e=table[id];
             if(e.item!=null) Object.Destroy(e.item);
-            if(e.model!=null) Object.Destroy(e.model);
+            if(e.model!=null) TraumaWorld.DisposeModel(e.model);
             table.Remove(id);
         }
         // Bake before disabling the local renderers, including the first frame of a new loss.
         if(third && owner!=null && !body.Terminal && owner.gameplayCamera!=null) Visor.Body(owner);
-        if(owner!=null && (third || body.Crawling))
+        if(owner!=null && (third || (!body.Terminal && body.Crawling)))
         {
             Hide(owner.thisPlayerModel);Hide(owner.thisPlayerModelLOD1);Hide(owner.thisPlayerModelLOD2);
             if(third)
@@ -432,5 +443,6 @@ internal static class Native
         if(player!=null){shadows=player.shadowCastingMode;enabled=player.enabled;player.enabled=false;}
         if(arms!=null){off=arms.forceRenderingOff;arms.forceRenderingOff=true;}
     }
-    internal static void Clear(){Restore();third=false;foreach(var e in table.Values) if(e.item!=null) Object.Destroy(e.item);table.Clear();}
+    static PhysicMaterial? rubber;
+    internal static void Clear(){if(rubber!=null) Object.Destroy(rubber);rubber=null;Restore();third=false;foreach(var e in table.Values) if(e.item!=null) Object.Destroy(e.item);table.Clear();}
 }

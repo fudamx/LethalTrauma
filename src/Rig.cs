@@ -588,7 +588,8 @@ internal sealed class Rig
                     if(BoneNames.Match(candidate.name,Limb.Head)) { skull=candidate; break; }
                 if(skull!=null) Link(skull,skull.position+Vector3.up*.075f,Vector3.up,.27f,.15f,4f,torso);
             }
-            torso.velocity=p.transform.forward*.55f;
+            torso.velocity=p.transform.forward*.55f+Vector3.ClampMagnitude(
+                p.thisController!=null?p.thisController.velocity:Vector3.zero,4f);
             torso.angularVelocity=p.transform.right*2.7f+p.transform.forward*.65f;
             var animator=p.playerBodyAnimator;
             var arms=animator!=null?ArmBones(p,animator):new Transform?[6];
@@ -1070,6 +1071,7 @@ internal sealed class Rig
                     activeFalls.Add(p);
                     if(!falls.TryGetValue(p,out var fall) || fall.State!=lost || fall.Rising)
                     {
+                        if(fall==null || fall.Rising) Effects.Fall(p.transform.position+Vector3.up*.25f);
                         fall?.Dispose();
                         falls[p]=fall=new Collapse(p,bone,lost);
                     }
@@ -1127,8 +1129,30 @@ internal sealed class Rig
                 }
                 var helmet = TraumaWorld.Helmet(id);
                 if (helmet != null)
-                    camera.SetPositionAndRotation(helmet.position + Vector3.up*.045f,helmet.rotation);
-                else camera.position = p.transform.position + Vector3.up*.28f;
+                {
+                    if(Native.Third)
+                    {
+                        var focus=Vector3.Lerp(helmet.position,p.transform.position+Vector3.up*.55f,.5f);
+                        var dir=(-p.transform.forward+Vector3.up*.55f).normalized;
+                        float distance=Physics.SphereCast(focus,.1f,dir,out var wall,2.7f,
+                            round.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore)?Mathf.Max(.12f,wall.distance-.1f):2.7f;
+                        camera.SetPositionAndRotation(focus+dir*distance,Quaternion.LookRotation(-dir));
+                        continue;
+                    }
+                    var before=camera.rotation;
+                    var origin=camera.position;
+                    camera.SetPositionAndRotation(helmet.TransformPoint(new Vector3(0,.035f,.055f)),helmet.rotation);
+                    if(p.localVisor!=null && !p.localVisor.IsChildOf(camera) && !camera.IsChildOf(p.localVisor))
+                    {
+                        visor=p.localVisor;
+                        Save(visor);
+                        var delta=camera.rotation*Quaternion.Inverse(before);
+                        visorPose=delta*visor.rotation;
+                        visor.SetPositionAndRotation(camera.position+delta*(visor.position-origin),visorPose);
+                        eye=p.gameplayCamera;
+                        UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering+=BeforeCamera;
+                    }
+                }
             }
             else if (carrier != null)
                 camera.position=rescue==Rescue.Drag?p.transform.position+Vector3.up*.38f:
