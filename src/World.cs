@@ -8,6 +8,20 @@ namespace LethalTrauma;
 internal static partial class World
 {
     private static readonly Dictionary<int, GameObject> floorItems = new();
+    static readonly Collider[] overhead=new Collider[16];
+    internal static bool CanStand(PlayerControllerB player)
+    {
+        var feet=player.transform.position;
+        int count=Physics.OverlapCapsuleNonAlloc(feet+Vector3.up*.89f,feet+Vector3.up*1.59f,
+            .22f,overhead,StartOfRound.Instance.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore);
+        bool clear=count<overhead.Length;
+        for(int i=0;i<count;i++)
+        {
+            if(overhead[i]!=null && !overhead[i].transform.IsChildOf(player.transform)) clear=false;
+            overhead[i]=null!;
+        }
+        return clear;
+    }
     private static readonly Dictionary<int, Material> palette = new();
     private static readonly Vector3[] corners = new Vector3[4];
 

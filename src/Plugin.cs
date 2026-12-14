@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.26.4")]
+[BepInPlugin(Id, "Lethal Trauma", "0.26.5")]
 public sealed class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -105,7 +105,7 @@ public sealed class Plugin : BaseUnityPlugin
             Instance = this;
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.26.4 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.26.5 loaded.");
         }
         catch (Exception ex)
         {
@@ -438,7 +438,10 @@ public sealed class Plugin : BaseUnityPlugin
             Body.Prone=false;
         else if(!busy && !grid.Open && !Body.Immobile && Body.LostLegs==0 && p.thisController!=null &&
                 p.thisController.isGrounded && KeyDown(keys,proneKey.Value))
-            Body.Prone=!Body.Prone;
+        {
+            if(Body.Prone && !World.CanStand(p)) Notify("Not enough room to stand");
+            else Body.Prone=!Body.Prone;
+        }
         Crawl(p);
         var life = Body.Life;
         atmosphere.Update(p,Body);
@@ -453,7 +456,15 @@ public sealed class Plugin : BaseUnityPlugin
             !busy && KeyDown(keys, blinkKey.Value), p.isSprinting && Body.CanRun, submerged,
             autoBreathe.Value || busy, airSeconds.Value/Body.BreathCost, Interval, Body.Legs + Body.Arms, Body.Bleeding);
         if(breath) { effects.Inhale(p); field.Breathe(); }
-        if (before != Blackout.None && !life.Down) Notify("Recovered / " + PanelLayout.Reason(before));
+        if (before != Blackout.None && !life.Down)
+        {
+            if(!Body.Carried && !Body.Crawling && !p.inVehicleAnimation && !p.isClimbingLadder && !p.inSpecialInteractAnimation && !World.CanStand(p))
+            {
+                Body.Prone=true;
+                Crawl(p);
+            }
+            Notify("Recovered / " + PanelLayout.Reason(before));
+        }
         if (life.Down) Body.Cancel();
         if(Body.Circulate(Time.deltaTime,p.isSprinting)) PassOut(Blackout.Bleeding,0);
         if(Body.Blood<=0 && !Body.Terminal) p.KillPlayer(Vector3.zero,true,CauseOfDeath.Unknown);

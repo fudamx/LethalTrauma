@@ -296,6 +296,8 @@ namespace LethalTrauma
 {
     internal static class World
     {
+        internal static bool blocked;
+        internal static bool CanStand(PlayerControllerB player)=>!blocked;
         internal static bool aimed; internal static bool CreateDummy(PlayerControllerB p)=>true; internal static void RemoveDummy(){} internal static bool AimDummy(PlayerControllerB p)=>aimed; internal static void PoseDummy(TraumaState body){}
         public static bool near = true;
         internal static readonly System.Collections.Generic.Dictionary<ulong,PlayerControllerB> players = new();
