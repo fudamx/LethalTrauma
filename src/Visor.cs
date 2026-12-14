@@ -13,18 +13,58 @@ internal static partial class Visor
         var tex=new Texture2D(w,h,TextureFormat.RGBA32,false);
         var pixels=new Color32[w*h];
         var rng=new System.Random(271);
-        Color32 tint=BloodArt.Tint;
-        for(int i=0;i<165;i++)
+        tex.wrapMode=TextureWrapMode.Clamp;
+        Color dark=new Color32(61,4,6,255),wet=new Color32(82,8,8,255);
+        void Stamp(int x,int y,int radius,float length,float drift)
         {
-            int x=rng.Next(w),y=rng.Next(h),radius=i<15?rng.Next(19,58):rng.Next(4,15);
-            if(System.Math.Abs(x-w/2)<296 && System.Math.Abs(y-h/2)<232) continue;
-            for(int v=-radius*2;v<=radius;v++) for(int u=-radius;u<=radius;u++)
+            int extent=2*radius;
+            int bottom=Mathf.CeilToInt(length*radius)+extent;
+            for(int v=-bottom;v<=extent;v++)
             {
-                if((uint)(x+u)>=w || (uint)(y+v)>=h) continue;
-                float d=(u*u+v*v*(v<0?.45f:1f))/(radius*radius);
-                if(d>=1) continue;
-                float alpha=Mathf.Clamp01((1-d)*radius*.45f);
-                pixels[(y+v)*w+x+u]=new Color32(tint.r,tint.g,tint.b,(byte)((200-95*d)*alpha));
+                if((uint)(y+v)>=h) continue;
+                float down=-v/(float)radius;
+                float t=length>0?Mathf.Clamp01(down/length):0;
+                float axis=t*drift+.08f*Mathf.Sin(4*t+x)*t;
+                for(int u=-extent;u<=extent;u++)
+                {
+                    if((uint)(x+u)>=w) continue;
+                    float a=u/(float)radius;
+                    if(down>2 && (Mathf.Abs(a-axis)>.62f || down>length+.62f)) continue;
+                    float broad=Mathf.PerlinNoise(32+x*.1f+a*2,16+y*.1f+down*2);
+                    float fine=Mathf.PerlinNoise(40+a*9,80+down*11+x);
+                    float warp=.62f*(broad-.5f)+.21f*(fine-.5f);
+                    float ray=Mathf.Max(0,Mathf.Sin(7*Mathf.Atan2(down,a)+broad*5));
+                    float d=Mathf.Sqrt(a*a+down*down)+warp-.45f*ray*ray*ray*ray;
+                    if(length>0)
+                    {
+                        float dx=a-axis,dy=down-length*t;
+                        float width=.095f+.16f*(1-t)+.21f*Mathf.Pow(t,10)+.06f*broad;
+                        float drip=Mathf.Sqrt(dx*dx+dy*dy)/width;
+                        d=Mathf.Min(d,drip+.18f*warp);
+                    }
+                    float opacity=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.61f,1.08f,d));
+                    if(opacity<=0) continue;
+                    // Feather away from the sight line even for long runs.
+                    float cx=(x+u-w*.5f)/290,cy=(y+v-h*.5f)/215;
+                    opacity*=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.6f,1.45f,cx*cx+cy*cy));
+                    var colour=Color.Lerp(dark,wet,.55f*broad+.45f*d);
+                    colour.a=opacity*(.94f-.22f*Mathf.Clamp01(d));
+                    int index=(y+v)*w+x+u;
+                    if(colour.a*255>pixels[index].a) pixels[index]=colour;
+                }
+            }
+        }
+        for(int i=0;i<32;i++)
+        {
+            int x=rng.Next(w),y=rng.Next(h),radius=rng.Next(14,44);
+            if(Mathf.Abs(x-w/2)<285 && Mathf.Abs(y-h/2)<210) continue;
+            Stamp(x,y,radius,i%3==0?rng.Next(3,8):0,(float)rng.NextDouble()-.5f);
+            for(int k=0;k<12;k++)
+            {
+                float angle=(float)rng.NextDouble()*Mathf.PI*2;
+                float reach=radius*(1.1f+3*(float)rng.NextDouble());
+                Stamp(x+(int)(reach*Mathf.Cos(angle)),y+(int)(reach*Mathf.Sin(angle)),
+                    rng.Next(2,10),k%5==0?2:0,0);
             }
         }
         tex.SetPixels32(pixels);tex.Apply(false,true);return tex;

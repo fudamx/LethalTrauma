@@ -13,6 +13,22 @@ void Check(bool condition, string description)
     count++;
     Console.WriteLine("OK  " + description);
 }
+for(int bits=0;bits<16;bits++)
+{
+    var model278=new TraumaState();
+    for(int k=0;k<4;k++)
+        if((bits&(1<<k))!=0) Check(model278.Sever((Limb)k),"sever limb "+k+" in "+bits);
+    var flags278=model278.State();
+    bool crawl278=(bits&3)!=0;
+    Check(model278.Crawling==crawl278 && TraceRules.Crawl(flags278)==crawl278,"local and remote crawl "+bits);
+    Check(TraceRules.HasHand(flags278,true)==((bits&4)==0) &&
+          TraceRules.HasHand(flags278,false)==((bits&8)==0),"independent pull arms "+bits);
+    Check((model278.Speed>0)==(bits!=15),"mobility with remaining limbs "+bits);
+}
+foreach(string bone278 in new[]{"spine.002","spine.003","chest","neck","shoulder.l","arm.r_upper","head"})
+    Check(!MotionRules.CrawlBody(bone278),"hide near camera "+bone278);
+foreach(string bone278 in new[]{"hips","arm.l_lower","arm.r_lower","hand.l","hand.r","mixamorig:leftforearm"})
+    Check(MotionRules.CrawlBody(bone278),"retain crawl bone "+bone278);
 Check(BoneNames.InvalidMask(3558,3558,false,Report.LostLegs|Report.LostLeftArm),"reject complete LOD2 loss");
 Check(BoneNames.InvalidMask(2302,2302,false,Report.LostLeftArm),"reject complete LOD3 loss");
 Check(!BoneNames.InvalidMask(7998,4717,false,Report.Loss),"retain valid torso");

@@ -34,7 +34,7 @@ internal sealed class CapSurface
 
 internal static class BloodArt
 {
-    static Texture2D? tissue;
+    static Texture2D? tissue,mask;
     static Material? section;
     static Color32? tint;
     internal static Color32 Tint
@@ -75,31 +75,43 @@ internal static class BloodArt
     internal static Material? Cap()
     {
         if(section!=null) return section;
-        var white=World.Surface(0xffffff);
-        if(white==null) return null;
-        section=new Material(white);
+        var shader=Shader.Find("HDRP/Lit");
+        if(shader==null || !shader.isSupported) return World.Surface(0x65090E);
+        section=new Material(shader){name="LT wet cross-section"};
         const int n=256;
         tissue=new Texture2D(n,n,TextureFormat.RGBA32,true){wrapMode=TextureWrapMode.Clamp};
+        mask=new Texture2D(n,n,TextureFormat.RGBA32,true,true){wrapMode=TextureWrapMode.Clamp};
         var pixels=new Color32[n*n];
+        var channels=new Color32[n*n];
         for(int y=0;y<n;y++) for(int x=0;x<n;x++)
         {
             float u=x/255f,v=y/255f;
-            float noise=Mathf.PerlinNoise(u*19,v*13);
-            float r=u+.044f*(noise-.5f);
-            Color flesh=Color.Lerp(new Color32(70,9,12,255),new Color32(197,57,51,255),noise);
-            if(r<.25f) flesh=r<.105f?new Color32(112,38,27,255):new Color32(235,207,161,255);
-            if(r>.93f) flesh=new Color32(69,29,20,255);
-            pixels[y*n+x]=flesh*(.77f+.3f*Mathf.PerlinNoise(u*91,v*47));
+            // Each wedge shares its rim endpoints with its neighbours.
+            float grain=Mathf.PerlinNoise(u*19,Mathf.Sin(v*Mathf.PI)*u*6);
+            float r=u+.044f*(grain-.5f);
+            float bone=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.08f,.115f,r))*
+                (1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.23f,.27f,r)));
+            Color flesh=Color.Lerp(new Color32(65,4,9,255),new Color32(158,24,31,255),grain);
+            pixels[y*n+x]=Color.Lerp(flesh,new Color32(237,221,186,255),bone);
+            channels[y*n+x]=new Color(0,1,1,Mathf.Lerp(.75f+.10f*grain,.39f,bone));
         }
         tissue.SetPixels32(pixels);tissue.Apply(true,true);
-        foreach(string name in new[]{"_BaseColorMap","_UnlitColorMap","_MainTex"})
-            if(section.HasProperty(name)) section.SetTexture(name,tissue);
+        mask.SetPixels32(channels);mask.Apply(true,true);
+        section.SetColor("_BaseColor",Color.white);
+        section.SetTexture("_BaseColorMap",tissue);
+        section.SetTexture("_MaskMap",mask);
+        section.SetFloat("_Metallic",0);
+        section.SetFloat("_Smoothness",.8f);
+        section.SetFloat("_SmoothnessRemapMin",0);
+        section.SetFloat("_SmoothnessRemapMax",1);
+        UnityEngine.Rendering.HighDefinition.HDMaterial.ValidateMaterial(section);
         return section;
     }
     internal static void Clear()
     {
         if(section!=null) Object.Destroy(section);
         if(tissue!=null) Object.Destroy(tissue);
+        if(mask!=null) Object.Destroy(mask);
         tint=null;
     }
 }

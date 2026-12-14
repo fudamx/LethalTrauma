@@ -449,6 +449,9 @@ internal static partial class Native
             {
                 HideHead(owner.headCostumeContainer);
                 HideHead(owner.playerGlobalHead);
+                // Keep the screen-space glass overlay while hiding the local rim.
+                HideHead(owner.headCostumeContainerLocal);
+                HideHead(owner.localVisor);
             }
         }
         if(!third || owner==null || body.Terminal || owner.gameplayCamera==null) return;

@@ -552,6 +552,36 @@ internal sealed partial class Rig
         cycle.weight=Mathf.MoveTowards(cycle.weight,Mathf.Clamp01(distance/(dt*.48f)),dt*6f);
         return cycle;
     }
+    readonly Dictionary<Transform,Quaternion> palms=new();
+    // Map the knuckles and thumb to a local frame once per hand. The thumb
+    // points inward on a planted hand, so the cross product changes sides.
+    static Quaternion PalmFrame(Transform hand,Transform fore,bool left)
+    {
+        Vector3 fingers=Vector3.zero,thumb=Vector3.zero,index=Vector3.zero,little=Vector3.zero;
+        foreach(Transform child in hand)
+        {
+            string key=child.name.ToLowerInvariant();
+            var point=hand.InverseTransformDirection(child.position-hand.position);
+            if(key.Contains("thumb")) thumb=point;
+            else if(key.Contains("finger") || key.Contains("index") || key.Contains("middle") ||
+                key.Contains("ring") || key.Contains("pinky") || key.Contains("little"))
+            {
+                fingers+=point;
+                if(key.Contains("index")) index=point;
+                if(key.Contains("pinky") || key.Contains("little")) little=point;
+            }
+        }
+        if(fingers.sqrMagnitude<1e-6f)
+            fingers=hand.InverseTransformDirection(hand.position-fore.position);
+        var inward=index.sqrMagnitude>0 && little.sqrMagnitude>0?index-little:thumb;
+        var back=Vector3.Cross(fingers,inward)*(left?1:-1);
+        // Fingerless rigs use the opposite face of the uncorrected wrist.
+        if(back.sqrMagnitude<1e-10f)
+            back=hand.InverseTransformDirection(Vector3.down);
+        if(Vector3.Cross(fingers.normalized,back.normalized).sqrMagnitude<.001f)
+            back=Mathf.Abs(fingers.normalized.y)<.9f?Vector3.up:Vector3.forward;
+        return Quaternion.LookRotation(fingers,back);
+    }
     private void CrawlArms(PlayerControllerB p, Report lost, Stride cycle)
     {
         var animator = p.playerBodyAnimator;
@@ -560,8 +590,8 @@ internal sealed partial class Rig
         var speed = cycle.weight;
         for (int i=0;i<2;i++)
         {
-            if ((lost & (i==0 ? Report.LostLeftArm : Report.LostRightArm)) != 0) continue;
-            bool holding=p.isHoldingObject && TraumaState.Grip(lost)==i;
+            if(!TraceRules.HasHand(lost,i==0)) continue;
+            bool holding=p.isHoldingObject && (lost&Report.LostArms)==0 && TraumaState.Grip(lost)==i;
             var arm = links[i*3]; var fore = links[i*3+1]; var hand = links[i*3+2];
             if (arm == null || fore == null || hand == null || !fore.IsChildOf(arm) || !hand.IsChildOf(fore)) continue;
             float side = i==0 ? -1 : 1;
@@ -577,9 +607,10 @@ internal sealed partial class Rig
             float length=upper+lower;
             var target=arm.position+forward*length*(.70f+.21f*stroke)+outward*.055f;
             float floor=p.transform.position.y;
+            var normal=Vector3.up;
             if(SolidSurface.Cast(target+Vector3.up*.45f,Vector3.down,out var contact,1.15f) &&
                 contact.normal.y>.55f && Mathf.Abs(contact.point.y-floor)<.36f)
-                floor=contact.point.y;
+                {floor=contact.point.y;normal=contact.normal;}
             target.y=floor+.077f+.065f*lift;
             if(holding)
             {
@@ -619,11 +650,27 @@ internal sealed partial class Rig
                 // reaches full extension or crosses the edge of a stair.
                 var palm=hand.position+forward*.064f;
                 if(SolidSurface.Cast(palm+Vector3.up*.39f,Vector3.down,out var pad,.86f)
-                    && pad.normal.y>.55f) floor=Mathf.Max(floor,pad.point.y);
+                    && pad.normal.y>.55f && Mathf.Abs(pad.point.y-floor)<.36f)
+                    {floor=Mathf.Max(floor,pad.point.y);normal=pad.normal;}
                 float raise=Mathf.Max(support+.075f-fore.position.y,floor+.078f-hand.position.y);
                 if(raise>0) arm.position+=Vector3.up*Mathf.Min(.15f,raise);
+                Save(hand);
                 if(posesBySkin.TryGetValue(p.thisPlayerModel,out var pose) && pose.Rest(hand,out var rest))
-                {Save(hand);hand.localRotation=rest;}
+                    hand.localRotation=rest;
+                if(!palms.TryGetValue(hand,out var local))
+                    palms[hand]=local=PalmFrame(hand,fore,i==0);
+                var alongFloor=Vector3.ProjectOnPlane(forward,normal).normalized;
+                // Distribute pronation along the forearm without moving the wrist.
+                var axis=(hand.position-fore.position).normalized;
+                var from=Vector3.ProjectOnPlane(hand.rotation*local*Vector3.up,axis);
+                var to=Vector3.ProjectOnPlane(normal,axis);
+                if(from.sqrMagnitude>.001f && to.sqrMagnitude>.001f)
+                {
+                    float twist=Vector3.SignedAngle(from,to,axis);
+                    if(Mathf.Abs(twist)>165) twist=side*Mathf.Abs(twist);
+                    fore.rotation=Quaternion.AngleAxis(.65f*twist,axis)*fore.rotation;
+                }
+                hand.rotation=Quaternion.LookRotation(alongFloor,normal)*Quaternion.Inverse(local);
             }
         }
     }
@@ -973,7 +1020,8 @@ internal sealed partial class Rig
         if(p.IsOwner && !Native.Third)
         {
             var forward=p.transform.forward;
-            float offset=.20f;
+            destination+=Vector3.up*.055f;
+            float offset=.29f;
             if(Physics.SphereCast(destination,.075f,forward,out var wall,offset+.025f,
                 StartOfRound.Instance.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore))
                 offset=Mathf.Clamp(wall.distance-.025f,0,offset);
@@ -1146,11 +1194,22 @@ internal sealed partial class Rig
     }
 
     // LateUpdate overlay only. Restore() removes these overrides before animation.
-    readonly Dictionary<Transform,Quaternion> fixedLegs=new();
+    readonly Dictionary<Transform,Quaternion> fixedLimbs=new();
     void LockMissing(PlayerControllerB p,Transform root,Report lost)
     {
-        if((lost&Report.LostLegs)==0) return;
         posesBySkin.TryGetValue(p.thisPlayerModel,out var pose);
+        if((lost&Report.LostArms)!=0 && p.playerBodyAnimator!=null)
+        {
+            var animator=p.playerBodyAnimator;
+            if(!reach.TryGetValue(animator,out var chain)) reach[animator]=chain=ArmBones(p,animator);
+            for(int i=0;i<2;i++)
+            {
+                if(TraceRules.HasHand(lost,i==0)) continue;
+                var shoulder=chain[3*i]?.parent;
+                if(shoulder!=null && shoulder.name.ToLowerInvariant().Contains("shoulder")) Lock(shoulder);
+                for(int j=0;j<3;j++) Lock(chain[3*i+j]);
+            }
+        }
         for(int i=0;i<2;i++)
         {
             if((lost&(i==0?Report.LostLeftLeg:Report.LostRightLeg))==0) continue;
@@ -1170,10 +1229,10 @@ internal sealed partial class Rig
         void Lock(Transform? bone)
         {
             if(bone==null) return;
-            if(!fixedLegs.TryGetValue(bone,out var rest))
+            if(!fixedLimbs.TryGetValue(bone,out var rest))
             {
                 if(pose==null || !pose.Rest(bone,out rest)) rest=bone.localRotation;
-                fixedLegs[bone]=rest;
+                fixedLimbs[bone]=rest;
             }
             Save(bone);bone.localRotation=rest;
         }
@@ -1555,8 +1614,8 @@ internal sealed partial class Rig
         skins.Clear();
         spiral.Clear();
         corpses.Clear();
-        reach.Clear();leftHands.Clear();
-        strides.Clear(); motion.Clear();fixedLegs.Clear();
+        reach.Clear();leftHands.Clear();palms.Clear();
+        strides.Clear(); motion.Clear();fixedLimbs.Clear();
         foreach(var fall in falls.Values) fall.Dispose();
         falls.Clear();
         foreach(var sample in samples.Values) Object.Destroy(sample);
