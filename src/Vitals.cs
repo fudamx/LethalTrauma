@@ -38,6 +38,22 @@ internal sealed class Vitals
         float target=Math.Min(195f,72f+88f*Adrenaline+(sprint?48:0)+effort+injury+Math.Max(0,.3f-Air)*80f);
         Pulse=Step(Pulse,target,target>Pulse?.85f:.26f);
     }
+    internal float Fog {get;private set;}
+    internal float Scuffs {get;private set;}
+    internal void ImpactMark(int damage)
+    {
+        if(damage>=15) Scuffs=Math.Min(1,Scuffs+damage*.009f);
+    }
+    internal string AirGauge
+    {
+        get
+        {
+            int n=(int)Math.Ceiling(Air*8);
+            return "["+new string('|',n)+new string('.',8-n)+"]";
+        }
+    }
+    internal string EyeCue=>NextBlink<1?"NOW":NextBlink<2?"Soon":"Ready";
+    internal string Precision=>$"Air {Air:P0}   Blink {NextBlink:0.0}s   {(int)Math.Round(Pulse)} BPM";
     public float Air { get; private set; } = 1f;
     public float TimeLeft { get; private set; }
     public Blackout Cause { get; private set; }
@@ -49,12 +65,20 @@ internal sealed class Vitals
     public const float GraceSeconds=8f;
     public float Hypoxia => Math.Min(1f,emptySeconds/GraceSeconds);
     public bool EyesClosed => closed > 0 || Down;
-    public float Lid => Down ? 1f : Math.Min(1f, Math.Min(closed, BlinkSeconds - closed) / 0.018f);
+    public float Lid
+    {
+        get
+        {
+            if(Down) return 1;
+            float t=Math.Clamp(Math.Min(closed/.039f,(BlinkSeconds-closed)/.023f),0,1);
+            return t*t*(3-2*t);
+        }
+    }
     public const float BlinkSeconds = .115f;
 
     public void Reset(float next = 6f)
     {
-        Pressure=Recovery=Debt=Fear=Adrenaline=Light=0; Pulse=72; Missing=0;
+        Fog=Scuffs=Pressure=Recovery=Debt=Fear=Adrenaline=Light=0; Pulse=72; Missing=0;
         Air = 1f;
         recoil=startTilt=emptySeconds = closed = TimeLeft = breathCooldown = 0;
         Cause = Blackout.None;
@@ -95,6 +119,8 @@ internal sealed class Vitals
         float airSeconds, Func<float> interval, int fractures, int bleeding)
     {
         if (dt <= 0f) return false;
+        float mist=submerged?0:Math.Clamp((Pulse-105)/90f+.35f*Debt,0,1);
+        Fog+=(mist-Fog)*(1-(float)Math.Exp(-dt*(mist>Fog?.65f:.33f)));
         Recovery=Math.Max(0,Recovery-dt/3);
         if (Down)
         {
@@ -262,6 +288,7 @@ internal sealed class EyeAdaptation
             EV=Glare=dwell=elapsed=cooldown=0;
             filtered=.35f;dark=false;return;
         }
+        if(float.IsNaN(light) || float.IsInfinity(light)) return;
         dt=Math.Clamp(dt,0,.1f);
         filtered+=(Math.Clamp(light,0,1)-filtered)*(1-(float)Math.Exp(-dt*4));
         cooldown=Math.Max(0,cooldown-dt);

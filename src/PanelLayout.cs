@@ -161,6 +161,7 @@ internal abstract class PanelLayout
         if((state&Report.Down)!=0) Label(380,62,138,14,"Unconscious",Danger,true,true);
         else if(!remote && body.ReliefSeconds>0) Label(374,62,144,14,$"Relief {Math.Ceiling(body.ReliefSeconds)}s",Good,true,true);
         else if(remote && body.Reading!=0) Label(380,62,138,14,$"Pain {(body.Reading>>15)&127}%",Text,false,true);
+        if(!remote) Label(204,81,314,13,body.Life.Precision,Text);
         LimbRow(body, Limb.LeftArm, 104);
         LimbRow(body, Limb.RightArm, 140);
         LimbRow(body, Limb.LeftLeg, 176);
@@ -197,12 +198,12 @@ internal abstract class PanelLayout
         Box(0,0,BeltWidth,BeltHeight,Ink);
         Brackets(0,0,BeltWidth,BeltHeight,Accent,7);
         Label(7,0,124,13, "[" + breathe + "] INHALE", air, true);
-        Label(115,0,99,13, (int)Math.Ceiling(body.Life.Air*100) + "%", air,true,true);
+        Label(115,0,99,13, body.Life.AirGauge, air,true,true);
         Bars(9,22,205,5,body.Life.Air,air,23);
         Label(7,48,207,12,body.Life.PulseText,body.Life.Pulse>=150?Danger:Accent,true);
         uint eye = body.Life.NextBlink < 1 ? Danger : Muted;
         Label(7,28,139,12,"[" + blink + "] BLINK",eye,true);
-        Label(138,28,76,12,body.Life.NextBlink.ToString("0.0", System.Globalization.CultureInfo.GetCultureInfo("ru-RU")) + " s",eye,true,true);
+        Label(138,28,76,12,body.Life.EyeCue,eye,true,true);
     }
 
     protected void SupplyIcon(Supply item, int x, int y)

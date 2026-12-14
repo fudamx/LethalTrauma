@@ -1,4 +1,4 @@
-# Сборка Lethal Trauma 0.21.0
+# Сборка Lethal Trauma 0.22.0
 
 Нужны .NET SDK 8 и доступ к NuGet.org и nuget.bepinex.dev. Выполните в каталоге с NuGet.Config следующие команды для сборки со справочными библиотеками Steam v81 и запуска тестов.
 

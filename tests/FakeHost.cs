@@ -328,6 +328,7 @@ namespace LethalTrauma
         public static bool Visible=>false;
         public static void Hide(){}
         public static void Close(){}
+        public static void Glass(TraumaState body){}
         public static void Show(TraumaState b,string m,string a,string v){}
         public static bool Submerged(PlayerControllerB p)=>p.isUnderwater;
     }
@@ -341,6 +342,7 @@ namespace LethalTrauma
             p.isHoldingObject=false;
         }
         public static bool third;
+        public static bool Third=>third;
         public static void Restore(){}
         public static void Toggle()=>third=!third;
         public static void Tick(PlayerControllerB? p, TraumaState b, FieldSession f){}

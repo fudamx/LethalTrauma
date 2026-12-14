@@ -6,6 +6,101 @@ namespace LethalTrauma;
 internal static partial class Visor
 {
     static TextMeshProUGUI? line;
+    static Texture2D? mist,scratches;
+    static Transform? wrist;
+    static SkinnedMeshRenderer? armMesh;
+    static int side=-1;
+    static Texture2D Overlay(bool damage)
+    {
+        const int w=640,h=360;
+        var tex=new Texture2D(w,h,TextureFormat.RGBA32,false);
+        var pixels=new Color32[w*h];
+        if(!damage)
+        {
+            for(int y=0;y<h;y++) for(int x=0;x<w;x++)
+            {
+                float a=x*2f/w-1,b=y*2f/h-1;
+                float edge=Mathf.SmoothStep(0,1,Mathf.Clamp01((a*a+b*b-.39f)*1.12f));
+                pixels[y*w+x]=new Color32(192,211,214,(byte)(edge*(52+57*Mathf.PerlinNoise(x*.043f,y*.043f))));
+            }
+        }
+        else
+        {
+            var rng=new System.Random(417);
+            for(int i=0;i<26;i++)
+            {
+                int x=rng.Next(0,90),y=rng.Next(12,h-12),sign=i%2==0?1:-1;
+                if(sign<0) x=w-1-x;
+                float slope=(float)rng.NextDouble()*1.8f-.9f;
+                int length=rng.Next(13,87);
+                for(int j=0;j<length;j++,x+=sign)
+                {
+                    if(j%15==0) slope+=(float)rng.NextDouble()-.5f;
+                    y+=Mathf.RoundToInt((j+1)*slope)-Mathf.RoundToInt(j*slope);
+                    if(y<1 || y>=h-1) break;
+                    pixels[y*w+x]=new Color32(225,217,192,(byte)(195*(1f-(float)j/length)));
+                    pixels[(y-1)*w+x]=new Color32(24,18,16,63);
+                }
+            }
+        }
+        tex.SetPixels32(pixels);tex.Apply(false,true);return tex;
+    }
+    internal static void Glass(TraumaState b)
+    {
+        var old=GUI.color;
+        var rect=new Rect(0,0,Screen.width,Screen.height);
+        try
+        {
+            if(b.Life.Fog>.015f)
+            {
+                if(mist==null) mist=Overlay(false);
+                GUI.color=new Color(1,1,1,b.Life.Fog);
+                GUI.DrawTexture(rect,mist);
+            }
+            if(b.Life.Scuffs>0)
+            {
+                if(scratches==null) scratches=Overlay(true);
+                GUI.color=new Color(1,1,1,b.Life.Scuffs);
+                GUI.DrawTexture(rect,scratches);
+            }
+        }
+        finally {GUI.color=old;}
+    }
+
+    // Project the compact readout onto the visible wrist. Inspection remains independent of either arm.
+    static TextMeshProUGUI? readout;
+    static void Watch(TraumaState b,PlayerControllerB p,TextMeshProUGUI source)
+    {
+        if(Native.Third || MenuVisible || p.gameplayCamera==null || b.LostArms==2) return;
+        var skin=p.thisPlayerModelArms;
+        if(skin==null) return;
+        int wanted=b[Limb.LeftArm]==Condition.Missing?1:0;
+        if(armMesh!=skin || side!=wanted)
+        {
+            armMesh=skin;side=wanted;wrist=null;
+            foreach(var bone in skin.bones)
+                if(bone!=null && bone.name==(side==0?"hand.L":"hand.R")){wrist=bone;break;}
+        }
+        if(wrist==null || wrist.parent==null) return;
+        var v=p.gameplayCamera.WorldToViewportPoint(Vector3.Lerp(wrist.position,wrist.parent.position,.24f));
+        if(v.z<=0 || v.x<.09f || v.x>.91f || v.y<.08f || v.y>.7f) return;
+        var root=source.canvas.rootCanvas.transform;
+        if(readout==null || readout.transform.parent!=root)
+        {
+            if(readout!=null) Object.Destroy(readout.gameObject);
+            var obj=new GameObject("LT wrist",typeof(RectTransform));
+            obj.layer=root.gameObject.layer;obj.transform.SetParent(root,false);
+            readout=obj.AddComponent<TextMeshProUGUI>();
+            readout.font=source.font;readout.fontSharedMaterial=source.fontSharedMaterial;
+            readout.alignment=TextAlignmentOptions.Center;readout.raycastTarget=false;
+        }
+        var rect=readout.rectTransform;
+        rect.anchorMax=rect.anchorMin=new Vector2(v.x,v.y);rect.anchoredPosition=Vector2.zero;
+        float h=((RectTransform)root).rect.height;
+        rect.sizeDelta=new Vector2(.19f*h,.06f*h);
+        readout.fontSize=h*.015f;readout.color=new Color32(237,172,78,225);
+        readout.text=$"{b.Life.Air:P0} O2";readout.enabled=true;
+    }
     static GameObject? proxy;
     static SkinnedMeshRenderer? suit;
     internal static bool Visible {get;private set;}
@@ -13,6 +108,7 @@ internal static partial class Visor
     internal static void Hide()
     {
         Visible=false;
+        if(readout!=null) readout.enabled=false;
         if(line!=null) line.enabled=false;
         if(suit!=null) suit.enabled=false;
     }
@@ -20,6 +116,10 @@ internal static partial class Visor
     {
         Hide();
         EndMenu();
+        if(mist!=null) Object.Destroy(mist);
+        if(scratches!=null) Object.Destroy(scratches);
+        if(readout!=null) Object.Destroy(readout.gameObject);
+        armMesh=null;wrist=null;side=-1;
         if(window!=null) Object.Destroy(window.gameObject);
         board=null; stock=null; ui=null; failed=false;
         if(line!=null) Object.Destroy(line.gameObject);
@@ -30,6 +130,8 @@ internal static partial class Visor
         var hud=HUDManager.Instance;
         if(hud==null || hud.chatText==null || hud.chatText.canvas==null) return;
         var source=hud.chatText;
+        var local=GameNetworkManager.Instance?.localPlayerController;
+        if(local!=null) Watch(b,local,source);
         var meter=GameNetworkManager.Instance?.localPlayerController?.sprintMeterUI;
         var corner=source.canvas.rootCanvas.transform.Find("IngamePlayerHUD/TopLeftCorner");
         var root=corner!=null?corner:source.canvas.transform;
@@ -70,7 +172,7 @@ internal static partial class Visor
         line.color=b.Life.Air<.25f || b.Bleeding>0 ? new Color32(255,73,30,222):new Color32(255,132,48,192);
         var hint=b.Treatment!=Care.None ? PanelLayout.ActionName(b.Treatment)+" "+(int)(100*b.Progress)+"%" :
             message!="" ? message : b.Bleeding>0 ? "Bleeding" : "";
-        line.text=$"Air {Mathf.CeilToInt(100*b.Life.Air)}% [{inhale}]    Blink {b.Life.NextBlink:0.0}s [{blink}]\n{b.Life.PulseText}\n{hint}";
+        line.text=$"Air {b.Life.AirGauge} [{inhale}]    Blink {b.Life.EyeCue} [{blink}]\n{b.Life.PulseText}\n{hint}";
         Visible=true;
     }
     internal static void Body(PlayerControllerB p)

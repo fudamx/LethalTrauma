@@ -119,9 +119,17 @@ internal sealed class TraumaHud : PanelLayout
         {
             GUI.depth = -10000;
             GUI.color = Color.black;
-            float height = Mathf.Ceil(Screen.height * .5f * amount);
-            GUI.DrawTexture(new Rect(0, 0, Screen.width, height), Texture2D.whiteTexture);
-            GUI.DrawTexture(new Rect(0, Screen.height-height, Screen.width, height), Texture2D.whiteTexture);
+            int strips=amount>=1?1:48;
+            float width=(float)Screen.width/strips;
+            for(int i=0;i<strips;i++)
+            {
+                float x=(i+.5f)*2/strips-1;
+                float curve=x*x*amount*(1-amount);
+                float top=Mathf.Ceil(Screen.height*(.62f*amount+.59f*curve));
+                float bottom=Mathf.Ceil(Screen.height*(.38f*amount+.37f*curve));
+                GUI.DrawTexture(new Rect(i*width,0,width+1,top),Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(i*width,Screen.height-bottom,width+1,bottom),Texture2D.whiteTexture);
+            }
         }
         finally { GUI.color = old; GUI.depth = depth; }
     }

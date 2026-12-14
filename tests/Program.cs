@@ -224,6 +224,24 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
     heart.Stress(7,0,0,true,18,14);Check(heart.Pulse>150,"weight and trauma");
     heart.Stress(1,0,0,false);Check(heart.Pulse>120,"gradual recovery");
 }
+{
+    var helmet=new Vitals();
+    helmet.ImpactMark(14);
+    Check(helmet.Scuffs==0,"minor hit leaves visor clean");
+    helmet.ImpactMark(60);
+    Check(helmet.Scuffs>.5f,"damage accumulates");
+    helmet.Pulse=180;
+    helmet.Tick(3,false,false,true,false,false,18,()=>6,0,0);
+    Check(helmet.Fog>.5f && helmet.AirGauge.Length==10,"effort fogs visor and gauge responds");
+    helmet.Pulse=72;
+    helmet.Tick(10,false,false,false,false,true,18,()=>6,0,0);
+    Check(helmet.Fog<.05f,"rest clears mist");
+    helmet.Reset();
+    Check(helmet.Scuffs==0 && helmet.Fog==0 && helmet.Precision.Contains("72 BPM"),"fresh visor and accessible vital signs");
+    var meter=new EyeAdaptation();
+    meter.Update(.08f,float.NaN,true);
+    Check(meter.EV==0,"invalid sample ignored");
+}
 var life = new Vitals();
 bool Breathe(float dt, bool inhale=false, bool run=false, bool water=false, bool auto=false)
     => life.Tick(dt, inhale, false, run, water, auto, 18f, () => 6f, 0, 0);

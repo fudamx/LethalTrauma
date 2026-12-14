@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.21.0")]
+[BepInPlugin(Id, "Lethal Trauma", "0.22.0")]
 public sealed class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -97,7 +97,7 @@ public sealed class Plugin : BaseUnityPlugin
             Instance = this;
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.21.0 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.22.0 loaded.");
         }
         catch (Exception ex)
         {
@@ -244,6 +244,7 @@ public sealed class Plugin : BaseUnityPlugin
         if (Body.Terminal) return;
         int loss = previousHp - player.health;
         var impact = Classify(cause, fall);
+        if(impact!=Impact.None) Body.Life.ImpactMark(loss);
         var contact=DamageContext.Current;
         var lossTarget=InjuryRules.Pick(Body,cause,contact,Body.Consecutive(contact.Source,loss,Time.time),lossDamage.Value,random);
         if(lossTarget is Limb limb) RemoveLimb(limb);
@@ -719,6 +720,7 @@ public sealed class Plugin : BaseUnityPlugin
                 careKey.Value.ToString(), breatheKey.Value.ToString(), blinkKey.Value.ToString(), slotKey.Value.ToString(),
                 grid, pickupKey.Value.ToString(), dropKey.Value.ToString(), menuKey.Value.ToString(), inOrbit);
         }
+        if(showHud && !Native.Third && !showPanel && !grid.Open) Visor.Glass(Body);
         if (Body.Life.EyesClosed) panel.Black(Body.Life.Lid);
     }
 }
