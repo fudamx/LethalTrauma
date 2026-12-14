@@ -310,6 +310,7 @@ internal static partial class World
         floorItems.Clear();
         foreach (var mat in palette.Values) if (mat != null) Object.Destroy(mat);
         palette.Clear();
+        BloodArt.Clear();
         foreach(var group in cache.Values) foreach(var part in group) Object.Destroy(part.mesh);
         cache.Clear();
     }
@@ -415,15 +416,17 @@ internal static partial class World
         visiblePose=(Vector3[])originalPose.Clone();
         var seams=hidden==Report.None?null:new SuitEdges(visiblePose,kept);
         seams?.Close(visiblePose);
+        snapshot.subMeshCount=0;
         snapshot.vertices=visiblePose;
         snapshot.subMeshCount=kept.Length+(seams!=null && seams.Count>0?1:0);
         for(int i=0;i<kept.Length;i++) snapshot.SetTriangles(kept[i],i,false);
         var materials=(Material[])fabric.Clone();
         if(seams!=null && seams.Count>0)
         {
-            snapshot.SetTriangles(seams.Faces,kept.Length,false);
+            new CapSurface().Apply(snapshot,seams.Faces,kept.Length);
+            visiblePose=snapshot.vertices;
             System.Array.Resize(ref materials,snapshot.subMeshCount);
-            materials[kept.Length]=Surface(0x543126)??fabric[0];
+            materials[kept.Length]=BloodArt.Cap()??fabric[0];
         }
         suit.sharedMaterials=materials;
         faces=snapshot.triangles;

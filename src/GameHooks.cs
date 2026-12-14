@@ -16,8 +16,8 @@ internal static class DamageHook
         return Plugin.StateFor(__instance)?.Terminal != true;
     }
 
-    private static void Postfix(PlayerControllerB __instance, int __state, CauseOfDeath __3, bool __5)
-        => Plugin.Instance?.OnDamage(__instance, __state, __3, __5);
+    private static void Postfix(PlayerControllerB __instance, int __state, CauseOfDeath __3, bool __5, Vector3 __6)
+        => Plugin.Instance?.OnDamage(__instance, __state, __3, __5,__6);
 }
 
 [HarmonyPatch(typeof(PlayerControllerB), "FirstEmptyItemSlot")]

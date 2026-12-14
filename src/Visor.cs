@@ -9,19 +9,22 @@ internal static partial class Visor
     static Texture2D? mist,scratches,spatter;
     static Texture2D Spatter()
     {
-        const int w=512,h=288;
+        const int w=2048,h=1152;
         var tex=new Texture2D(w,h,TextureFormat.RGBA32,false);
         var pixels=new Color32[w*h];
         var rng=new System.Random(271);
-        for(int i=0;i<125;i++)
+        Color32 tint=BloodArt.Tint;
+        for(int i=0;i<165;i++)
         {
-            int x=rng.Next(w),y=rng.Next(h),radius=i<15?rng.Next(5,15):rng.Next(1,4);
-            if(System.Math.Abs(x-w/2)<74 && System.Math.Abs(y-h/2)<58) continue;
+            int x=rng.Next(w),y=rng.Next(h),radius=i<15?rng.Next(19,58):rng.Next(4,15);
+            if(System.Math.Abs(x-w/2)<296 && System.Math.Abs(y-h/2)<232) continue;
             for(int v=-radius*2;v<=radius;v++) for(int u=-radius;u<=radius;u++)
             {
                 if((uint)(x+u)>=w || (uint)(y+v)>=h) continue;
                 float d=(u*u+v*v*(v<0?.45f:1f))/(radius*radius);
-                if(d<1) pixels[(y+v)*w+x+u]=new Color32(101,12,8,(byte)(200-95*d));
+                if(d>=1) continue;
+                float alpha=Mathf.Clamp01((1-d)*radius*.45f);
+                pixels[(y+v)*w+x+u]=new Color32(tint.r,tint.g,tint.b,(byte)((200-95*d)*alpha));
             }
         }
         tex.SetPixels32(pixels);tex.Apply(false,true);return tex;

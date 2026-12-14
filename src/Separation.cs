@@ -1,0 +1,416 @@
+using UnityEngine.Rendering;
+using System;
+using System.Collections.Generic;
+using GameNetcodeStuff;
+using UnityEngine;
+using Unity.Netcode;
+using Object=UnityEngine.Object;
+
+namespace LethalTrauma;
+
+internal sealed partial class FieldSession
+{
+    partial void FreshCut(Packet msg)=>Plugin.Instance?.trails.Begin(msg);
+}
+
+internal sealed partial class Trails
+{
+    sealed class Jet
+    {
+        internal PlayerControllerB player=null!;
+        internal bool flowing=true;
+        internal Transform? joint,part;
+        internal MaskedPlayerEnemy? enemy;
+        internal JointMotion? bend;
+        internal Transform? hand;
+        internal bool requested;
+        internal Vector3 end,impulse;
+        internal Limb limb;
+        internal float age,next,nextPart;
+        internal int seed;
+        internal Vector3 Stump=>joint!=null?joint.position:player==null?(enemy==null?Vector3.zero:enemy.transform.position+Vector3.up):player.transform.position+Vector3.up*(limb==Limb.Head?1.55f:(int)limb<2?.92f:1.32f);
+        internal Vector3 Outlet=>part!=null?part.TransformPoint(end):Stump;
+        internal float Noise()
+        {
+            seed=unchecked(seed*1664525+1013904223);
+            return ((seed>>8)&65535)/32768f-1;
+        }
+    }
+    struct Drop
+    {
+        internal Vector3 pos,velocity;
+        internal float age,width;
+        internal bool outside;
+    }
+    readonly List<Jet> jets=new();
+    readonly List<Drop> spray=new(192);
+    Mesh? bead;
+    AudioClip? cry,crack;
+
+    internal static Vector3 Socket(GameObject model)
+    {
+        var filter=model.GetComponent<MeshFilter>();
+        if(filter==null || filter.sharedMesh==null) return Vector3.up*.12f;
+        var mesh=filter.sharedMesh;
+        var v=mesh.vertices;
+        var tris=mesh.GetTriangles(mesh.subMeshCount-1);
+        // The last vertex of each cap triangle is its individual loop centre.
+        var centre=mesh.bounds.center;float best=0;
+        for(int i=2;i<tris.Length;i+=3)
+        {
+            var a=v[tris[i-2]];var b=v[tris[i-1]];var c=v[tris[i]];
+            float area=Vector3.Cross(a-c,b-c).sqrMagnitude;
+            if(area>best){best=area;centre=c;}
+        }
+        return centre;
+    }
+    internal void Begin(Packet p)
+    {
+        var player=World.Player(p.Actor);
+        if(player==null) return;
+        var part=TraumaWorld.Model(p.Arg);
+        var j=new Jet{player=player,limb=(Limb)p.Data,part=part?.transform,
+            impulse=SeverRules.Decode(p.Detail.Low).normalized,seed=p.Arg+71};
+        if(part!=null) j.end=Socket(part);
+        if(player.thisPlayerModel!=null)
+            foreach(var bone in player.thisPlayerModel.bones)
+                if(bone!=null && BoneNames.Match(bone.name,j.limb)){j.joint=bone;break;}
+        jets.Add(j);
+        SoundAt(j.Stump,j.limb!=Limb.Head);
+    }
+    static AudioClip Clip(bool voice)
+    {
+        var data=BreathSound.Sever(voice);
+        var clip=AudioClip.Create(voice?"LT shock cry":"LT snap",data.Length,1,BreathSound.Rate,false);
+        clip.SetData(data,0);return clip;
+    }
+    void SoundAt(Vector3 pos,bool voice)
+    {
+        if(crack==null) crack=Clip(false);
+        AudioSource.PlayClipAtPoint(crack,pos,.8f);
+        var gore=StartOfRound.Instance.bloodGoreSFX;
+        if(gore!=null) AudioSource.PlayClipAtPoint(gore,pos,.72f);
+        if(!voice) return;
+        if(cry==null) cry=Clip(true);
+        AudioSource.PlayClipAtPoint(cry,pos,.62f);
+    }
+    void ResetSpray()
+    {
+        foreach(var j in jets) RemoveEnemyPart(j);
+        jets.Clear();spray.Clear();
+        if(bead!=null) Object.Destroy(bead);
+        if(cry!=null) Object.Destroy(cry);
+        if(crack!=null) Object.Destroy(crack);
+    }
+    static Transform?[] Hands(SkinnedMeshRenderer skin)
+    {
+        var result=new Transform?[2];
+        foreach(var b in skin.bones)
+        {
+            if(b==null) continue;
+            var key=b.name.ToLowerInvariant().Replace("mixamorig:","").Replace("_","").Replace(".","");
+            if(key=="handl" || key=="lefthand") result[0]=b;
+            if(key=="handr" || key=="righthand") result[1]=b;
+        }
+        return result;
+    }
+    void PalmHit(Packet packet)
+    {
+        var p=World.Player(packet.Actor);
+        if(p==null || packet.Arg<0 || packet.Arg>1 || p.isUnderwater) return;
+        if(!crew.TryGetValue(p,out var w)) crew[p]=w=new Wear();
+        w.gloves[packet.Arg]=1;
+    }
+    void Touch(PlayerControllerB p,Wear w,Report state,bool wet,Transform deck)
+    {
+        w.hands??=Hands(p.thisPlayerModel);
+        for(int k=0;k<2;k++)
+        {
+            if(!TraceRules.HasHand(state,k==0)){w.gloves[k]=0;continue;}
+            var hand=w.hands[k];
+            bool touch=false;
+            if(!wet && hand!=null && w.gloves[k]<1)
+            {
+                var point=hand.position;
+                foreach(var j in jets)
+                {
+                    if(j.player==null && j.enemy==null) continue;
+                    if(j.flowing && (point-j.Stump).sqrMagnitude<.0121f ||
+                        j.part!=null && j.age<9 && (point-j.Outlet).sqrMagnitude<.0121f){touch=true;break;}
+                }
+                for(int i=spots.Count-1;i>=0 && !touch;i--)
+                {
+                    var s=spots[i];
+                    if(s.age>=20) continue;
+                    var delta=point-s.World(deck);
+                    float radius=.05f+s.size*.05f;
+                    if(delta.sqrMagnitude>radius*radius) continue;
+                    var normal=s.anchor!=null?s.anchor.TransformDirection(s.normal):s.ship?deck.TransformDirection(s.normal):s.normal;
+                    touch=Mathf.Abs(Vector3.Dot(normal,delta))<.07f;
+                }
+            }
+            w.gloves[k]=SeverRules.Contact(w.gloves[k],touch,wet,Time.deltaTime);
+        }
+    }
+    bool HitHand(Vector3 start,Vector3 path,FieldSession link)
+    {
+        float length=path.sqrMagnitude;
+        if(length<.0000001f) return false;
+        foreach(var pair in crew)
+        {
+            var wear=pair.Value;
+            if(pair.Key==null || wear.hands==null || pair.Key.isUnderwater) continue;
+            for(int i=0;i<2;i++)
+            {
+                var hand=wear.hands[i];
+                if(hand==null || !TraceRules.HasHand(wear.prior,i==0)) continue;
+                var to=hand.position-start;
+                if((to-path*Mathf.Clamp01(Vector3.Dot(to,path)/length)).sqrMagnitude>.0056f) continue;
+                if(wear.gloves[i]<1) link.EmitTrace(new Packet{Op=Op.Trace,Actor=pair.Key.actualClientId,Stock=8,Arg=i});
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void ImpactSpot(Packet p,Transform deck)
+    {
+        Transform? anchor=null;
+        if(p.CaseId!=Cases.NoId) anchor=World.ObjectById(p.CaseId)?.transform;
+        if(p.CaseId!=Cases.NoId && anchor==null) return;
+        var normal=SeverRules.Decode(p.Detail.Low).normalized;
+        if(normal.sqrMagnitude<.9f) return;
+        if(spots.Count>=TraceRules.Limit) spots.RemoveAt(0);
+        spots.Add(new Spot{packet=p,kind=Print.Drop,point=p.Point,normal=normal,anchor=anchor,age=p.Peer*.01f,
+            turn=Quaternion.FromToRotation(Vector3.up,normal)*Quaternion.Euler(0,p.Arg,0),
+            ship=(p.Stock&1)!=0,outdoors=(p.Stock&2)!=0,size=.55f+(p.Arg%8)*.16f});
+    }
+    void Strike(RaycastHit hit,FieldSession link,bool outside)
+    {
+        var deck=StartOfRound.Instance.elevatorTransform;
+        var prop=hit.collider.GetComponentInParent<GrabbableObject>();
+        bool ship=hit.transform.IsChildOf(deck);
+        Transform? basis=prop!=null && prop.IsSpawned?prop.transform:ship?deck:null;
+        bool item=basis!=null && basis!=deck;
+        var normal=basis==null?hit.normal:basis.InverseTransformDirection(hit.normal);
+        var local=basis==null?hit.point:basis.InverseTransformPoint(hit.point);
+        for(int i=spots.Count-1;i>=0 && i>=spots.Count-16;i--)
+        {
+            var s=spots[i];
+            if(s.age<.25f && s.anchor==basis && (s.point-local).sqrMagnitude<.0025f && Vector3.Dot(s.normal,normal)>.96f) return;
+        }
+        link.EmitTrace(new Packet{Op=Op.Trace,Stock=4|(ship && !item?1:0)|(outside && !ship?2:0),
+            CaseId=item?Cases.Id(prop):Cases.NoId,Point=basis==null?hit.point:basis.InverseTransformPoint(hit.point),
+            Arg=Time.frameCount%360,Detail=new Anatomy{Low=SeverRules.Encode(normal)}});
+    }
+    void Emit(Jet j,bool part,float pressure)
+    {
+        if(spray.Count>=192) return;
+        var source=part?j.Outlet:j.Stump;
+        var p=j.player;
+        var root=j.enemy!=null?j.enemy.transform:p.transform;
+        var outward=part?j.part!.TransformDirection(j.end.normalized):
+            j.limb==Limb.Head?Vector3.up:(int)j.limb<2?Vector3.down:
+            root.right*(j.limb==Limb.LeftArm?-1:1);
+        var jitter=new Vector3(j.Noise(),j.Noise(),j.Noise());
+        float speed=.28f+pressure*(part?3.5f:6.3f);
+        var dir=(outward+jitter*.36f+j.impulse*(part?.38f:.18f)).normalized;
+        spray.Add(new Drop{pos=source+dir*.035f,velocity=dir*speed+Vector3.up*pressure,
+            width=.009f+.006f*(1+j.Noise()),outside=j.enemy!=null?j.enemy.isOutside:!p.isInsideFactory && !p.isInHangarShipRoom});
+    }
+    void Spray(FieldSession link,PlayerControllerB? owner,TraumaState body)
+    {
+        float dt=Mathf.Min(.1f,Time.deltaTime);
+        for(int i=jets.Count-1;i>=0;i--)
+        {
+            var j=jets[i];
+            if(j.enemy!=null)
+            {
+                j.age+=dt;
+                if(j.enemy.isEnemyDead) {RemoveEnemyPart(j);jets.RemoveAt(i);continue;}
+                if(j.part!=null && j.age>10) RemoveEnemyPart(j);
+                if(j.age<4) j.bend?.Step(Vector3.zero);
+                j.flowing=j.age<18;
+                if(j.age>=18 && j.enemy.IsOwner && !j.requested)
+                {
+                    j.requested=true;
+                    j.enemy.KillEnemyOnOwnerClient();
+                }
+                if(j.age<18 && j.age>=j.next)
+                {
+                    float pressure=SeverRules.Pulse(j.age,135);
+                    Emit(j,false,pressure);
+                    if(j.part!=null && j.age<7) Emit(j,true,pressure);
+                    j.next=j.age+(j.age<1.8f?.021f:.23f+.028f*j.age);
+                }
+                continue;
+            }
+            if(j.player==null){RemoveEnemyPart(j);jets.RemoveAt(i);continue;}
+            var state=j.player==owner?body.State():link.Read(j.player.actualClientId);
+            bool active=(state&Report.Blood)!=0 && (state&TraumaState.Flag(j.limb))!=0;
+            j.flowing=active || j.age<.15f;
+            if(!active && j.age>10){jets.RemoveAt(i);continue;}
+            j.age+=dt;
+            int m=j.player==owner?body.Monitor:link.Reading(j.player.actualClientId);
+            float pulse=SeverRules.Pulse(j.age,m&255);
+            if(!j.player.isUnderwater && (active || j.age<.15f || j.limb==Limb.Head && j.age<2.8f))
+            {
+                while(j.age>=j.next)
+                {
+                    Emit(j,false,pulse);
+                    j.next+=j.age<1.8f?1/(22+60*pulse):.32f;
+                }
+            }
+            else j.next=j.age;
+            if(j.part!=null && j.age<9)
+                while(j.age>=j.nextPart)
+                {
+                    Emit(j,true,pulse);
+                    j.nextPart+=j.age<1.8f?1/(13+35*pulse):.53f;
+                }
+        }
+        if(spray.Count==0) return;
+        if(bead==null)
+        {
+            bead=new Mesh{name="LT droplet",vertices=new[]{Vector3.up,Vector3.down,Vector3.left,Vector3.right,Vector3.forward,Vector3.back},
+                triangles=new[]{0,4,3,0,3,5,0,5,2,0,2,4,1,3,4,1,5,3,1,2,5,1,4,2}};
+            bead.RecalculateNormals();
+        }
+        var mat=World.Surface(BloodArt.Shade(1));
+        for(int i=spray.Count-1;i>=0;i--)
+        {
+            var d=spray[i];d.age+=dt;
+            d.velocity+=Physics.gravity*dt;
+            var path=d.velocity*dt;
+            bool hit=Physics.Raycast(d.pos,path.normalized,out var contact,path.magnitude,
+                StartOfRound.Instance.collidersAndRoomMaskAndDefault | (1<<6),QueryTriggerInteraction.Ignore);
+            if(link.HostTraces && HitHand(d.pos,hit?contact.point-d.pos:path,link)){spray.RemoveAt(i);continue;}
+            if(hit || d.age>1.8f)
+            {
+                if(hit && link.HostTraces) Strike(contact,link,d.outside);
+                spray.RemoveAt(i);continue;
+            }
+            d.pos+=path;spray[i]=d;
+            if(scale>0 && mat!=null) Graphics.DrawMesh(bead,Matrix4x4.TRS(d.pos,Quaternion.FromToRotation(Vector3.up,d.velocity),
+                new Vector3(1,1+d.velocity.magnitude*.22f,1)*d.width*scale),mat,0,null,0,null,ShadowCastingMode.Off,false);
+        }
+    }
+    internal void React(Rig rig,PlayerControllerB? owner,FieldSession link)
+    {
+        foreach(var j in jets)
+        {
+            if(j.enemy!=null && j.age<1.6f && j.hand!=null && j.hand.parent!=null && j.hand.parent.parent!=null)
+            {
+                float amount=Mathf.Clamp01(Mathf.Min(j.age*6,(1.6f-j.age)*3));
+                rig.Reach(j.hand.parent.parent,j.hand.parent,j.hand,Vector3.Lerp(j.hand.position,j.Stump,amount),
+                    j.enemy.transform.right*(j.limb==Limb.LeftArm?1:-1)-Vector3.up);
+                continue;
+            }
+            var p=j.player;
+            if(j.age>1.35f || p==null || j.limb==Limb.Head || !crew.TryGetValue(p,out var w) ||
+                (w.prior&(Report.Down|Report.Head|Report.Treating))!=0 || p.twoHanded) continue;
+            bool left=j.limb==Limb.RightArm || j.limb==Limb.RightLeg;
+            rig.Flinch(p,j.age,left?1:-1);
+            if(!TraceRules.HasHand(w.prior,left)) left=!left;
+            if(!TraceRules.HasHand(w.prior,left) || p.isHoldingObject && (!left || (w.prior&Report.LostRightArm)!=0)) continue;
+            float t=Mathf.Clamp01(Mathf.Min(j.age*5,(1.35f-j.age)*3));
+            var hand=w.hands?[left?0:1];
+            if(hand!=null && hand.parent!=null && hand.parent.parent!=null)
+                rig.Reach(hand.parent.parent,hand.parent,hand,Vector3.Lerp(hand.position,j.Stump,t),
+                    p.transform.right*(left?-1:1)-Vector3.up);
+            if(p==owner && !Native.Third) rig.Wipe(p,left,t,j.Stump);
+        }
+    }
+}
+
+[HarmonyLib.HarmonyPatch(typeof(MaskedPlayerEnemy),"HitEnemy")]
+internal static class MaskedTrauma
+{
+    static void Prefix(MaskedPlayerEnemy __instance,out int __state)=>__state=__instance.enemyHP;
+    static void Postfix(MaskedPlayerEnemy __instance,int __state,PlayerControllerB? __1)
+    {
+        if(!__instance.IsServer || __instance.isEnemyDead ||
+            !SeverRules.Masked(__state,__instance.enemyHP)) return;
+        var hit=__1==null?__instance.transform.forward:__instance.transform.position-__1.transform.position;
+        Plugin.Instance?.MaskedHit(__instance,hit);
+    }
+}
+public sealed partial class Plugin
+{
+    internal void MaskedHit(MaskedPlayerEnemy enemy,Vector3 hit)
+    {
+        field?.EmitTrace(new Packet{Op=Op.MaskedCut,Actor=enemy.NetworkObjectId,Point=hit.normalized,
+            Data=(int)(Vector3.Dot(enemy.transform.right,hit)>0?Limb.LeftArm:Limb.RightArm)});
+    }
+}
+internal sealed partial class FieldSession
+{
+    partial void ReceiveMasked(Packet p)=>Plugin.Instance?.trails.Masked(p);
+}
+internal sealed partial class Trails
+{
+    internal void Masked(Packet p)
+    {
+        if(NetworkManager.Singleton==null ||
+            !NetworkManager.Singleton.SpawnManager.SpawnedObjects.TryGetValue(p.Actor,out var net) ||
+            !net.TryGetComponent<MaskedPlayerEnemy>(out var enemy) || enemy.isEnemyDead || enemy.rendererLOD0==null) return;
+        foreach(var active in jets) if(active.enemy==enemy) return;
+        var skin=enemy.rendererLOD0;
+        var limb=(Limb)p.Data;
+        var j=new Jet{enemy=enemy,limb=limb,impulse=p.Point,seed=941,hand=Hands(skin)[limb==Limb.LeftArm?1:0]};
+        foreach(var b in skin.bones) if(b!=null && BoneNames.Match(b.name,limb)){j.joint=b;break;}
+        if(j.joint==null) return;
+        var obj=new GameObject("LT masked arm");
+        if(!TraumaWorld.Extract(obj,enemy.transform,enemy.creatureAnimator,limb,skin,false))
+        {Object.Destroy(obj);return;}
+        j.part=obj.transform;
+        j.end=Socket(obj);
+        var col=obj.AddComponent<CapsuleCollider>();
+        col.radius=.085f;
+        col.height=.44f;
+        var ball=obj.AddComponent<Rigidbody>();
+        ball.mass=2;
+        ball.velocity=p.Point*3+Vector3.up*.7f;
+        ball.angularVelocity=enemy.transform.forward*5;
+        foreach(var c in enemy.GetComponentsInChildren<Collider>()) Physics.IgnoreCollision(col,c);
+        j.bend=new JointMotion(obj.GetComponent<MeshFilter>().sharedMesh,ball,col,j.end,true);
+        jets.Add(j);
+        SoundAt(j.Stump,true);
+    }
+    static void RemoveEnemyPart(Jet j)
+    {
+        if(j.enemy is null || j.part==null) return;
+        j.bend?.End();j.bend=null;
+        TraumaWorld.DisposeModel(j.part.gameObject);
+        j.part=null;
+    }
+    internal void MaskEnemies(Rig rig)
+    {
+        foreach(var j in jets)
+        {
+            var enemy=j.enemy;
+            if(enemy==null) continue;
+            var lost=TraumaState.Flag(j.limb);
+            void Mask(SkinnedMeshRenderer skin)
+            {
+                if(skin!=null && skin.enabled && skin.gameObject.activeInHierarchy)
+                    rig.Mask(skin,enemy.creatureAnimator,lost);
+            }
+            Mask(enemy.rendererLOD0);Mask(enemy.rendererLOD1);Mask(enemy.rendererLOD2);
+        }
+    }
+}
+
+internal sealed partial class Rig
+{
+    internal void Flinch(PlayerControllerB player,float age,float side)
+    {
+        if(age>=.42f || player.thisPlayerModel==null) return;
+        var root=player.thisPlayerModel.rootBone;
+        var chest=root==null?null:root.Find("spine.001/spine.002");
+        if(chest==null) return;
+        Save(chest);
+        float weight=Mathf.Sin(Mathf.PI*Mathf.Sqrt(age/.42f));
+        chest.rotation=Quaternion.AngleAxis(weight*10,player.transform.right+side*player.transform.forward)*chest.rotation;
+    }
+}

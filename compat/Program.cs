@@ -21,6 +21,7 @@ foreach (Match loop in Regex.Matches(source, @"foreach \(var name in new\[\] \{(
 
 hooks.Add(("Terminal","Start"));
 hooks.Add(("Terminal","SetItemSales"));
+hooks.Add(("MaskedPlayerEnemy","HitEnemy"));
 hooks.Add(("ItemDropship","OpenShipDoorsOnServer"));
 hooks.Add(("GameNetworkManager","SaveItemsInShip"));
 hooks.Add(("StartOfRound","LoadShipGrabbableItems"));
@@ -33,7 +34,7 @@ void Check(bool valid, string description)
 
 const string player = "PlayerControllerB", coil = "SpringManAI", bag = "BeltBagItem", grab = "GrabbableObject";
 var methods = new Dictionary<(string type, string name), MethodDefinition>();
-Check(hooks.Count == 42, $"unique game methods targeted by this release: {hooks.Count}");
+Check(hooks.Count == 43, $"unique game methods targeted by this release: {hooks.Count}");
 foreach (var key in hooks.OrderBy(h => h.type).ThenBy(h => h.name))
 {
     var hits = game.Types.Where(t => t.Name == key.type).SelectMany(t => t.Methods)
@@ -70,6 +71,8 @@ var spawn=delivery.FirstOrDefault(x=>x.Operand is MethodReference m && m.Name=="
 Check(prefab!=null && spawn!=null && prefab.Offset<spawn.Offset && spawn.Next.OpCode==OpCodes.Ldloc_2,
     "dropship loads ordered prefab then spawned object");
 Argument(player,"DamagePlayerFromOtherClientClientRpc",1,"Vector3");
+Argument("MaskedPlayerEnemy","HitEnemy",1,"PlayerControllerB");
+Argument(player,"DamagePlayer",6,"Vector3");
 Argument(player,"DamagePlayerFromOtherClientClientRpc",2,"Int32");
 Argument("ShotgunItem","ShootGun",0,"Vector3");
 Argument("ShotgunItem","ShootGun",1,"Vector3");

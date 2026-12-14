@@ -6,6 +6,25 @@ internal static class BreathSound
     internal static float BeatVolume(float pulse,float gain)=>
         .24f*Math.Clamp((pulse-105)/70,0,1)*Math.Clamp(gain,0,1);
     internal const int Rate=24000;
+    internal static float[] Sever(bool voice)
+    {
+        var samples=new float[voice?Rate*8/10:Rate/4];
+        var rng=new Random(911);
+        double phase=0,air=0;
+        for(int i=0;i<samples.Length;i++)
+        {
+            double t=i/(double)Rate,noise=rng.NextDouble()*2-1;
+            air+=.24*(noise-air);
+            double f=155+128*Math.Sin(Math.PI*Math.Pow(t/.8,.54))+6*Math.Sin(t*54)+noise*5;
+            phase+=2*Math.PI*f/Rate;
+            double y=voice?(.22*Math.Sin(phase)+.19*Math.Sin(phase*3)+.09*Math.Sin(phase*5)+.2*air)
+                *Math.Min(1,t*20)*Math.Pow(1-t/.8,.7):
+                .44*noise*Math.Exp(-t*99)+.4*Math.Sin(t*604)*Math.Exp(-t*26)
+                +.42*air*Math.Exp(-Math.Abs(t-.058)*52);
+            samples[i]=(float)Math.Clamp(y,-1,1);
+        }
+        return samples;
+    }
     // A close double thump, or filtered cloth noise with a buckle transient.
     internal static float[] Foley(int surface)
     {

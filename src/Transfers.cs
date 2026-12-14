@@ -53,7 +53,7 @@ internal sealed partial class FieldSession
         Request(new Packet { Op = Op.Lift, Peer = patient, Arg = part });
     internal void PutDown() => Request(new Packet { Op = Op.Release });
 
-    private void CheckLoss(ulong sender, Report prior, Report current)
+    private void CheckLoss(ulong sender, Report prior, Report current,Vector3 impulse)
     {
         if ((current & Report.Active) == 0) return;
         var now = current & (Report.Loss | Report.Head | Report.Spring);
@@ -63,7 +63,7 @@ internal sealed partial class FieldSession
             var flag = TraumaState.Flag((Limb)i);
             if ((now & ~prior & flag) == 0) continue;
             var point = TraumaWorld.Landing(sender, (Limb)i);
-            var part=new Packet { Op=Op.Part, Actor=sender, Peer=Native.Create(point), Arg=++nextPart, Data=i, Point=point };
+            var part=new Packet { Op=Op.Part, Actor=sender, Peer=Native.Create(point), Detail=new Anatomy{Low=SeverRules.Encode(impulse)}, Arg=++nextPart, Data=i, Point=point };
             Announce(Native.PackLanding(part));
         }
     }
@@ -82,6 +82,7 @@ internal sealed partial class FieldSession
         foreach (var load in loads.Values) Reply(to,load);
     }
 
+    partial void FreshCut(Packet msg);
     private void ReceiveTransfer(Packet msg)
     {
         if (msg.Op == Op.Part)
@@ -90,6 +91,7 @@ internal sealed partial class FieldSession
             msg=Native.UnpackLanding(msg);
             TraumaWorld.Spawn(msg.Arg, msg.Actor, (Limb)msg.Data, msg.Point, msg.Stock == 0);
             Native.Register(msg,true);
+            if(msg.Stock==0) FreshCut(msg);
             return;
         }
         if (loads.TryGetValue(msg.Actor, out var old))

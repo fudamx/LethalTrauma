@@ -48,7 +48,7 @@ internal static class Contacts
             if(victim==null || victim.isPlayerDead) return;
             if(source=="ShotgunItem")
             {
-                DamageContext.Current=Region("Shot",victim,(Vector3)__args[0],(Vector3)__args[1]);
+                SetHit(Region("Shot",victim,(Vector3)__args[0],(Vector3)__args[1]),(Vector3)__args[1]);
                 return;
             }
             DamageContext.Current=new DamageContext("Blunt");
@@ -59,10 +59,11 @@ internal static class Contacts
             if(actor==null || actor==victim || actor.currentlyHeldObjectServer==null ||
                 actor.currentlyHeldObjectServer.GetType().Name!="KnifeItem") return;
             Vector3 eye=actor.playerEye!=null?actor.playerEye.position:actor.gameplayCamera.transform.position;
-            DamageContext.Current=Region("Blade",victim,eye,(Vector3)__args[1]);
+            SetHit(Region("Blade",victim,eye,(Vector3)__args[1]),(Vector3)__args[1]);
         }
         catch(System.Exception ex){Debug.LogWarning("[LT contact] "+ex.Message);}
     }
+    static void SetHit(DamageContext c,Vector3 direction)=>DamageContext.Current=new DamageContext(c.Source,c.Zone,c.Location,direction);
     private static void Finalizer(DamageContext __state)=>DamageContext.Current=__state;
 
     // Intersect the actual animated suit. A closer torso triangle occludes a limb behind it.

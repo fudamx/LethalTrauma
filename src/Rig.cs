@@ -5,7 +5,7 @@ using Object = UnityEngine.Object;
 
 namespace LethalTrauma;
 
-internal sealed class Rig
+internal sealed partial class Rig
 {
     // BakeMesh supplies UVs, submeshes and tangents. Use the actual bind
     // matrices for positions on readable suits, independent of the LOD pivot.
@@ -171,6 +171,7 @@ internal sealed class Rig
         readonly int[][] triangles;
         readonly SuitEdges seams;
         readonly List<Vector3> positions=new();
+        readonly CapSurface capSurface=new();
         readonly int[] cap;
 
         readonly MeshRenderer? proxy;
@@ -262,7 +263,7 @@ internal sealed class Rig
                 {
                     while(mats.Count>triangles.Length) mats.RemoveAt(mats.Count-1);
                     while(mats.Count<triangles.Length) mats.Add(skin.sharedMaterial);
-                    mats.Add(World.Surface(0x482621)??skin.sharedMaterial);
+                    mats.Add(BloodArt.Cap()??skin.sharedMaterial);
                 }
                 proxy!.sharedMaterials=mats.ToArray();
         }
@@ -293,7 +294,7 @@ internal sealed class Rig
                 seams.Close(positions);
                 Cut.SetVertices(positions);
                 Cut.subMeshCount=triangles.Length+1;
-                Cut.SetTriangles(cap,triangles.Length,false);
+                capSurface.Apply(Cut,cap,triangles.Length);
             }
             for(int i=0;i<triangles.Length;i++) Cut.SetTriangles(triangles[i],i,false);
             Cut.RecalculateBounds();
@@ -545,7 +546,7 @@ internal sealed class Rig
             fore.rotation = Quaternion.FromToRotation(hand.position-fore.position,foreDirection)*fore.rotation;
         }
     }
-    private void Mask(SkinnedMeshRenderer? mesh, Animator? animator, Report state)
+    internal void Mask(SkinnedMeshRenderer? mesh, Animator? animator, Report state)
     {
         if (mesh == null || mesh.sharedMesh == null || state == 0 || !seen.Add(mesh)) return;
         if (skins.TryGetValue(mesh,out var existing))
@@ -798,7 +799,7 @@ internal sealed class Rig
     Transform? wipingHand;
     SkinnedMeshRenderer? wipingRig;
     bool wipeLeft;
-    internal void Wipe(PlayerControllerB player,bool left,float phase)
+    internal void Wipe(PlayerControllerB player,bool left,float phase,Vector3? wound=null)
     {
         bool local=!Native.Third;
         var skin=local?player.thisPlayerModelArms:player.thisPlayerModel;
@@ -818,9 +819,9 @@ internal sealed class Rig
         if(hand==null || hand.parent==null || hand.parent.parent==null) return;
         var frame=player.gameplayCamera.transform;
         var side=frame.right*(left?-1:1);
-        var target=frame.position+frame.forward*.24f+side*(.21f-.42f*phase)-frame.up*.065f;
+        var target=wound??frame.position+frame.forward*.24f+side*(.21f-.42f*phase)-frame.up*.065f;
         Reach(hand.parent.parent,hand.parent,hand,Vector3.Lerp(hand.position,target,
-            Mathf.Clamp01(5*Mathf.Min(phase,1-phase))),side-frame.up);
+            wound.HasValue?phase:Mathf.Clamp01(5*Mathf.Min(phase,1-phase))),side-frame.up);
     }
 
     void HeldPose(PlayerControllerB p,bool local,Report lost)
@@ -1063,7 +1064,7 @@ internal sealed class Rig
         CrawlArms(p,lost,cycle);
     }
 
-    void Reach(Transform upper,Transform joint,Transform end,Vector3 target,Vector3 pole)
+    internal void Reach(Transform upper,Transform joint,Transform end,Vector3 target,Vector3 pole)
     {
         float a=Vector3.Distance(upper.position,joint.position), b=Vector3.Distance(joint.position,end.position);
         if(a<.01f || b<.01f) return;
@@ -1393,6 +1394,7 @@ internal sealed class Rig
             if(p!=owner) loss=link.Missing(p.actualClientId)|(loss&Report.Prone);
             if((loss&Report.Head)==0) HeldPose(p,p==owner,loss);
         }
+        Plugin.Instance?.trails.MaskEnemies(this);
         foreach(var item in mirrors)
         {
             if(item.Key==null || !seen.Contains(item.Key)) continue;

@@ -23,7 +23,7 @@ internal sealed partial class TraumaState
         Math.Clamp(floor+.003f-lowest,-1.15f,.6f);
 
     private readonly Condition[] limbs = new Condition[5];
-    private float bleedingTimer;
+    private float bleedingTimer,cutAge;
     internal Report Regional {get;private set;}
     float concussion;
     internal float BreathCost=>1f+(Details[Site.Neck]>=Lesion.Fracture?.38f:Details[Site.Neck]!=0?.22f:0)+((Regional&Report.Ribs)!=0?.16f:0)+((Regional&Report.Lung)!=0?.38f:0);
@@ -157,7 +157,7 @@ internal sealed partial class TraumaState
         }
         else {
             Life.Missing=LostLegs+LostArms;
-            Bleeding = 2; Pain=1; bleedingTimer = 0; }
+            cutAge=0; Bleeding = 2; Pain=1; bleedingTimer = 0; }
         return true;
     }
 
@@ -316,6 +316,11 @@ internal sealed partial class TraumaState
         if(Bleeding==0 && !internalLoss) Blood=Math.Min(1,Blood+dt*.002f);
         if(Bleeding!=0)
         {
+            if(Bleeding==2 && (LostArms+LostLegs)>0)
+            {
+                Blood=Math.Max(0,Blood-dt*SeverRules.Drain(LostLegs+LostArms,cutAge+dt*.5f));
+                cutAge+=dt;
+            }
             float open=Bleeding==1?Math.Min(dt,60-bleedingTimer):dt;
             Blood=Math.Max(0,Blood-open*(Bleeding==1?.0035f:.0085f)*(running && CanRun?1.5f:1));
             bleedingTimer+=dt;

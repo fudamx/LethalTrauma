@@ -21,6 +21,7 @@ internal static partial class Native
         internal Quaternion gripRotation;
         internal GrabbableObject? prop;
         internal Rigidbody? ball;
+        internal JointMotion? joint;
         internal Transform? deck;
         internal Vector3 launch,landing,previousDeck;
         internal Quaternion initial,rest;
@@ -250,6 +251,14 @@ internal static partial class Native
                     }
                 }
             }
+            if(g.IsServer)
+            {
+                var force=SeverRules.Decode(p.Detail.Low);
+                if(force.sqrMagnitude>.0001f)
+                    ball.velocity=force.normalized*Mathf.Clamp(2.4f+force.magnitude*.15f,2.4f,6f)+Vector3.up*.45f;
+            }
+            if(sphere is CapsuleCollider main && e.model.TryGetComponent<MeshFilter>(out var filter))
+                e.joint=new JointMotion(filter.sharedMesh,ball,main,Trails.Socket(e.model),g.IsServer);
         }
         else Attach(e);
     }
@@ -259,7 +268,7 @@ internal static partial class Native
         var t=e.model.transform;
         if(e.flying)
         {
-            e.flying=false;
+            e.flying=false; e.joint?.End();e.joint=null;
             if(e.ball!=null) { e.ball.collisionDetectionMode=CollisionDetectionMode.Discrete; e.ball.isKinematic=true; Object.Destroy(e.ball); }
             var sphere=e.model.GetComponent<Collider>();
             if(sphere!=null){sphere.enabled=false;Object.Destroy(sphere);}
@@ -288,7 +297,8 @@ internal static partial class Native
         if(!table.TryGetValue(p.Peer,out var e) || !e.flying || e.model==null || e.prop==null) return;
         var point=p.CaseId==1 && e.deck!=null?e.deck.TransformPoint(p.Point):p.Point;
         e.model.transform.SetPositionAndRotation(point,Quaternion.Euler(p.Data/10f,p.Arg/10f,(int)p.Actor/10f));
-        if(p.Stock==1) Attach(e);
+        e.joint?.Bend(p.Stock>>1);
+        if((p.Stock&1)!=0) Attach(e);
     }
     internal static void Restore()
     {
@@ -389,14 +399,16 @@ internal static partial class Native
                 continue;
             }
             var t=e.model.transform;
+            var deckDelta=Vector3.zero;
             var target=e.packet.Point;
             if(e.deck!=null)
             {
                 var shift=e.deck.position-e.previousDeck;
-                e.previousDeck=e.deck.position;
+                deckDelta=shift;e.previousDeck=e.deck.position;
                 if(e.ball!=null && shift.sqrMagnitude>0) e.ball.position+=shift;
                 target=e.deck.TransformPoint(e.landing);
             }
+            int angle=e.joint?.Step(deckDelta)??0;
             if(Time.time<e.next) continue;
             bool escaped=t.position.y<target.y-(e.deck==null?1.6f:.16f) ||
                 (t.position-target).sqrMagnitude>(e.deck==null?100f:12.25f);
@@ -407,13 +419,13 @@ internal static partial class Native
             }
             var rot=t.eulerAngles;
             bool stop=escaped || Time.time-e.start>3.1f || (Time.time-e.start>1 && e.ball!=null && e.ball.IsSleeping());
-            field.Motion(new Packet {Op=Op.Motion,Peer=row.Key,CaseId=e.deck==null?0UL:1UL,Point=e.deck==null?t.position:e.deck.InverseTransformPoint(t.position),Data=(int)(rot.x*10),Arg=(int)(rot.y*10),Actor=(ulong)(rot.z*10),Stock=stop?1:0});
+            field.Motion(new Packet {Op=Op.Motion,Peer=row.Key,CaseId=e.deck==null?0UL:1UL,Point=e.deck==null?t.position:e.deck.InverseTransformPoint(t.position),Data=(int)(rot.x*10),Arg=(int)(rot.y*10),Actor=(ulong)(rot.z*10),Stock=(angle<<1)|(stop?1:0)});
             e.next=Time.time+.033f;
             if(stop) Attach(e);
         }
         foreach(var id in dead)
         {
-            var e=table[id];
+            var e=table[id];e.joint?.End();
             if(e.item!=null) Object.Destroy(e.item);
             if(e.model!=null) TraumaWorld.DisposeModel(e.model);
             table.Remove(id);
@@ -445,5 +457,5 @@ internal static partial class Native
         if(arms!=null){off=arms.forceRenderingOff;arms.forceRenderingOff=true;}
     }
     static PhysicMaterial? rubber;
-    internal static void Clear(){if(rubber!=null) Object.Destroy(rubber);rubber=null;Restore();third=false;foreach(var e in table.Values) if(e.item!=null) Object.Destroy(e.item);table.Clear();}
+    internal static void Clear(){if(rubber!=null) Object.Destroy(rubber);rubber=null;Restore();third=false;foreach(var e in table.Values) {e.joint?.End();if(e.item!=null) Object.Destroy(e.item);}table.Clear();}
 }

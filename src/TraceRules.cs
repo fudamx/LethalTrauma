@@ -4,7 +4,7 @@ namespace LethalTrauma;
 internal enum Print { Drop, Pool, Palm, Boot, Tear }
 internal static class TraceRules
 {
-    internal const int Limit=128;
+    internal const int Limit=320;
     internal static float Age(float age,float dt,bool exposed,bool rain)=>age+Math.Max(0,dt)*(exposed && rain?12:1);
     internal static int Dry(float age)=>age<12?0:age<32?1:age<65?2:3;
     internal static bool Crawl(Report s)=>(s&(Report.LostLegs|Report.Prone))!=0;
@@ -12,8 +12,29 @@ internal static class TraceRules
     internal static bool CanWipe(Report s,bool holding)=>
         (s&(Report.Down|Report.Head|Report.Treating))==0 && (s&Report.LostArms)!=Report.LostArms &&
         (!holding || (s&Report.LostArms)==0);
-    internal static float Interval(Report s,bool moving)=>((s&Report.Heavy)!=0?.48f:1.15f)*(moving?1:2.4f);
+    internal static float Interval(Report s,bool moving)=>((s&Report.Heavy)!=0?.28f:.68f)*(moving?1:2.4f);
     internal static float Soil(float value,float dt,bool water,bool bleeding,bool rain)=>
         Math.Clamp(value+Math.Max(0,dt)*(water?-.55f:bleeding?.22f:rain?-.035f:0),0,1);
     internal static bool Fresh(float age,Print kind)=>age<20 && kind!=Print.Boot;
+}
+
+internal static class SeverRules
+{
+    internal static bool Masked(int before,int after)=>after==1 && before-after>=2;
+    internal static float Pulse(float age,float bpm)
+    {
+        if(age<0 || age>=1.8f) return 0;
+        double cycle=age*Math.Clamp(bpm,90,185)/60;
+        return (float)Math.Pow(Math.Max(0,Math.Cos(cycle*2*Math.PI)),4)*(1-age/2);
+    }
+    internal static float Drain(int missing,float age)=>missing<=0?0:
+        Math.Min(3,missing)*(.0025f+.009f*Math.Max(0,1-age/1.8f));
+    internal static float Contact(float old,bool touching,bool wet,float dt)=>
+        wet?Math.Max(0,old-.7f*dt):touching?1:old;
+    internal static int Component(float v)=>float.IsInfinity(v) || float.IsNaN(v)?0:
+        (int)Math.Round(Math.Clamp(v,-100,100)*100);
+    internal static ulong Encode(UnityEngine.Vector3 v)=>
+        (ushort)Component(v.x)|((ulong)(ushort)Component(v.y)<<16)|((ulong)(ushort)Component(v.z)<<32);
+    internal static UnityEngine.Vector3 Decode(ulong v)=>new UnityEngine.Vector3{
+        x=(short)v*.01f,y=(short)(v>>16)*.01f,z=(short)(v>>32)*.01f};
 }

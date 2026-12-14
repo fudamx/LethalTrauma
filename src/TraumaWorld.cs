@@ -118,14 +118,14 @@ internal static class TraumaWorld
         foreach(bool geometric in new[]{false,true})
         foreach(var skin in new[]{p.thisPlayerModel,p.thisPlayerModelLOD1,p.thisPlayerModelLOD2})
         {
-            if(skin==null || !Extract(model,p,limb,skin,geometric)) continue;
+            if(skin==null || !Extract(model,p.transform,p.playerBodyAnimator,limb,skin,geometric)) continue;
             Debug.Log($"[LT part] {limb} from {skin.name}, geometric={geometric || !skin.sharedMesh.isReadable}");
             return true;
         }
         return false;
     }
 
-    private static bool Extract(GameObject model,PlayerControllerB p,Limb limb,SkinnedMeshRenderer skin,bool geometric)
+    internal static bool Extract(GameObject model,Transform root,Animator animator,Limb limb,SkinnedMeshRenderer skin,bool geometric)
     {
         if(skin==null || skin.sharedMesh==null) return false;
         var mesh=new Mesh();
@@ -133,7 +133,7 @@ internal static class TraumaWorld
         {
             Rig.Bake(skin,mesh);
             var vertices=mesh.vertices;
-            var segments=Rig.Classify(skin,p.playerBodyAnimator,vertices,geometric);
+            var segments=Rig.Classify(skin,animator,vertices,geometric);
             var selected=new bool[vertices.Length];
             var flag=TraumaState.Flag(limb);
             Vector3 sum=Vector3.zero;
@@ -173,26 +173,27 @@ internal static class TraumaWorld
                 mesh.SetTriangles(cap,sub);
                 while(mats.Count>sub)mats.RemoveAt(mats.Count-1);
                 while(mats.Count<sub)mats.Add(skin.sharedMaterial);
-                mats.Add(World.Surface(0x543126) ?? skin.sharedMaterial);
+                mats.Add(BloodArt.Cap() ?? skin.sharedMaterial);
             }
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
             if(mesh.bounds.size.sqrMagnitude<.035f || mesh.bounds.size.sqrMagnitude>3.5f ||
-                (centre-p.transform.position).sqrMagnitude>6.25f)
+                (centre-root.position).sqrMagnitude>6.25f)
             {
-                Debug.LogWarning($"[LT part] {skin.name} {limb} rejected bounds={mesh.bounds.size} distance={(centre-p.transform.position).magnitude:F2}");
+                Debug.LogWarning($"[LT part] {skin.name} {limb} rejected bounds={mesh.bounds.size} distance={(centre-root.position).magnitude:F2}");
                 Object.Destroy(mesh);return false;
             }
             if(limb==Limb.Head)
             {
                 // Bake in helmet space so initial camera yaw matches the player.
-                var inverse=Quaternion.Inverse(p.transform.rotation);
+                var inverse=Quaternion.Inverse(root.rotation);
                 for(int i=0;i<vertices.Length;i++) vertices[i]=inverse*vertices[i];
                 mesh.vertices=vertices;
                 mesh.RecalculateNormals();
                 mesh.RecalculateBounds();
-                model.transform.rotation=p.transform.rotation;
+                model.transform.rotation=root.rotation;
             }
+            if(seams.Count>0) new CapSurface().Apply(mesh,seams.Faces,mesh.subMeshCount-1);
             model.transform.position=centre;
             model.AddComponent<MeshFilter>().sharedMesh=mesh;
             model.AddComponent<MeshRenderer>().sharedMaterials=mats.ToArray();

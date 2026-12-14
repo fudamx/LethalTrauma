@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace LethalTrauma;
 
-internal enum Op { Status, Begin, Complete, Drop, Pickup, Inventory, Treated, Spawn, Taken, Rejected, Convert, Move, Part, Lift, Release, CarryState, Motion, Inhale, Trace }
+internal enum Op { Status, Begin, Complete, Drop, Pickup, Inventory, Treated, Spawn, Taken, Rejected, Convert, Move, Part, Lift, Release, CarryState, Motion, Inhale, Trace, MaskedCut }
 internal struct Packet
 {
     internal Anatomy Detail;
@@ -92,7 +92,7 @@ internal sealed partial class FieldSession
         return item.status;
     }
 
-    internal void Publish(Report report)
+    internal void Publish(Report report,Vector3 impulse=default)
     {
         if (wire.Server) Sweep();
         var selected = Cases.Held(World.Player(Id));
@@ -103,7 +103,7 @@ internal sealed partial class FieldSession
         lastHeld = held;
         last = report;
         heartbeat = Time.time + 1f;
-        Request(new Packet { Op = Op.Status, Detail=anatomy, Data = (int)report, Arg=body.Monitor, CaseId = held,
+        Request(new Packet { Op = Op.Status, Point=impulse, Detail=anatomy, Data = (int)report, Arg=body.Monitor, CaseId = held,
             Stock = CasesByItem.Get(selected)?.Pack() ?? -1 });
     }
 
@@ -211,7 +211,7 @@ internal sealed partial class FieldSession
             }
             if (player != null)
             {
-                CheckLoss(sender, entry.processed, entry.State);
+                CheckLoss(sender, entry.processed, entry.State,p.Point);
                 entry.processed=entry.State;
                 Discover(held);
                 Discover(player.ItemOnlySlot);
@@ -354,11 +354,13 @@ internal sealed partial class FieldSession
 
     partial void ReplayTraces(ulong id);
     partial void ReceiveTrace(Packet p);
+    partial void ReceiveMasked(Packet p);
     internal bool HostTraces=>wire.Server;
     internal void EmitTrace(Packet p) { if(wire.Server) Announce(p); }
 
     private void Client(Packet p)
     {
+        if(p.Op==Op.MaskedCut){ReceiveMasked(p);return;}
         if(p.Op==Op.Trace){ ReceiveTrace(p); return; }
         if(p.Op==Op.Inhale)
         {

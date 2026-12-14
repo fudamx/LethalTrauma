@@ -52,6 +52,19 @@ Check(BoneNames.Sleeve("spine.003")==0,"never collapse shared sleeve root");
 Check(BoneNames.CanMaskSleeve(Report.LostLeftArm,14,14) && BoneNames.CanMaskSleeve(Report.LostRightArm,14,14),"retain animated side");
 Check(!BoneNames.CanMaskSleeve(Report.LostLeftArm,29,0) && !BoneNames.CanMaskSleeve(Report.LostArms,14,14),"reject invalid sleeve mapping");
 Check(BoneNames.Waist(.1f)==0 && BoneNames.Waist(.7f) is >0 and <1 && BoneNames.Waist(1.1f)==1,"smooth hip projection");
+Check(SeverRules.Pulse(0,120)==1 && SeverRules.Pulse(.25f,120)==0 && SeverRules.Pulse(.5f,120)>.6f,"arterial pulse");
+Check(SeverRules.Pulse(1.8f,180)==0 && SeverRules.Pulse(6,140)==0,"drip after burst");
+Check(SeverRules.Drain(2,0)>SeverRules.Drain(1,0) && SeverRules.Drain(1,0)>SeverRules.Drain(1,3) && SeverRules.Drain(0,1)==0,"blood loss scales with wounds");
+Check(SeverRules.Contact(0,false,false,1)==0 && SeverRules.Contact(0,true,false,1)==1,"only contacted hand stained");
+Check(SeverRules.Contact(1,false,true,2)==0,"rinse palm");
+Check(SeverRules.Masked(3,1) && !SeverRules.Masked(2,1) && !SeverRules.Masked(4,0),"masked surviving heavy blow");
+var cutVector=SeverRules.Decode(SeverRules.Encode(new UnityEngine.Vector3{x=-.71f,y=.62f,z=float.NaN}));
+Check(Math.Abs(cutVector.x+.71f)<.001f && Math.Abs(cutVector.y-.62f)<.001f && cutVector.z==0,"signed cut direction");
+foreach(bool cry271 in new[]{true,false})
+{
+    var clip271=BreathSound.Sever(cry271);
+    Check(Array.TrueForAll(clip271,x=>Math.Abs(x)<=1) && Array.Exists(clip271,x=>Math.Abs(x)>.01f),"audible bounded sever clip "+cry271);
+}
 {
     Check(StockCode.Encode(null,Supply.Empty)==0 && !StockCode.Valid(0),"vanilla cargo unchanged");
     Check(StockCode.Valid(256) && StockCode.Valid(260) && !StockCode.Valid(261),"saved part range");

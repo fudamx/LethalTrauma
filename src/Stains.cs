@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using BepInEx.Configuration;
 using GameNetcodeStuff;
 using UnityEngine;
+using Unity.Netcode;
 using UnityEngine.InputSystem;
 using UnityEngine.Rendering;
 using Object=UnityEngine.Object;
@@ -35,12 +36,13 @@ public sealed partial class Plugin
             KeyDown(Keyboard.current,wipeKey.Value,true) && TraceRules.CanWipe(Body.State(),player.isHoldingObject) &&
             !player.twoHanded && !player.isClimbingLadder && !player.inSpecialInteractAnimation;
         trails.Tick(player,Body,session,wipe);
+        trails.React(rig,player,session);
         if(player!=null && trails.wiping>0 && !Native.Third)
             rig.Wipe(player,player.isHoldingObject || Body.Lost(Limb.RightArm)!=0,trails.wiping);
     }
 }
 
-internal sealed class Trails
+internal sealed partial class Trails
 {
     internal float scale=1,glass,wiping;
     internal bool LocalWear(PlayerControllerB player,out Anatomy damage,out float soil)
@@ -54,7 +56,9 @@ internal sealed class Trails
     sealed class Wear
     {
         internal Vector3 last;
-        internal float next,distance,soil,gloves;
+        internal float next,distance,soil;
+        internal readonly float[] gloves=new float[2];
+        internal Transform?[]? hands;
         internal bool left,started;
         internal int steps;
         internal Report prior;
@@ -69,17 +73,19 @@ internal sealed class Trails
         internal Quaternion turn;
         internal float age,size;
         internal bool ship,outdoors;
-        internal Vector3 World(Transform deck)=>ship?deck.TransformPoint(point):point;
+        internal Transform? anchor;
+        internal Vector3 World(Transform deck)=>anchor!=null?anchor.TransformPoint(point):ship?deck.TransformPoint(point):point;
     }
     readonly List<Spot> spots=new();
     readonly Dictionary<PlayerControllerB,Wear> crew=new();
     readonly List<PlayerControllerB> gone=new();
     readonly Dictionary<Print,Mesh> shapes=new();
-    static readonly int[] colors={0x8d1210,0x70110D,0x53150F,0x351B15};
+    static readonly float[] fade={1,.8f,.59f,.38f};
     float nextScan,nextScent;
     bool leaving;
     internal void Clear()
     {
+        ResetSpray();
         foreach(var shape in shapes.Values) Object.Destroy(shape);
         shapes.Clear();spots.Clear();crew.Clear();gone.Clear();
         glass=wiping=nextScan=nextScent=0;
@@ -155,9 +161,11 @@ internal sealed class Trails
     }
     internal void Receive(Packet p)
     {
+        if(p.Stock==8){PalmHit(p);return;}
         if(p.Data<0 || p.Data>(int)Print.Boot || StartOfRound.Instance==null) return;
         var deck=StartOfRound.Instance.elevatorTransform;
         bool ship=(p.Stock&1)!=0;
+        if((p.Stock&4)!=0){ImpactSpot(p,deck);return;}
         var at=ship?deck.TransformPoint(p.Point):p.Point;
         if(!Physics.Raycast(at+Vector3.up*.4f,Vector3.down,out var hit,1.15f,
             StartOfRound.Instance.collidersAndRoomMaskAndDefault & ~(1<<2),QueryTriggerInteraction.Ignore) || hit.normal.y<.46f) return;
@@ -166,7 +174,7 @@ internal sealed class Trails
         spots.Add(new Spot{packet=p,age=p.Peer*.01f,point=ship?deck.InverseTransformPoint(hit.point):hit.point,
             normal=normal,ship=ship,outdoors=(p.Stock&2)!=0,kind=(Print)p.Data,
             turn=Quaternion.FromToRotation(Vector3.up,normal)*Quaternion.Euler(0,p.Arg,0),
-            size=p.Data==(int)Print.Pool?2.3f:p.Data==(int)Print.Drop?.52f:1});
+            size=p.Data==(int)Print.Pool?3.9f:p.Data==(int)Print.Drop?1.05f:1});
     }
     static void PrintAt(PlayerControllerB p,FieldSession link,Print type,Vector3 offset)
     {
@@ -216,7 +224,7 @@ internal sealed class Trails
         w.prior=state;
         float dt=Time.deltaTime;
         w.soil=TraceRules.Soil(w.soil,dt,wet,bleed,rain);
-        w.gloves=TraceRules.Soil(w.gloves,dt,wet,bleed && (crawl || (state&Report.Treating)!=0),rain);
+        Touch(p,w,state,wet,deck);
         if(wet){w.steps=0;if(local) glass=Mathf.Max(0,glass-dt*.6f);return;}
         if(!link.HostTraces) return;
         bool carried=link.Passenger(p.actualClientId,out _);
@@ -234,14 +242,19 @@ internal sealed class Trails
         {
             var s=spots[i];
             if(!TraceRules.Fresh(s.age,s.kind) || (p.transform.position-s.World(deck)).sqrMagnitude>.16f) continue;
-            if(crawl) w.gloves=1; else w.steps=4;
+            if(!crawl) w.steps=4;
             break;
         }
-        if(crawl && w.gloves>.12f && (state&Report.LostArms)!=Report.LostArms)
+        if(crawl && (state&Report.LostArms)!=Report.LostArms)
         {
             if(!TraceRules.HasHand(state,w.left)) w.left=!w.left;
-            PrintAt(p,link,Print.Palm,p.transform.forward*.52f+p.transform.right*(w.left?-.25f:.25f));
-            w.gloves=Mathf.Max(0,w.gloves-.13f);
+            int side=w.left?0:1;
+            var hand=w.hands?[side];
+            if(w.gloves[side]>.12f && hand!=null && hand.position.y-p.transform.position.y<.22f)
+            {
+                PrintAt(p,link,Print.Palm,hand.position-p.transform.position);
+                w.gloves[side]=Mathf.Max(0,w.gloves[side]-.13f);
+            }
         }
         else if(!crawl && w.steps>0)
         {
@@ -267,9 +280,11 @@ internal sealed class Trails
             var s=spots[i];
             s.age=TraceRules.Age(s.age,Time.deltaTime,s.outdoors,rain);
             if(s.age>=100){spots.RemoveAt(i);continue;}
-            var rot=s.ship?deck.rotation*s.turn:s.turn;
-            Draw(s.kind,s.World(deck)+rot*Vector3.up*.005f,rot,s.size*Mathf.Clamp01((100-s.age)/18),colors[TraceRules.Dry(s.age)]);
+            if(s.anchor is not null && s.anchor==null){spots.RemoveAt(i);continue;}
+            var rot=s.anchor!=null?s.anchor.rotation*s.turn:s.ship?deck.rotation*s.turn:s.turn;
+            Draw(s.kind,s.World(deck)+rot*Vector3.up*.005f,rot,s.size*Mathf.Clamp01((100-s.age)/18),BloodArt.Shade(fade[TraceRules.Dry(s.age)]));
         }
+        Spray(link,owner,body);
         if(link.HostTraces) Sense(deck);
         if(Time.time>=nextScan)
         {
@@ -296,14 +311,14 @@ internal sealed class Trails
                 if(wipe && glass>0)
                 {
                     wiping=Mathf.Min(1,wiping+Time.deltaTime*1.35f);
-                    if(wiping>=1){glass=wiping=0;w.gloves=1;}
+                    if(wiping>=1){glass=wiping=0;w.gloves[p.isHoldingObject || body.Lost(Limb.RightArm)!=0?0:1]=1;}
                 }
                 else wiping=0;
             }
             if(scale<=0 || (state&Report.Head)!=0) continue;
             for(int i=0;i<(int)Site.None;i++) w.damage.Record((Site)i,chart[(Site)i]);
             if((state&Report.Down)!=0) continue;
-            if(!w.damage.Any && w.soil==0 && w.gloves==0) continue;
+            if(!w.damage.Any && w.soil==0 && w.gloves[0]==0 && w.gloves[1]==0) continue;
             w.marks.Draw(this,p,state,w.damage,w.soil,w.gloves,self && !Native.Third);
         }
     }
@@ -396,7 +411,7 @@ internal sealed class SuitMarks
         finally { Object.Destroy(mesh); }
     }
 
-    internal void Draw(Trails t,PlayerControllerB p,Report state,Anatomy damage,float soil,float gloves,bool first)
+    internal void Draw(Trails t,PlayerControllerB p,Report state,Anatomy damage,float soil,float[] gloves,bool first)
     {
         var skin=first?p.thisPlayerModelArms:p.thisPlayerModel;
         if(skin==null || skin.sharedMesh==null) return;
@@ -412,8 +427,8 @@ internal sealed class SuitMarks
             bool spill=site==Site.Abdomen && !damage.Any;
             if(lesion==0 && !glove && !spill) continue;
             var anchor=anchors[(int)(site switch{Site.Eye or Site.Ear=>Site.Head,Site.Lung=>Site.Chest,_=>site})];
-            float stain=glove?Mathf.Max(gloves,soil*.6f):soil;
-            if(stain>.03f) anchor.Paint(t,Print.Drop,(glove?.52f:.95f)*Mathf.Sqrt(stain),0x6B100E,layer,camera,.004f);
+            float stain=glove?gloves[site==Site.LeftHand?0:1]:soil;
+            if(stain>.03f) anchor.Paint(t,Print.Drop,(glove?.52f:.95f)*Mathf.Sqrt(stain),BloodArt.Shade(.85f),layer,camera,.004f);
             if(lesion!=0)
             {
                 anchor.Paint(t,Print.Tear,.45f+.13f*(int)lesion,0x9E7354,layer,camera,.006f);

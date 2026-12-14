@@ -7,9 +7,10 @@ internal readonly struct DamageContext
     private readonly string? source;
     internal string Source=>source??"";
     internal readonly Limb? Zone;
+    internal readonly UnityEngine.Vector3 Direction;
     private readonly Site? site;
     internal Site Location=>site??Site.None;
-    internal DamageContext(string source,Limb? zone=null,Site? location=null){this.source=source;Zone=zone;site=location;}
+    internal DamageContext(string source,Limb? zone=null,Site? location=null,UnityEngine.Vector3 direction=default){Direction=direction;this.source=source;Zone=zone;site=location;}
 }
 
 internal static class InjuryRules

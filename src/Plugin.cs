@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.27.0")]
+[BepInPlugin(Id, "Lethal Trauma", "0.27.1")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -117,7 +117,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             Instance = this;
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.27.0 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.27.1 loaded.");
         }
         catch (Exception ex)
         {
@@ -218,7 +218,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         if(spawn && Landed() && p.AllowPlayerDeath() && !spring && cause!=CauseOfDeath.Snipping &&
            cause!=CauseOfDeath.Fan && field!=null && DamageContext.Current.Source!="" &&
            InjuryRules.Pick(Body,cause,DamageContext.Current,100,lossDamage.Value,random) is Limb limb)
-            RemoveLimb(limb);
+            RemoveLimb(limb,velocity);
         if (!spawn || !Landed() || (!spring && cause != CauseOfDeath.Snipping && cause != CauseOfDeath.Fan) ||
             !p.AllowPlayerDeath() || field == null) return false;
         p.health = Math.Max(1, p.health);
@@ -228,19 +228,19 @@ public sealed partial class Plugin : BaseUnityPlugin
         Body.Sever(Limb.Head, headSeconds.Value);
         effects.Sound(p,false);
         pendingDeath = () => p.KillPlayer(velocity, spawn, cause, spring ? 2 : 0, offset, overrideDrop);
-        field.Publish(Body.State());
+        field.Publish(Body.State(),velocity);
         showHud = showPanel = false;
         return true;
     }
 
-    private void RemoveLimb(Limb limb)
+    private void RemoveLimb(Limb limb,Vector3 force=default)
     {
         if (!Body.Sever(limb)) return;
         grid.Close();
         if (Body.Occupied) field?.PutDown();
         Notify("Limb lost / " + PanelLayout.Name(limb));
         if (owner != null) SlotLoss.Update(owner, Body);
-        field?.Publish(Body.State());
+        field?.Publish(Body.State(),SeverRules.Encode(force)==0?DamageContext.Current.Direction:force);
     }
 
     private static Impact Classify(CauseOfDeath cause, bool fall) =>
@@ -260,7 +260,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         releaseToContinue = true;
     }
 
-    internal void OnDamage(PlayerControllerB player, int previousHp, CauseOfDeath cause, bool fall)
+    internal void OnDamage(PlayerControllerB player, int previousHp, CauseOfDeath cause, bool fall,Vector3 force=default)
     {
         if (!Landed() || previousHp <= player.health || !ReferenceEquals(ActivePlayer(), player)) return;
         BindPlayer(player);
@@ -272,7 +272,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         var lossTarget=InjuryRules.Pick(Body,cause,contact,Body.Consecutive(contact.Source,loss,Time.time),lossDamage.Value,random);
         if(lossTarget is Limb limb)
         {
-            RemoveLimb(limb);
+            RemoveLimb(limb,force);
             if(cause==CauseOfDeath.Blast) Body.Localize(cause,loss,Site.None);
         }
         else
