@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.26.5")]
+[BepInPlugin(Id, "Lethal Trauma", "0.26.6")]
 public sealed class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -63,8 +63,10 @@ public sealed class Plugin : BaseUnityPlugin
     private readonly Rig rig = new();
     private readonly SlotHud slotHud=new();
 
+    internal static float GlareScale=1;
     private void Awake()
     {
+        GlareScale=Config.Bind("Comfort","Glare",1f,new ConfigDescription("Brightness surge when leaving darkness. Zero disables the surge.",new AcceptableValueRange<float>(0,1))).Value;
         nativeHud=Config.Bind("Interface","NativePanels",true,"Use the game HUD for inspection and the medical bag. Set false for the overlay.");
         liftKey = Config.Bind("Controls", "Carry", Key.Y, "Lift or put down a casualty or separated part.");
         Body.Life.BaseBlackout=Config.Bind("Trauma","BlackoutSeconds",18f,new ConfigDescription("Base blackout duration.",new AcceptableValueRange<float>(1f,90f))).Value;
@@ -105,7 +107,7 @@ public sealed class Plugin : BaseUnityPlugin
             Instance = this;
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.26.5 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.26.6 loaded.");
         }
         catch (Exception ex)
         {

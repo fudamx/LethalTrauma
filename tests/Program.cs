@@ -229,6 +229,13 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
     TickEyes(.8f,360);Check(eyes.EV<.01f,"glare fades");
     float[] patch=new float[48];Array.Fill(patch,.02f);patch[1]=1;
     Check(Math.Abs(EyeAdaptation.Meter(patch)-.02f)<.001f,"small highlight ignored");
+    Check(eyes.Sample(.02f)==.02f && eyes.Sample(1)==.02f && eyes.Sample(.02f)==.02f,"one bright readback cannot change adaptation");
+    Check(eyes.Sample(.02f)==.02f && eyes.Sample(.9f)==.02f && eyes.Sample(.9f)==.9f,"sustained light passes temporal filter");
+    eyes.Update(0,0,false);
+    Check(eyes.Sample(.05f)==.05f,"discard previous camera samples on reset");
+    TickEyes(.02f,480);
+    for(int i=0;i<38;i++) eyes.Update(1f/60,.9f,true,0);
+    Check(eyes.Glare==0 && eyes.EV<1,"glare comfort setting preserves dark adaptation");
     foreach(int hz in new[]{30,60,144})
     foreach(float level in new[]{.02f,.06f,.08f,.12f,.25f,.48f,.72f,.95f})
     {

@@ -267,6 +267,16 @@ internal sealed class MedicalKit
 
 internal sealed class EyeAdaptation
 {
+    // Reject one anomalous GPU readback, not one rendered frame.
+    float previous,older;
+    bool primed;
+    internal float Sample(float light)
+    {
+        if(!primed) { previous=older=light; primed=true; }
+        float median=Math.Clamp(light,Math.Min(previous,older),Math.Max(previous,older));
+        older=previous; previous=light;
+        return median;
+    }
     internal float EV {get;private set;}
     internal float Glare {get;private set;}
     float filtered=.35f, dwell, elapsed, cooldown;
@@ -282,12 +292,12 @@ internal sealed class EyeAdaptation
         return sum/32;
     }
 
-    internal void Update(float dt,float light,bool active)
+    internal void Update(float dt,float light,bool active,float glareScale=1)
     {
         if(!active)
         {
             EV=Glare=dwell=elapsed=cooldown=0;
-            filtered=.35f;dark=false;return;
+            filtered=.35f;dark=false;primed=false;return;
         }
         if(float.IsNaN(light) || float.IsInfinity(light)) return;
         dt=Math.Clamp(dt,0,.1f);
@@ -302,7 +312,7 @@ internal sealed class EyeAdaptation
         else if(dark && dwell>=.24f)
         {
             // Only sustained darkness followed by strong light produces glare.
-            Glare=Math.Clamp((elapsed-2)/3,0,1)*Math.Clamp((filtered-.32f)/.3f,0,1);
+            Glare=Math.Clamp(glareScale,0,1)*Math.Clamp((elapsed-2)/3,0,1)*Math.Clamp((filtered-.32f)/.3f,0,1);
             dark=false;dwell=0;cooldown=2.5f;
         }
         float target=0;
