@@ -66,16 +66,9 @@ internal abstract class PanelLayout
     private static string Hint(TraumaState body, bool ship, string key)
     {
         if (body.Treatment != Care.None) return ActionName(body.Treatment) + "  /  " + (int)(body.Progress*100) + "%";
-        var prefix = "[" + key + "]  ";
-        return body.NextCare(ship) switch
-        {
-            Care.Ship => prefix + "Ship treatment / 6 s",
-            Care.Leg => prefix + "Splint leg / 4 s",
-            Care.Arm => prefix + "Splint arm / 4 s",
-            Care.Bandage => prefix + "Bandage / 2 s",
-            _ => (body.State() & Report.Injured) != 0 ? "Medic bag or ship required" :
-                body.Injured ? "Limbs restored in orbit" : "No injuries"
-        };
+        if((body.State()&Report.Injured)!=0)
+            return ship?"["+key+"] Ship treatment / 6 s":"[LMB] Use held supply";
+        return body.Injured?"Limbs restored in orbit":"No injuries";
     }
 
     private void LimbRow(TraumaState body, Limb limb, int y)
@@ -160,7 +153,7 @@ internal abstract class PanelLayout
         if(remote)
         {
             int m=body.Reading;
-            string pulse=body.Kit.Available?$"{m&255} BPM":"Need bag";
+            string pulse="";
             Label(204,40,314,15,m==0?"Scanning...":$"Blood {(m>>8)&127}%  Air {(m>>22)&127}%  {pulse}",Text);
         }
         else Label(204,40,314,15,$"Blood {body.Blood:0%}   Pain {body.FeltPain:0%}   Shock {body.Shock:0%}",body.Blood<=.6f?Danger:Text);
@@ -179,14 +172,8 @@ internal abstract class PanelLayout
         }
         else
         {
-            var choice=body.Focus;
-            var name=choice==Care.None?"Auto":ActionName(choice);
-            string key=body.ExamKey==""?careKey:body.ExamKey;
-            Label(204,248,314,15,$"[< >] {name}  [{key}]",Accent,true);
-            string module=body.Kit.Available?$"O2 {(body.Kit.Ready(Care.Oxygen)?1:0)}   Relief {(body.Kit.Ready(Care.Relief)?1:0)}":"No medic bag";
-            if(choice!=Care.None && (state&TraumaState.Need(choice))==0) module="Not needed";
-            else if(choice!=Care.None && body.Choose(state,ship,remote)==Care.None) module="Unavailable";
-            Label(204,273,314,13,module,Muted);
+            Label(204,248,314,15,"[LMB] Use held supply",Accent,true);
+            Label(204,273,314,13,remote?"Aim at patient to assist":"Aim away to treat yourself",Muted);
         }
     }
 
@@ -275,7 +262,7 @@ internal abstract class PanelLayout
                 continue;
             }
             if (menu.Drag != i) SupplyIcon(item,x+68,y+17);
-            Label(x+9,y+74,104,17,item == Supply.Bandage ? "Bandage" : "Splint",Text,true);
+            Label(x+9,y+74,104,17,MedicalKit.Name(item),Text,true);
             Label(x+103,y+76,66,14,(MedicalKit.BasePounds(item)/2)+" lb",Good,true,true);
         }
         Label(24,320,215,16,"Payload",Text,true);

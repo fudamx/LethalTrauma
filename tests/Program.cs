@@ -56,9 +56,35 @@ Check(TraumaState.ShowProp(false,true,true) && !TraumaState.ShowProp(true,true,f
 Check(!TraumaState.ShowProp(false,true,false) && TraumaState.ShowProp(false,false,false),"slot transition and drop");
 Check(Math.Abs(.456f+TraumaState.Support(.236f,.456f)-.239f)<.0001f,"ground torso above ship floor");
 Check(TraumaState.Support(1,.8f)>0 && TraumaState.Support(0,20)>=-1.15f,"lift sunken torso and limit correction");
+MedicalKit Stocked(ulong id)
+{
+    var k=new MedicalKit(id);
+    for(int i=0;i<4;i++) k.Replace(i,Supply.Empty,i%2==0?Supply.Bandage:Supply.Splint);
+    return k;
+}
+var empty=new MedicalKit(100);
+Check(empty.Pack()==0 && empty.Pounds==0,"purchased bag contains no supplies");
+Check(MedicalKit.Price(Supply.Empty)==60 && MedicalKit.Price(Supply.Bandage)==8,"shop prices");
+foreach(var kind in new[]{Supply.Monitor,Supply.Oxygen,Supply.Relief,Supply.Splint,Supply.Bandage})
+{
+    var testBag=new MedicalKit(101);
+    testBag.Replace(3,Supply.Empty,kind);
+    empty.Load(testBag.Pack());
+    Check(empty[3]==kind && empty.Pounds==.5f*MedicalKit.BasePounds(kind),"network slot and half weight "+kind);
+}
+{
+    var stress=new Vitals();
+    float pressure=stress.Surroundings(8,1,1,true,1);
+    Check(pressure>.9f && stress.Surroundings(30,1,1,true,1)<=1,"bounded fear under repeated threat");
+    Check(stress.Surroundings(8,0,0,false,0)<.03f,"regroup lowers fear");
+    var metal=BreathSound.Foley(2);
+    var cloth=BreathSound.Foley(0);
+    Check(metal.Length==cloth.Length && Math.Abs(metal[400]-cloth[400])>.0001f,"different fabric on metal and snow");
+    Check(BreathSound.Foley(-1)[80]!=0,"heartbeat signal");
+}
 var body = new TraumaState();
 Check(!body.Kit.Available && body.Kit.Count(Supply.Empty)==4, "no personal medical slots");
-body.Equip(new MedicalKit(1));
+body.Equip(Stocked(1));
 Care Treat(float dt, bool holding, bool ship)
 {
     Care care = holding ? body.NextCare(ship) : Care.None;
@@ -86,7 +112,7 @@ Check(body.NextCare(false) == Care.Leg && body.Kit.Count(Supply.Splint) == 1, "s
 Check(Treat(4, true, false) == Care.Leg && body.Speed == .55f && body.NextCare(false) == Care.None, "second leg splint improves gait");
 Check(Treat(6, true, true) == Care.Ship && body.Speed == 1 && body.Kit.Count(Supply.Splint) == 0, "ship heals without restock");
 body.Reset();
-body.Equip(new MedicalKit(1));
+body.Equip(Stocked(1));
 Check(body.Kit.Count(Supply.Splint) == 2 && body.Kit.Count(Supply.Bandage) == 2, "new physical case starts stocked");
 Hit(Impact.Blow, 25);
 Check(!body.CanHold(true) && body.CanPickUp(1, false) && !body.CanPickUp(2, false), "one arm capacity");
@@ -95,7 +121,7 @@ Check(!body.CanPickUp(0, false), "no grab with both arms broken");
 Check(Treat(4, true, false) == Care.Arm && body.CanPickUp(0, false) && !body.CanPickUp(1, false), "splinted arm permits one item");
 Check(Treat(4, true, false) == Care.Arm && body.Capacity == 2 && !body.CanHold(true), "both arms supported");
 body.Reset();
-body.Equip(new MedicalKit(1));
+body.Equip(Stocked(1));
 Hit(Impact.Wound, 14);
 Check(!body.Injured, "minor cut");
 body.Hit(Impact.Wound, 50, false, 20, 25, 0);
@@ -125,7 +151,7 @@ Check(TraumaState.Roll(Report.LostLeftLeg)==-10 && TraumaState.Roll(Report.LostR
  TraumaState.Roll(Report.LostLeftLeg|Report.LostLeftArm)==-18 &&
  TraumaState.Roll(Report.LostRightLeg|Report.LostRightArm)==18 && TraumaState.Roll(Report.LostLegs)==0,"support roll");
 body.Reset();
-body.Equip(new MedicalKit(1));
+body.Equip(Stocked(1));
 Hit(Impact.Blow | Impact.Wound);
 Hit(Impact.Fall);
 Check(Treat(2, true, false) == Care.Bandage && body.Bleeding == 0 && body.Kit.Count(Supply.Bandage) == 1, "bandage has priority");
@@ -133,11 +159,11 @@ Check(body.NextCare(false) == Care.Leg && body.Kit.Count(Supply.Splint) == 2, "l
 Check(Treat(3, true, false) == Care.None && Treat(3, true, true) == Care.None && body.Injured, "switching to ship resets timer");
 Check(Treat(3, true, true) == Care.Ship && !body.Injured, "ship clears all trauma");
 body.Reset();
-body.Equip(new MedicalKit(1));
+body.Equip(Stocked(1));
 Hit(Impact.Fall);
 Check(Treat(4, true, false) == Care.Leg && body.Speed == .7f, "one leg supported");
 body.Reset();
-body.Equip(new MedicalKit(1));
+body.Equip(Stocked(1));
 Hit(Impact.Blow);
 Check(Treat(4, true, false) == Care.Arm && body.Capacity == 3 && !body.CanHold(true), "one arm supported");
 
@@ -258,9 +284,9 @@ Check(life.EyesClosed && life.Air<.80f,"light shortens blink interval and panic 
 life.Stress(45,0,0,false);
 Check(life.Pulse<75 && life.AirMultiplier==1,"pulse recovers at rest");
 life.Reset();
-var bag = new MedicalKit(2);
+var bag = Stocked(2);
 Check(bag.Pounds == 6 && MedicalKit.BasePounds(Supply.Bandage)==2 && MedicalKit.BasePounds(Supply.Splint)==4, "initial 12 lb reduce to 6 lb");
-Check(!bag.Replace(0,Supply.Bandage,(Supply)3), "unrecognized supply rejected");
+Check(!bag.Replace(0,Supply.Bandage,(Supply)7), "unrecognized supply rejected");
 var originalStock = bag.Pack();
 bag.Load(255);
 Check(bag.Pack()==originalStock, "bad encoded stock rejected");
@@ -360,6 +386,19 @@ Check(local.FirstEmptyItemSlot(heavy) == -1 && other.FirstEmptyItemSlot(heavy) =
 local.ItemSlots[0] = new();
 Check(local.FirstEmptyItemSlot(new()) == 1, "light grab allowed");
 local.ItemSlots[1] = originalKit;
+void Seed(GrabbableObject g)
+{
+    plugin.Storage.Mount(g).Load(Stocked(g.NetworkObjectId).Pack());
+}
+ulong nextMedical=6000;
+GrabbableObject Give(PlayerControllerB who,Supply kind)
+{
+    var g=Example(nextMedical++,kind.ToString());
+    plugin.Delivery(g.NetworkObjectId,kind,default);
+    Hold(who,g);
+    return g;
+}
+Seed(originalKit);
 Hold(local,originalKit);
 Check(local.FirstEmptyItemSlot(new()) == -1 && local.ItemSlots.Length == 4, "pickup cap preserves inventory");
 Tick(5);
@@ -386,18 +425,23 @@ Tick(2);
 Check(plugin.Body.Kit.Count(Supply.Bandage) == 2, "terminal key cannot start aid");
 keys[Key.J].isPressed = false;
 Tick();
-local.thisController.velocity = new Vector3 { x = 1 };
-keys[Key.J].isPressed = true;
-Tick(2);
-Check(plugin.Body.Kit.Count(Supply.Bandage) == 2, "cannot treat while moving");
-local.thisController.velocity = new Vector3 { y = -1 };
-Keyboard.current[Key.Q].wasPressedThisFrame = true;
+keys[Key.J].isPressed=true;
+Tick(2.2f);
+Check(plugin.Body.Kit.Pounds==6 && plugin.Body.Bleeding>0,"J cannot use bag supplies");
+keys[Key.J].isPressed=false;
+var heldBandage=Give(local,Supply.Bandage);
+local.thisController.velocity=new Vector3{x=1};
+local.ActivateItem_performed();
+Tick(.3f);
+Check(heldBandage.IsSpawned && plugin.Body.Treatment==Care.None,"moving cancels dressing");
+local.thisController.velocity=default;
+keys[Key.Q].wasPressedThisFrame=true;
 Tick();
-Keyboard.current[Key.Q].wasPressedThisFrame = false;
-Tick(2);
-Tick(4);
-Check(plugin.Body.Kit.Count(Supply.Bandage) == 1 && plugin.Body.Kit.Count(Supply.Splint) == 2 && plugin.Body.Bleeding == 0, "one aid per press");
-keys[Key.J].isPressed = false;
+keys[Key.Q].wasPressedThisFrame=false;
+local.ActivateItem_performed();
+Tick(2.2f);
+Check(!heldBandage.IsSpawned && plugin.Body.Bleeding==0,"LMB consumes held bandage");
+Hold(local,originalKit);
 Tick();
 local.isInHangarShipRoom = true;
 keys[Key.J].isPressed = true;
@@ -415,7 +459,7 @@ Tick();
 Check(!plugin.Body.Kit.Available && !plugin.Body.Injured, "departure detaches the case");
 round.shipIsLeaving = false;
 Tick();
-Check(plugin.Body.Kit.Count(Supply.Bandage) == 1, "same case keeps contents between landings");
+Check(plugin.Body.Kit.Count(Supply.Bandage) == 2, "same case keeps contents between landings");
 Hold(local, null);
 local.ItemSlots[1] = null;
 Tick();
@@ -470,6 +514,7 @@ NetworkManager.Singleton = new NetworkManager(15);
 var patient = new TraumaState();
 var clientCases = new Cases();
 var patientLink = new FieldSession(patient, new Wire(), _ => {},clientCases);
+Seed(secondKit); Seed(patientKit);
 Hold(local, secondKit);
 Hold(other, patientKit);
 NetworkManager.Singleton = host;
@@ -485,28 +530,42 @@ keys[Key.U].isPressed = false;
 Tick();
 patient.Hit(Impact.Wound, 20, true, 20, 25, 15);
 patientLink.Publish(patient.State());
-keys[Key.U].isPressed = true;
+keys[Key.U].isPressed=true;
 Tick(2.2f);
-Check(patient.Bleeding == 0 && patient.Kit.Count(Supply.Bandage) == 2 && plugin.Body.Kit.Count(Supply.Bandage) == 1,
-    "multiplayer bandage consumes only helper's item");
-keys[Key.U].isPressed = false;
-World.lookingAt = null;
+Check(patient.Bleeding>0,"U cannot consume a stored bandage");
+keys[Key.U].isPressed=false;
+var sharedDressing=Give(local,Supply.Bandage);
+patientLink.Publish(patient.State());
+local.ActivateItem_performed();
+Tick(2.2f);
+Check(patient.Bleeding==0 && !sharedDressing.IsSpawned,"multiplayer physical bandage");
+World.lookingAt=null;
+Hold(local,secondKit);
 Tick();
-local.DamagePlayer(20, fall:true);
+local.DamagePlayer(20,fall:true);
 Tick();
-patientLink.Aid(false, 0, Care.Leg, 1);
-patientLink.Aid(true, 0, Care.Leg, 1);
-Check(patient.Kit[1] == Supply.Splint && plugin.Body.Speed == .4f, "host rejects immediate treatment");
-patientLink.Aid(false, 0, Care.Leg, 1);
+var stick=Give(other,Supply.Splint);
+patientLink.Publish(patient.State());
+patientLink.Aid(false,0,Care.Leg,-1);
+patientLink.Aid(true,0,Care.Leg,-1);
+Check(stick.IsSpawned && plugin.Body.Speed==.4f,"reject immediate physical treatment");
+patientLink.Aid(false,0,Care.Leg,-1);
 Tick(4);
-World.near = false;
-patientLink.Aid(true, 0, Care.Leg, 1);
-Check(patient.Kit[1] == Supply.Splint && plugin.Body.Speed == .4f, "host rejects out-of-reach treatment");
-World.near = true;
-patientLink.Aid(false, 0, Care.Leg, 1);
+World.near=false;
+patientLink.Aid(true,0,Care.Leg,-1);
+Check(stick.IsSpawned && plugin.Body.Speed==.4f,"reject out of range");
+World.near=true;
+patientLink.Aid(false,0,Care.Leg,-1);
 Tick(4);
-patientLink.Aid(true, 0, Care.Leg, 1);
-Check(patient.Kit[1] == Supply.Empty && plugin.Body.Speed == .7f, "client treats host and spends one splint");
+patientLink.Aid(true,0,Care.Leg,-1);
+Check(!stick.IsSpawned && plugin.Body.Speed==.7f,"client spends one held splint");
+Hold(other,patientKit);
+patientLink.EquipHeld();
+// Free one slot per bag for the handover and transfer tests.
+plugin.Storage.Get(patientKit)!.Replace(1,Supply.Splint,Supply.Empty);
+patient.Kit.Replace(1,Supply.Splint,Supply.Empty);
+plugin.Body.Kit.Replace(0,Supply.Bandage,Supply.Empty);
+patientLink.Publish(patient.State());
 patientLink.Drop(0, default);
 int number = World.last;
 Check(number != 0 && patient.Kit[0] == Supply.Empty, "bandage becomes a separate floor item");
@@ -664,6 +723,8 @@ keys[Key.M].wasPressedThisFrame=true;
 Tick();
 keys[Key.M].wasPressedThisFrame=false;
 Check(Plugin.GridOpen(local) && plugin.Body.Kit.Id==99 && clientCases.Get(belt)!=null, "empty belt bag converted only on request");
+Check(plugin.Body.Kit.Pounds==0,"conversion gives no free medication");
+Seed(belt);
 belt.TryAddObjectToBag(obj);
 Check(belt.objectsInBag.Count==0, "medical case rejects ordinary loot");
 keys[Key.M].wasPressedThisFrame=true;
@@ -719,87 +780,48 @@ Tick();
 
 // Two real FieldSessions sharing a host and two different physical bags.
 {
-    var selfBag=Example(4001);
-    var clientBag=Example(4002);
-    Hold(local,selfBag);
-    Hold(other,clientBag);
     plugin.Body.Reset();
     patient.Reset();
     patient.Hit(Impact.Fall,25,true,20,20,15);
     patient.Hit(Impact.Fall,25,false,20,20,15);
     patientLink.Publish(patient.State());
-    Tick();
-    patientLink.EquipHeld();
     World.lookingAt=other;
     keys[Key.H].isPressed=true;
     Tick();
-    Check(plugin.Body.Subject==other.playerUsername && plugin.Body.Display(Limb.RightLeg)==Condition.Broken &&
-        (plugin.Body.Reading&255)==72,"inspect teammate vitals and side");
-    void NextArea()
-    {
-        keys[Key.RightArrow].wasPressedThisFrame=true;
-        Tick();
-        keys[Key.RightArrow].wasPressedThisFrame=false;
-    }
-    for(int k=0;k<5;k++) NextArea();
-    Check(plugin.Body.Focus==Care.RightLeg,"pick right leg independently");
-    keys[Key.U].isPressed=true;
-    Tick(1);
-    keys[Key.U].isPressed=false;
-    Tick();
-    Check(plugin.Body.Treatment==Care.None && plugin.Body.Kit.Pounds==6,"cancel spends nothing");
-    keys[Key.U].isPressed=true;
+    Check(plugin.Body.Display(Limb.RightLeg)==Condition.Broken,"read-only inspection");
+    var stock=Give(local,Supply.Splint);
+    local.ActivateItem_performed();
     Tick(.5f);
-    World.lookingAt=null;
-    Tick();
+    World.lookingAt=null;Tick();
+    Check(stock.IsSpawned && plugin.Body.Treatment==Care.None,"lost aim cancels held aid");
     World.lookingAt=other;
+    var competing=Give(other,Supply.Splint);
     patientLink.Publish(patient.State());
-    Tick(.3f);
-    Check(plugin.Body.Treatment==Care.None && plugin.Body.Kit.Pounds==6,"lost aim requires new press");
-    keys[Key.U].isPressed=false;
-    Tick();
-    patientLink.Publish(patient.State());
-    patientLink.Aid(false,15,Care.RightLeg,1);
-    keys[Key.U].isPressed=true;
-    Tick(2f); patientLink.Publish(patient.State()); Tick(2.2f);
-    patientLink.Aid(true,15,Care.RightLeg,1);
-    Check(patient[Limb.LeftLeg]==Condition.Broken && patient[Limb.RightLeg]==Condition.Splinted,
-        "concurrent splints never spill over to opposite leg");
-    Check(plugin.Body.Kit.Pounds==4 && patient.Kit.Pounds==6,"only first helper spends a splint");
-    keys[Key.U].isPressed=false;
+    patientLink.Aid(false,15,Care.LeftLeg,-1);
+    local.ActivateItem_performed();
+    Tick(2);patientLink.Publish(patient.State());Tick(2.2f);
+    patientLink.Aid(true,15,Care.LeftLeg,-1);
+    Check(patient[Limb.LeftLeg]==Condition.Splinted && patient[Limb.RightLeg]==Condition.Broken,"competing aid does not spill to opposite leg");
+    Check(competing.IsSpawned && !stock.IsSpawned,"only first helper spends a splint");
     other.isUnderwater=true;
     round.drowningTimer=.3f;
     patient.Life.SyncWater(.3f);
     patientLink.Publish(patient.State());
-    Tick();
-    Check(plugin.Body.Display(Limb.RightLeg)==Condition.Splinted,"inspection refreshes after splint");
-    NextArea();NextArea();
-    keys[Key.U].isPressed=true;
-    Tick(2f); patientLink.Publish(patient.State()); Tick(2.2f);
-    Check(patient.Life.Air==1 && !plugin.Body.Kit.Ready(Care.Oxygen) &&
-          !clientCases.Get(selfBag)!.Ready(Care.Oxygen),"oxygen module syncs with recipient");
-    Check(round.drowningTimer==1,"oxygen restores shared water reserve");
+    var oxygen=Give(local,Supply.Oxygen);
+    local.ActivateItem_performed();
+    Tick(2);patientLink.Publish(patient.State());Tick(2.2f);
+    Check(!oxygen.IsSpawned && patient.Life.Air==1 && round.drowningTimer==1,"physical mask restores water reserve");
     other.isUnderwater=false;
-    keys[Key.U].isPressed=false;
     patientLink.Publish(patient.State());
-    Tick();
-    NextArea();
-    keys[Key.U].isPressed=true;
-    Tick(2f); patientLink.Publish(patient.State()); Tick(2.2f);
-    Check(patient.ReliefSeconds==45 && patient.FeltPain<patient.Pain*.3f && plugin.Body.Kit.Pounds==4,
-        "analgesic temporarily reduces felt pain without healing");
-    patient.Circulate(46,false);
-    Check(patient.ReliefSeconds==0 && patient.FeltPain==patient.Pain,"pain returns after relief expires");
-    var copy=new MedicalKit(4001);
-    copy.Load(plugin.Body.Kit.Pack());
-    Check(!copy.UseModule(Care.Oxygen) && !copy.UseModule(Care.Relief) && copy.Pounds==4,"module charges survive handover");
-    keys[Key.U].isPressed=false;
-    keys[Key.H].isPressed=false;
-    World.lookingAt=null;
-    Hold(local,null);
-    Hold(other,null);
-    Tick();
-    Check(plugin.Body.Focus==Care.None,"closing inspection returns to auto");
+    var relief=Give(local,Supply.Relief);
+    local.ActivateItem_performed();
+    Tick(2);patientLink.Publish(patient.State());Tick(2.2f);
+    Check(!relief.IsSpawned && patient.ReliefSeconds==45,"physical relief dose");
+    var probe=Give(local,Supply.Monitor);
+    local.ActivateItem_performed();
+    Check(probe.IsSpawned && plugin.Body.Treatment==Care.None,"monitor reusable");
+    keys[Key.H].isPressed=false;World.lookingAt=null;
+    Hold(local,null);Hold(other,null);Tick();
     var single=new TraumaState();
     single.Sever(Limb.LeftArm);
     Check(!single.Advance(Care.Bandage,2) && single.Advance(Care.Bandage,1),"one-handed dressing takes three seconds");

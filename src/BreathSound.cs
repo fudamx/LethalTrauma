@@ -4,6 +4,28 @@ namespace LethalTrauma;
 internal static class BreathSound
 {
     internal const int Rate=24000;
+    // A close double thump, or filtered cloth noise with a buckle transient.
+    internal static float[] Foley(int surface)
+    {
+        var samples=new float[Rate*4/10];
+        var random=new Random(731+surface);
+        double filtered=0;
+        for(int i=0;i<samples.Length;i++)
+        {
+            double t=i/(double)Rate;
+            if(surface<0)
+            {
+                double Beat(double v)=>v<0?0:Math.Sin(400*v)*Math.Exp(-26*v);
+                samples[i]=(float)(Beat(t)+.62*Beat(t-.125));
+                continue;
+            }
+            double env=Math.Sin(Math.PI*t/.4);
+            filtered+=(random.NextDouble()*2-1-filtered)*(.11+.09*surface);
+            double buckle=t<.21?0:Math.Sin((surface==2?8200:3200)*(t-.21))*Math.Exp(-90*(t-.21));
+            samples[i]=(float)(env*(.76*filtered+(surface==2?.32:.09)*buckle));
+        }
+        return samples;
+    }
     // Turbulent airflow shaped by a few broad vocal tract resonances.
     internal static float[] Make(int variant)
     {

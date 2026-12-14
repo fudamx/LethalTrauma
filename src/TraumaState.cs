@@ -70,7 +70,7 @@ internal sealed class TraumaState
         if(Focus==Care.None) return Kit.Choose(state,ship,other);
         if((state&Need(Focus))==0) return Care.None;
         if(Focus==Care.Wake) return other?Focus:Care.None;
-        if(Focus==Care.Oxygen || Focus==Care.Relief) return Kit.Ready(Focus)?Focus:Care.None;
+
         return Kit.Find(MedicalKit.Required(Focus))>=0?Focus:Care.None;
     }
     internal static float TimeFor(Care c,Report state,bool self)=>

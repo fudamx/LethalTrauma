@@ -245,21 +245,31 @@ internal sealed class Rig
                 obj.layer=skin.gameObject.layer;
                 obj.AddComponent<MeshFilter>().sharedMesh=Cut;
                 proxy=obj.AddComponent<MeshRenderer>();
-                var mats=new List<Material>(skin.sharedMaterials);
+                RefreshSuit(skin);
+                proxy.enabled=false;
+                mirrors[skin]=this;
+            }
+        }
+        readonly List<Material> currentSuit=new();
+        readonly List<Material> previousSuit=new();
+        void RefreshSuit(SkinnedMeshRenderer skin)
+        {
+                skin.GetSharedMaterials(currentSuit);
+                if(previousSuit.Count>0 && System.Linq.Enumerable.SequenceEqual(currentSuit,previousSuit)) return;
+                previousSuit.Clear();previousSuit.AddRange(currentSuit);
+                var mats=new List<Material>(currentSuit);
                 if(cap.Length>0)
                 {
                     while(mats.Count>triangles.Length) mats.RemoveAt(mats.Count-1);
                     while(mats.Count<triangles.Length) mats.Add(skin.sharedMaterial);
                     mats.Add(World.Surface(0x482621)??skin.sharedMaterial);
                 }
-                proxy.sharedMaterials=mats.ToArray();
-                proxy.enabled=false;
-                mirrors[skin]=this;
-            }
+                proxy!.sharedMaterials=mats.ToArray();
         }
         internal bool Render(SkinnedMeshRenderer skin,bool external=false)
         {
             if(proxy==null || skin==null) return false;
+            RefreshSuit(skin);
             if(!external && (!skin.enabled || skin.forceRenderingOff)) return false;
             if(external)
             {
@@ -794,23 +804,30 @@ internal sealed class Rig
                     {leftHands[skin]=hand=b;break;}
             }
             if(hand==null) return;
-            var offset=socket.localPosition;
-            offset.x=-offset.x;
-            pos=hand.TransformPoint(offset);
-            var q=socket.localRotation;
-            rot=hand.rotation*new Quaternion(q.x,-q.y,-q.z,q.w);
-            delta.x=-delta.x;
-            if(first && p.gameplayCamera!=null)
+            // Preserve vanilla item orientation and offset. Mirror only the grip position.
+            var frame=first && p.gameplayCamera!=null?p.gameplayCamera.transform:p.transform;
+            var original=socket.position+socket.rotation*delta;
+            if(first)
             {
-                var cam=p.gameplayCamera.transform;
-                var view=Quaternion.Inverse(cam.rotation)*socket.rotation;
-                rot=cam.rotation*new Quaternion(view.x,-view.y,-view.z,view.w);
-                var target=cam.position+cam.rotation*new Vector3(-.19f,-.145f,.445f);
-                var grip=target-Vector3.ClampMagnitude(rot*delta,.09f);
+                var point=frame.InverseTransformPoint(original);
+                point.x=-Mathf.Clamp(Mathf.Abs(point.x),.16f,.34f);
+                point.y=Mathf.Clamp(point.y,-.26f,-.11f);
+                point.z=Mathf.Clamp(point.z,.46f,.86f);
+                var target=frame.TransformPoint(point);
+                pos=target-rot*delta;
                 var fore=hand.parent;
                 if(fore!=null && fore.parent!=null && fore.name.Contains("lower") && fore.parent.name.Contains("upper"))
-                    Reach(fore.parent,fore,hand,grip-hand.TransformVector(offset),-cam.right-cam.up);
-                pos=target-rot*delta;
+                    Reach(fore.parent,fore,hand,pos,-frame.right-frame.up);
+            }
+            else
+            {
+                var fore=hand.parent;
+                if(fore!=null && fore.parent!=null && fore.name.Contains("lower") && fore.parent.name.Contains("upper"))
+                {
+                    var target=fore.parent.position+frame.forward*.42f-frame.right*.07f-Vector3.up*(crawling?.02f:.27f);
+                    Reach(fore.parent,fore,hand,target,-frame.right-Vector3.up);
+                }
+                pos=hand.position+frame.forward*.105f+Vector3.up*.035f;
             }
         }
         // Keep vanilla's LateUpdate from overriding the corrected grip.
@@ -977,6 +994,13 @@ internal sealed class Rig
             bool coil=(flags & Report.Spring)!=0;
             var lost=flags & (Report.Loss|Report.Head);
             float lean=p==owner && !body.Terminal && !body.Life.Down?body.Life.HeadTilt:0;
+            if(p==owner && !body.Life.Down && !body.Terminal && body.Life.Pulse>125 && p.gameplayCamera!=null)
+            {
+                var view=p.gameplayCamera.transform;
+                Save(view);
+                float amount=Mathf.InverseLerp(125,190,body.Life.Pulse)*.27f;
+                view.localRotation*=Quaternion.Euler(Mathf.Sin(Time.time*26)*amount,Mathf.Sin(Time.time*34)*amount,0);
+            }
             if(lean>0 && p.gameplayCamera!=null)
             {
                 var cam=p.gameplayCamera.transform;

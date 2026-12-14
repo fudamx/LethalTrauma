@@ -29,6 +29,20 @@ internal sealed partial class FieldSession
     private readonly Dictionary<ulong, (Report status, float seen)> reports = new();
     private readonly Dictionary<ulong,int> readings=new();
     internal int Reading(ulong peer)=>readings.TryGetValue(peer,out int value)?value:0;
+    private readonly Dictionary<ulong,Packet> supplies=new();
+    internal Supply Held(GrabbableObject? obj)=>supplies.TryGetValue(Cases.Id(obj),out var packet)?(Supply)packet.Data:Supply.Empty;
+    internal void DeliverCase(GrabbableObject bag)
+    {
+        if(wire.Server && Cases.Id(bag)!=Cases.NoId) Announce(Snapshot(CasesByItem.Mount(bag)));
+    }
+    internal void Deliver(ulong id,Supply item,Vector3 position)
+    {
+        if(!wire.Server || id==Cases.NoId || supplies.ContainsKey(id) || !MedicalKit.Accepts(item)) return;
+        var delivery=new Packet{Op=Op.Spawn,Actor=Cases.NoId,CaseId=Cases.NoId,Arg=++nextDrop,
+            Peer=id,Data=(int)item,Point=position};
+        drops.Add(delivery.Arg,delivery);
+        Announce(delivery);
+    }
     private readonly Dictionary<int, Packet> drops = new();
     private readonly TraumaState body;
     private readonly Wire wire;
@@ -58,7 +72,7 @@ internal sealed partial class FieldSession
         Native.Clear();
         ClearTransfers();
         World.ClearDrops();
-        drops.Clear();
+        drops.Clear(); supplies.Clear();
         reports.Clear(); readings.Clear();
         members.Clear();
     }
@@ -88,9 +102,14 @@ internal sealed partial class FieldSession
 
     internal void EquipHeld() => body.Equip(CasesByItem.Get(Cases.Held(World.Player(Id))));
 
-    internal void Aid(bool completed, ulong patient, Care care, int slot) =>
-        Request(new Packet { Op = completed ? Op.Complete : Op.Begin, Peer = patient, Data = (int)care, Arg = slot,
-            CaseId = care==Care.Wake || care==Care.Ship ? Cases.NoId : body.Kit.Id, Stock = body.Kit.Pack() });
+    internal void Aid(bool completed, ulong patient, Care care, int slot)
+    {
+        bool free=care==Care.Ship || care==Care.Wake;
+        var id=Cases.Id(Cases.Held(World.Player(Id)));
+        int number=!free && supplies.TryGetValue(id,out var packet)?packet.Arg:-1;
+        Request(new Packet {Op=completed?Op.Complete:Op.Begin,Peer=patient,Data=(int)care,
+            Arg=number,CaseId=free?Cases.NoId:id});
+    }
 
     internal void Drop(int slot, Vector3 point) =>
         Request(new Packet { Op = Op.Drop, Arg = slot, Point = point, CaseId = body.Kit.Id, Stock = body.Kit.Pack() });
@@ -216,7 +235,12 @@ internal sealed partial class FieldSession
         }
         bool free = (p.Op == Op.Begin || p.Op == Op.Complete) &&
             (p.Data == (int)Care.Wake || p.Data == (int)Care.Ship);
-        if (!free && (active == null || active.Id != p.CaseId || active.Pack() != p.Stock))
+        bool treating=p.Op==Op.Begin || p.Op==Op.Complete;
+        if(treating && !free && (!drops.TryGetValue(p.Arg,out var supply) ||
+            supply.Peer!=Cases.Id(held) || p.CaseId!=supply.Peer ||
+            MedicalKit.Required((Care)p.Data)!=(Supply)supply.Data))
+        { Reject(sender); return; }
+        if (!treating && (active == null || active.Id != p.CaseId || active.Pack() != p.Stock))
         {
             Reject(sender);
             if (active != null) Reply(sender, Snapshot(active));
@@ -257,8 +281,7 @@ internal sealed partial class FieldSession
                 if (sender != p.Peer && (c == Care.Ship || !World.WithinReach(sender, p.Peer))) break;
                 if (c == Care.Ship && !World.OnShip(sender)) break;
                 if(c==Care.Wake && sender==p.Peer) break;
-                if((c==Care.Oxygen || c==Care.Relief) && !active!.UseModule(c)) break;
-                if (use != Supply.Empty && !active!.Replace(p.Arg, use, Supply.Empty)) break;
+                if(!free && (use==Supply.Empty || !drops.Remove(p.Arg))) break;
                 patient.State &= ~needed;
                 if(c!=Care.Ship)
                 {
@@ -268,7 +291,7 @@ internal sealed partial class FieldSession
                 if (c == Care.Wake) patient.State &= ~Report.Eyes;
                 if (c == Care.Ship) patient.State = Report.Active | Report.Ship;
                 Announce(new Packet { Op = Op.Treated, Actor = sender, Peer = p.Peer, Data = (int)c,
-                    CaseId = free ? Cases.NoId : p.CaseId, Stock = free ? 0 : active!.Pack() });
+                    CaseId = Cases.NoId, Arg=free?-1:p.Arg });
                 return;
             case Op.Drop:
                 var item = active![p.Arg];
@@ -296,12 +319,23 @@ internal sealed partial class FieldSession
     private void Reject(ulong id) => Reply(id,
         new Packet { Op = Op.Rejected, Actor = id, CaseId = Cases.NoId });
 
+    private void Forget(int number)
+    {
+        foreach(var pair in supplies)
+            if(pair.Value.Arg==number){supplies.Remove(pair.Key);break;}
+        World.Remove(number);
+    }
+
     private void Client(Packet p)
     {
         if(p.Op==Op.Inhale)
         {
             var source=World.Player(p.Actor);
-            if(source!=null) Effects.Whisper(source);
+            if(source!=null)
+            {
+                Effects.Whisper(source);
+                if(p.Actor!=Id) Plugin.Instance?.NearbyBreath(source);
+            }
             return;
         }
         if (p.Op == Op.Motion) { Native.Motion(p); return; }
@@ -328,6 +362,14 @@ internal sealed partial class FieldSession
                 note("Check distance and equipment");
                 break;
             case Op.Treated:
+                if(p.Arg>0)
+                {
+                    var healer=World.Player(p.Actor);
+                    var current=Cases.Id(Cases.Held(healer));
+                    if(mine && healer!=null && supplies.TryGetValue(current,out var used) && used.Arg==p.Arg)
+                        Native.Consume(healer);
+                    Forget(p.Arg);
+                }
                 if (p.Peer == Id)
                 {
                     body.ApplyCare((Care)p.Data);
@@ -339,12 +381,13 @@ internal sealed partial class FieldSession
                 else if (mine) note("Teammate treated");
                 break;
             case Op.Spawn:
+                supplies[p.Peer]=p;
                 World.Spawn(p.Arg, (Supply)p.Data, p.Point);
                 Native.Register(p,false);
                 if (mine) note("Supply dropped");
                 break;
             case Op.Taken:
-                World.Remove(p.Data);
+                Forget(p.Data);
                 if (mine) note("Supply packed");
                 break;
         }

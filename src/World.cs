@@ -111,10 +111,38 @@ internal static class World
     internal static void Spawn(int number, Supply kind, Vector3 at)
     {
         Remove(number);
-        var model = new GameObject(kind == Supply.Bandage ? "LT_Bandage" : "LT_Splint");
+        var model = new GameObject("LT_"+kind);
         model.transform.position = at;
         floorItems[number] = model;
-        if (kind == Supply.Bandage)
+        if(kind==Supply.Oxygen)
+        {
+            Part(model,PrimitiveType.Sphere,Vector3.zero,new Vector3(.16f,.19f,.095f),0x29978B);
+            Part(model,PrimitiveType.Sphere,Vector3.forward*.018f,new Vector3(.14f,.17f,.09f),0xB8DAD6);
+            Part(model,PrimitiveType.Cylinder,Vector3.down*.11f,new Vector3(.065f,.054f,.065f),0x283734);
+            Part(model,PrimitiveType.Cylinder,Vector3.down*.165f,new Vector3(.078f,.018f,.078f),0xE2B742);
+            foreach(float sign in new[]{-1f,1f})
+                Part(model,PrimitiveType.Cube,new Vector3(.085f*sign,0,-.018f),new Vector3(.038f,.032f,.024f),0x212D31);
+        }
+        else if(kind==Supply.Relief)
+        {
+            Part(model,PrimitiveType.Cylinder,Vector3.zero,new Vector3(.075f,.072f,.075f),0xDC7832);
+            Part(model,PrimitiveType.Cylinder,Vector3.up*.075f,new Vector3(.082f,.017f,.082f),0xEEEECC);
+            Part(model,PrimitiveType.Cylinder,Vector3.zero,new Vector3(.077f,.036f,.077f),0xE6DFCA);
+            Part(model,PrimitiveType.Cube,Vector3.forward*.039f,new Vector3(.044f,.013f,.004f),0xB22D21);
+            Part(model,PrimitiveType.Cube,Vector3.forward*.039f,new Vector3(.013f,.044f,.004f),0xB22D21);
+        }
+        else if(kind==Supply.Monitor)
+        {
+            Part(model,PrimitiveType.Cube,Vector3.zero,new Vector3(.18f,.15f,.065f),0xDEB642);
+            Part(model,PrimitiveType.Cube,Vector3.up*.016f,new Vector3(.151f,.087f,.072f),0x112225);
+            for(int i=-6;i<=6;i++)
+            {
+                float y=i==0?.021f:i==1?-.012f:0;
+                Part(model,PrimitiveType.Cube,new Vector3(i*.01f,.016f+y,0),new Vector3(.01f,.005f+Mathf.Abs(y),.074f),0x56DB79);
+            }
+            Part(model,PrimitiveType.Cube,Vector3.down*.048f,new Vector3(.041f,.02f,.075f),0xB43125);
+        }
+        else if (kind == Supply.Bandage)
         {
             Part(model, PrimitiveType.Cylinder, Vector3.zero, new Vector3(.21f,.059f,.21f), 0xECE2C7);
             foreach(float sign in new[]{-1f,1f})

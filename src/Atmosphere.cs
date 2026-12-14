@@ -18,10 +18,10 @@ internal sealed class Atmosphere
     int generation;
     float luminance=.35f,next,adapt;
     readonly Dictionary<PlayerControllerB,(Vector3 position,float distance)> tracks=new();
-    Material[] materials=System.Array.Empty<Material>();
+    readonly List<Material> materials=new();
     int triangles;
     internal bool Diagnostic;
-    internal string Status="LT 0.20.0 | Waiting for player";
+    internal string Status="LT 0.21.0 | Waiting for player";
     Mesh? lower;
     SuitEdges? seams;
     readonly List<Vector3> pose=new();
@@ -29,6 +29,26 @@ internal sealed class Atmosphere
     Mesh? source;
     int[][]? indices;
 
+    readonly Dictionary<int,AudioClip> sounds=new();
+    float nextBeat,scan,threat;
+    bool alone;
+    AudioClip Sound(int id)
+    {
+        if(sounds.TryGetValue(id,out var clip)) return clip;
+        var samples=id==4?BreathSound.Make(0):BreathSound.Foley(id);
+        clip=AudioClip.Create("LT foley "+id,samples.Length,1,BreathSound.Rate,false);
+        clip.SetData(samples,0);
+        return sounds[id]=clip;
+    }
+    internal void NearbyBreath(PlayerControllerB p)
+    {
+        var go=new GameObject("LT nearby breath");
+        go.transform.position=p.transform.position+Vector3.up;
+        var source=go.AddComponent<AudioSource>();
+        source.clip=Sound(4); source.volume=.11f; source.spatialBlend=1; source.maxDistance=4;
+        source.rolloffMode=AudioRolloffMode.Linear;
+        source.Play();Object.Destroy(go,1.3f);
+    }
     void Sample(Camera cam)
     {
         if(pending || Time.unscaledTime<next) return;
@@ -75,7 +95,30 @@ internal sealed class Atmosphere
         bool sprint=player.isSprinting && body.CanRun && moving;
         float effort=moving?((sprint?0:body.Crawling?24:11)+Mathf.Clamp((player.carryWeight-1)*21,0,24)):0;
         float injury=body.FeltPain*15+body.Shock*32+body.Bleeding*6+life.Missing*4+Mathf.Clamp((60-player.health)*.25f,0,15);
-        life.Stress(Time.deltaTime,StartOfRound.Instance.fearLevel,bright,sprint,effort,injury);
+        if(Time.time>=scan)
+        {
+            scan=Time.time+.35f; alone=true; threat=0;
+            foreach(var mate in StartOfRound.Instance.allPlayerScripts)
+                if(mate!=null && mate!=player && mate.isPlayerControlled && !mate.isPlayerDead &&
+                    (mate.transform.position-player.transform.position).sqrMagnitude<100) {alone=false;break;}
+            var enemies=RoundManager.Instance?.SpawnedEnemies;
+            if(enemies!=null) foreach(var enemy in enemies)
+                if(enemy!=null && !enemy.isEnemyDead && enemy.isOutside!=player.isInsideFactory)
+                    threat=Mathf.Max(threat,Mathf.InverseLerp(13,2,Vector3.Distance(player.transform.position,enemy.transform.position)));
+        }
+        bool safe=player.isInHangarShipRoom || StartOfRound.Instance.inShipPhase;
+        float pressure=life.Surroundings(Time.deltaTime,safe?0:Mathf.InverseLerp(.25f,.025f,luminance),
+            safe?0:threat,!safe && alone,body.FeltPain);
+        life.Stress(Time.deltaTime,Mathf.Max(StartOfRound.Instance.fearLevel,pressure),bright,sprint,effort,injury);
+        if(!life.Down && life.Pulse>105 && Time.time>=nextBeat)
+        {
+            nextBeat=Time.time+60/life.Pulse;
+            var beat=new GameObject("LT internal pulse");
+            var source=beat.AddComponent<AudioSource>();
+            source.spatialBlend=0; source.clip=Sound(-1);
+            source.volume=Mathf.InverseLerp(105,175,life.Pulse)*.24f;
+            source.Play();Object.Destroy(beat,.5f);
+        }
         eyes.Update(life.EyesClosed && !life.Down?0:Time.deltaTime,luminance,!player.isUnderwater && !life.Down && !body.Terminal);
         adapt=eyes.EV;
         if(volume==null && Mathf.Abs(adapt)>.001f)
@@ -117,15 +160,15 @@ internal sealed class Atmosphere
             round.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore))
             for(int i=0;i<surfaces.Length;i++)
                 if(surfaces[i]!=null && surfaces[i].surfaceTag==hit.collider.tag){idx=i;break;}
-        var clips=surfaces[idx]?.clips;
-        if(clips==null || clips.Length==0) return;
-        var clip=clips[Random.Range(0,clips.Length)];
-        if(clip==null) return;
+        string tag=surfaces[idx]?.surfaceTag?.ToLowerInvariant()??"";
+        int type=tag.Contains("metal")?2:tag.Contains("grass") || tag.Contains("snow")?0:
+            tag.Contains("gravel") || tag.Contains("rock")?3:1;
+        var clip=Sound(type);
         var go=new GameObject("LT fabric drag");
         go.transform.position=p.transform.position+Vector3.up*.18f;
         var audio=go.AddComponent<AudioSource>();
         audio.spatialBlend=1;audio.minDistance=1.2f;audio.maxDistance=8;
-        audio.pitch=Random.Range(.56f,.73f);audio.volume=.28f;
+        audio.pitch=Random.Range(.91f,1.08f);audio.volume=.28f;
         go.AddComponent<AudioLowPassFilter>().cutoffFrequency=2450;
         audio.clip=clip; audio.Play();
         Object.Destroy(go,clip.length/audio.pitch+.1f);
@@ -135,20 +178,21 @@ internal sealed class Atmosphere
     {
         var skin=p.thisPlayerModel;var cam=p.gameplayCamera;
         if(skin==null || skin.sharedMesh==null || cam==null)
-        {Status="LT 0.20.0 | No suit or camera";return;}
+        {Status="LT 0.21.0 | No suit or camera";return;}
         if(Native.Third || b.LostLegs==2 || b.Carried || b.Terminal || b.Life.Down ||
            p.isPlayerDead || p.inVehicleAnimation || p.isClimbingLadder)
-        {Status="LT 0.20.0 | Legs hidden by player state";return;}
+        {Status="LT 0.21.0 | Legs hidden by player state";return;}
         if(Vector3.Dot(cam.transform.forward,Vector3.down)<.12f)
-        {Status="LT 0.20.0 | Look down";return;}
+        {Status="LT 0.21.0 | Look down";return;}
         if(lower==null){lower=new Mesh();lower.MarkDynamic();}
         if(indices!=null && lower.subMeshCount>indices.Length) lower.subMeshCount=indices.Length;
+        skin.GetSharedMaterials(materials);
         Rig.Bake(skin,lower);
         var lost=b.State()&Report.LostLegs;
         if(source!=skin.sharedMesh || indices==null || cachedLoss!=lost)
         {
             cachedLoss=lost;source=skin.sharedMesh;
-            materials=skin.sharedMaterials;
+
             for(int attempt=0;attempt<2;attempt++)
             {
                 var mask=Rig.Classify(skin,p.playerBodyAnimator,lower.vertices,attempt==1);
@@ -192,7 +236,7 @@ internal sealed class Atmosphere
         for(int i=0;i<indices.Length;i++) lower!.SetTriangles(indices[i],i,false);
         int layer=0;
         while(layer<32 && (cam.cullingMask&(1<<layer))==0) layer++;
-        if(layer==32){Status="LT 0.20.0 | Empty camera mask";return;}
+        if(layer==32){Status="LT 0.21.0 | Empty camera mask";return;}
         var matrix=skin.transform.localToWorldMatrix;
         int draws=0;
         if(!b.Crawling)
@@ -225,9 +269,9 @@ internal sealed class Atmosphere
             var fabric=World.Surface(0x392724);
             if(fabric!=null) Graphics.DrawMesh(lower,matrix,fabric,layer,cam,indices.Length,null,ShadowCastingMode.Off,true);
         }
-        for(int i=0;i<indices.Length && materials.Length>0;i++)
+        for(int i=0;i<indices.Length && materials.Count>0;i++)
         {
-            var material=materials[Mathf.Min(i,materials.Length-1)];
+            var material=materials[Mathf.Min(i,materials.Count-1)];
             if(indices[i].Length==0 || material==null) continue;
             Graphics.DrawMesh(lower,matrix,material,layer,cam,i,null,ShadowCastingMode.Off,true);
             draws++;
@@ -243,7 +287,7 @@ internal sealed class Atmosphere
                     total++;
                     if(v.z>cam.nearClipPlane && v.z<cam.farClipPlane && v.x>=0 && v.x<=1 && v.y>=0 && v.y<=1) inside++;
                 }
-            Status=$"LT 0.20.0 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
+            Status=$"LT 0.21.0 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
         }
     }
 
@@ -267,8 +311,10 @@ internal sealed class Atmosphere
         if(color!=null) Object.Destroy(color);
         if(profile!=null) Object.Destroy(profile);
         if(probe!=null) Object.Destroy(probe);
-        materials=System.Array.Empty<Material>();Diagnostic=false;
+        materials.Clear();Diagnostic=false;
         if(lower!=null) Object.Destroy(lower);
+        foreach(var clip in sounds.Values) if(clip!=null) Object.Destroy(clip);
+        sounds.Clear();scan=nextBeat=threat=0;
         tracks.Clear();seams=null;indices=null;source=null;volume=null;profile=null;probe=null;lower=null;color=null;
     }
 }

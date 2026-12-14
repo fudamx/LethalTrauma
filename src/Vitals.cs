@@ -17,6 +17,14 @@ internal sealed class Vitals
     internal int Missing;
     internal float Fear,Adrenaline,Light;
     internal float Recovery,Debt;
+    internal float Pressure;
+    internal float Surroundings(float dt,float dark,float danger,bool alone,float injury)
+    {
+        float goal=Math.Clamp((alone?.17f:0)+dark*(alone?.32f:.12f)+.67f*danger+injury*.23f,0,1);
+        float rate=goal>Pressure?.52f:alone?.18f:.52f;
+        Pressure+=(goal-Pressure)*(1-(float)Math.Exp(-rate*Math.Max(0,dt)));
+        return Pressure;
+    }
     internal float Pulse=72;
     internal string PulseText=>$"Pulse {(int)Math.Round(Pulse)} BPM";
     internal float AirMultiplier=>1f+.32f*Debt+Math.Max(0,Pulse-90f)/95f;
@@ -46,7 +54,7 @@ internal sealed class Vitals
 
     public void Reset(float next = 6f)
     {
-        Recovery=Debt=Fear=Adrenaline=Light=0; Pulse=72; Missing=0;
+        Pressure=Recovery=Debt=Fear=Adrenaline=Light=0; Pulse=72; Missing=0;
         Air = 1f;
         recoil=startTilt=emptySeconds = closed = TimeLeft = breathCooldown = 0;
         Cause = Blackout.None;
@@ -126,7 +134,7 @@ internal sealed class Vitals
     }
 }
 
-internal enum Supply { Empty, Bandage, Splint }
+internal enum Supply { Empty, Bandage, Splint, Oxygen, Relief, Monitor }
 
 internal sealed class MedicalKit
 {
@@ -140,18 +148,25 @@ internal sealed class MedicalKit
     public MedicalKit(ulong id)
     {
         Id = id;
-        if (!Available) return;
-        slots[0] = slots[2] = Supply.Bandage;
-        slots[1] = slots[3] = Supply.Splint;
     }
-
-    public static bool Accepts(Supply value) => value == Supply.Bandage || value == Supply.Splint;
-    public static int BasePounds(Supply kind) => kind switch
+    public static bool Accepts(Supply value)=>value>=Supply.Bandage && value<=Supply.Monitor;
+    public static string Name(Supply value)=>value switch
     {
-        Supply.Bandage => 2, Supply.Splint => 4, _ => 0
+        Supply.Oxygen=>"Oxygen mask", Supply.Relief=>"Pain relief", Supply.Monitor=>"Pulse monitor",
+        _=>value.ToString()
     };
-    public float Pounds => (Count(Supply.Bandage)*BasePounds(Supply.Bandage) +
-        Count(Supply.Splint)*BasePounds(Supply.Splint)) * .5f;
+    public static int Price(Supply value)=>value switch
+    {
+        Supply.Bandage=>8, Supply.Splint=>14, Supply.Oxygen=>22, Supply.Relief=>12, Supply.Monitor=>30, _=>60
+    };
+    public static int BasePounds(Supply value)=>value switch
+    {
+        Supply.Bandage=>2, Supply.Splint=>4, Supply.Oxygen=>6, Supply.Relief=>1, Supply.Monitor=>2, _=>0
+    };
+    public float Pounds
+    {
+        get { int total=0; foreach(var item in slots) total+=BasePounds(item); return total*.5f; }
+    }
 
     public void Select(int slot)
     {
@@ -191,36 +206,22 @@ internal sealed class MedicalKit
         return true;
     }
 
-    // Integrated modules belong to the networked bag, never to its holder.
-    private int spent;
-    internal bool Ready(Care action)=>Available && (action==Care.Oxygen ? (spent&1)==0 :
-        action==Care.Relief && (spent&2)==0);
-    internal bool UseModule(Care action)
-    {
-        if(!Ready(action)) return false;
-        spent|=action==Care.Oxygen?1:2;
-        return true;
-    }
-
     public int Pack()
     {
-        int packed = spent<<8;
-        for (int i = 0; i < Size; i++) packed |= (int)slots[i] << (2*i);
+        int packed=0;
+        for(int i=0;i<Size;i++) packed|=(int)slots[i]<<(3*i);
         return packed;
     }
-
     public void Load(int packed)
     {
-        if (!Available || packed < 0 || packed > 1023) return;
-        for (int i = 0; i < Size; i++)
-            if (((packed >> (2*i)) & 3) == 3) return;
-        spent=packed>>8;
-        for (int i = 0; i < Size; i++) slots[i] = (Supply)((packed >> (2*i)) & 3);
+        if(!Available || packed<0 || packed>4095) return;
+        for(int i=0;i<Size;i++) if(((packed>>(3*i))&7)>(int)Supply.Monitor) return;
+        for(int i=0;i<Size;i++) slots[i]=(Supply)((packed>>(3*i))&7);
     }
 
     public static Supply Required(Care care) => care switch
     {
-        Care.Bandage => Supply.Bandage, Care.Leg or Care.Arm or Care.LeftLeg or Care.RightLeg or Care.LeftArm or Care.RightArm => Supply.Splint, _ => Supply.Empty
+        Care.Oxygen=>Supply.Oxygen, Care.Relief=>Supply.Relief, Care.Bandage => Supply.Bandage, Care.Leg or Care.Arm or Care.LeftLeg or Care.RightLeg or Care.LeftArm or Care.RightArm => Supply.Splint, _ => Supply.Empty
     };
 
     public Care Choose(Report patient, bool onShip, bool other)

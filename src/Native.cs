@@ -49,26 +49,8 @@ internal static class Native
     private static SkinnedMeshRenderer? player,arms;
     private static ShadowCastingMode shadows;
     private static bool enabled,off;
-    internal static bool Use(PlayerControllerB p, TraumaState body)
-    {
-        var g=Cases.Held(p);
-        if(g==null || !table.TryGetValue(Cases.Id(g),out var e) || e.prop!=g) return false;
-        if(e.part || body.Immobile || body.Occupied || body.LostArms==2 || body.Treatment!=Care.None) return true;
-        var state=body.State();
-        Care action=e.packet.Data==1 ? (body.Bleeding>0?Care.Bandage:Care.None) :
-            (state & Report.Leg)!=0 ? Care.Leg : (state & Report.Arm)!=0 ? Care.Arm : Care.None;
-        if(body.Focus!=Care.None)
-        {
-            action=body.Focus;
-            if((TraumaState.Need(action)&state)==0 || MedicalKit.Required(action)!=(Supply)e.packet.Data) return true;
-        }
-        if(action!=Care.None)
-        {
-            p.DestroyItemInSlotAndSync(p.currentItemSlot);
-            body.ApplyCare(action);
-        }
-        return true;
-    }
+    internal static bool Part(GrabbableObject? g)=>g!=null && table.TryGetValue(Cases.Id(g),out var e) && e.part;
+    internal static void Consume(PlayerControllerB p)=>p.DestroyItemInSlotAndSync(p.currentItemSlot);
     internal static bool Third=>third;
     internal static void Toggle()=>third=!third;
     internal static int LegacyAim(PlayerControllerB p)=>0;
@@ -180,14 +162,15 @@ internal static class Native
         }
         var item=Object.Instantiate(g.itemProperties);
         e.item=item;
-        item.itemName=e.part?PanelLayout.Name((Limb)p.Data):p.Data==1?"Bandage":"Splint";
+        item.itemName=e.part?PanelLayout.Name((Limb)p.Data):MedicalKit.Name((Supply)p.Data);
         if(!e.part) item.itemIcon=SupplyImages.Get((Supply)p.Data);
-        item.weight=1f+(e.part?5f:p.Data==1?2f:4f)/105f;
+        item.weight=1f+(e.part?5f:MedicalKit.BasePounds((Supply)p.Data))/105f;
         item.isScrap=false;
         item.twoHanded=false;
         item.disallowUtilitySlot=true;
         item.verticalOffset=e.part && p.Data==4?.18f:.09f;
-        item.toolTips=System.Array.Empty<string>();
+        item.toolTips=e.part?System.Array.Empty<string>():new[]{MedicalKit.Name((Supply)p.Data)+" : [LMB]"};
+        if(!e.part){item.positionOffset=Vector3.zero;item.rotationOffset=Vector3.zero;}
         g.itemProperties=item;
         g.grabbableToEnemies=false;
         foreach(var m in g.GetComponentsInChildren<Renderer>(true)) m.forceRenderingOff=true;

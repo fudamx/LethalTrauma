@@ -19,6 +19,9 @@ foreach (Match loop in Regex.Matches(source, @"foreach \(var name in new\[\] \{(
     foreach (Match m in Regex.Matches(loop.Groups[1].Value, @"(?<="")\w+(?="")"))
         hooks.Add((loop.Groups[2].Value, m.Value));
 
+hooks.Add(("Terminal","Start"));
+hooks.Add(("Terminal","SetItemSales"));
+hooks.Add(("ItemDropship","OpenShipDoorsOnServer"));
 int errors = 0;
 void Check(bool valid, string description)
 {
@@ -28,7 +31,7 @@ void Check(bool valid, string description)
 
 const string player = "PlayerControllerB", coil = "SpringManAI", bag = "BeltBagItem", grab = "GrabbableObject";
 var methods = new Dictionary<(string type, string name), MethodDefinition>();
-Check(hooks.Count == 37, $"unique game methods targeted by this release: {hooks.Count}");
+Check(hooks.Count == 40, $"unique game methods targeted by this release: {hooks.Count}");
 foreach (var key in hooks.OrderBy(h => h.type).ThenBy(h => h.name))
 {
     var hits = game.Types.Where(t => t.Name == key.type).SelectMany(t => t.Methods)
@@ -50,6 +53,11 @@ foreach(Match m in Regex.Matches(contacts,@"(?<="")\w+(?:\.\w+)?(?="")"))
     if(hits.Length==1) methods[(type,name)]=hits[0];
 }
 if (errors > 0) return 1;
+var delivery=methods[("ItemDropship","OpenShipDoorsOnServer")].Body.Instructions;
+var prefab=delivery.FirstOrDefault(x=>x.Operand is FieldReference f && f.Name=="spawnPrefab");
+var spawn=delivery.FirstOrDefault(x=>x.Operand is MethodReference m && m.Name=="Spawn" && m.DeclaringType.Name=="NetworkObject");
+Check(prefab!=null && spawn!=null && prefab.Offset<spawn.Offset && spawn.Next.OpCode==OpCodes.Ldloc_2,
+    "dropship loads ordered prefab then spawned object");
 Argument(player,"DamagePlayerFromOtherClientClientRpc",1,"Vector3");
 Argument(player,"DamagePlayerFromOtherClientClientRpc",2,"Int32");
 Argument("ShotgunItem","ShootGun",0,"Vector3");

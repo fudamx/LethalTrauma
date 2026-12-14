@@ -184,8 +184,32 @@ internal sealed class Board:PanelLayout
 internal static class SupplyImages
 {
     static Sprite? bandage,splint;
+    static readonly Dictionary<Supply,Sprite> medical=new();
+    static Sprite Device(Supply kind)
+    {
+        if(medical.TryGetValue(kind,out var image)) return image;
+        var tex=new Texture2D(64,64,TextureFormat.RGBA32,false);
+        for(int i=0;i<64;i++)
+        for(int j=0;j<64;j++)
+        {
+            int x=Mathf.Abs(i-32),y=j-32,rgb=0;
+            if(kind==Supply.Oxygen)
+            {
+                if(x*x*2+(y-6)*(y-6)<440) rgb=x*x*2+(y-6)*(y-6)<290?0xB8DAD6:0x29978B;
+                if(x<7 && y< -8 && y> -26) rgb=y< -19?0xE2B742:0x283734;
+            }
+            else if(kind==Supply.Relief && x<14 && Mathf.Abs(y)<24)
+                rgb=y>15?0xEEEECC:Mathf.Abs(y)<11?(x<2 || Mathf.Abs(y)<2?0xB22D21:0xE6DFCA):0xDC7832;
+            else if(kind==Supply.Monitor && x<26 && Mathf.Abs(y)<20)
+                rgb=x<22 && Mathf.Abs(y-3)<13?(Mathf.Abs(y-3-(x<3?7:0))<2?0x56DB79:0x112225):0xDEB642;
+            tex.SetPixel(i,j,new Color32((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb,(byte)(rgb==0?0:255)));
+        }
+        tex.Apply();
+        return medical[kind]=Sprite.Create(tex,new Rect(0,0,64,64),Vector2.one*.5f);
+    }
     internal static Sprite Get(Supply kind)
     {
+        if(kind>=Supply.Oxygen) return Device(kind);
         ref Sprite? sprite=ref (kind==Supply.Bandage?ref bandage:ref splint);
         if(sprite!=null) return sprite;
         using var stream=typeof(SupplyImages).Assembly.GetManifestResourceStream("LethalTrauma."+kind+".png")!;

@@ -333,7 +333,13 @@ namespace LethalTrauma
     }
     internal static class Native
     {
-        public static bool Use(PlayerControllerB p,TraumaState b)=>false;
+        public static bool Part(GrabbableObject? g)=>false;
+        public static void Consume(PlayerControllerB p)
+        {
+            p.currentlyHeldObjectServer!.IsSpawned=false;
+            p.currentlyHeldObjectServer=null;
+            p.isHoldingObject=false;
+        }
         public static bool third;
         public static void Restore(){}
         public static void Toggle()=>third=!third;
@@ -342,7 +348,7 @@ namespace LethalTrauma
         public static int LegacyAim(PlayerControllerB p)=>TraumaWorld.aimed;
         public static Packet PackLanding(Packet p)=>p;
         public static Packet UnpackLanding(Packet p)=>p;
-        public static ulong Create(Vector3 v)=>12;
+        static ulong next=8000; public static ulong Create(Vector3 v)=>next++;
         public static bool Reachable(ulong id,ulong n,Vector3 v)=>World.near;
         public static void Register(Packet p,bool b){}
         public static void Motion(Packet p){}
@@ -380,6 +386,7 @@ namespace LethalTrauma
 
     internal sealed class Atmosphere
     {
+        public void NearbyBreath(PlayerControllerB p){}
         public bool Diagnostic;public string Status="";
         public void Clear(){}
         public void Update(PlayerControllerB p,TraumaState b){}
