@@ -31,8 +31,6 @@ internal static class TraceRules
         Print.Palm=>14, Print.Boot=>15,
         _=>style+4*Math.Min(Dry(age),style>=2?2:3)
     };
-    internal static bool CrawlVertex(Report region,Report missing,bool torso)=>
-        region==Report.None?torso:(region&Report.Loss)!=0 && (region&missing)==0;
     internal const float Step=.21f;
     internal static int Samples(float distance)=>distance>=2 || distance<Step?0:(int)(distance/Step);
     internal static float JetSpeed(float pulse,bool detached)=>.42f+(detached?7:12)*pulse;

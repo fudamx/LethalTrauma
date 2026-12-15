@@ -783,6 +783,14 @@ internal sealed partial class Rig
             }
         }
     }
+    void MaskExternal(PlayerControllerB p,Report lost)
+    {
+        if(p.IsOwner && !Native.Third) return;
+        Mask(p.thisPlayerModel,p.playerBodyAnimator,lost);
+        Mask(p.thisPlayerModelLOD1,p.playerBodyAnimator,lost);
+        Mask(p.thisPlayerModelLOD2,p.playerBodyAnimator,lost);
+    }
+
     internal void Mask(SkinnedMeshRenderer? mesh, Animator? animator, Report state)
     {
         if (mesh == null || mesh.sharedMesh == null || state == 0 || !seen.Add(mesh)) return;
@@ -1122,29 +1130,13 @@ internal sealed partial class Rig
         item.transform.SetPositionAndRotation(pos+rot*delta,rot*Quaternion.Euler(item.itemProperties.rotationOffset));
     }
 
-    int lastCrawlFrame=-2;
-    float crawlReach;
     void CrawlView(PlayerControllerB p,Transform camera)
     {
         var start=camera.position;
         var destination=p.transform.position+Vector3.up*.39f;
         if(p.IsOwner && !Native.Third)
         {
-            // Work in the controller's horizontal frame. Looking down or
-            // retracting a shoulder must never pull the eye back into the suit.
-            var forward=Vector3.ProjectOnPlane(p.transform.forward,Vector3.up).normalized;
-            var chest=p.thisPlayerModel?.rootBone?.Find("spine.001/spine.002/spine.003");
-            float z=chest==null?0:Vector3.Dot(chest.position-p.transform.position,forward);
-            if(lastCrawlFrame!=Time.frameCount-1) crawlReach=0;
-            lastCrawlFrame=Time.frameCount;
-            crawlReach=MotionRules.CrawlReach(z,crawlReach);
             destination+=Vector3.up*.055f;
-            float offset=crawlReach;
-            if(Physics.SphereCast(destination,.075f,forward,out var wall,offset+.025f,
-                StartOfRound.Instance.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore))
-                offset=Mathf.Clamp(wall.distance-.025f,0,offset);
-            destination+=forward*offset;
-
             float pitch=Mathf.Asin(Mathf.Clamp(-camera.forward.y,-1,1))*Mathf.Rad2Deg;
             float correction=MotionRules.CrawlPitch(pitch)-pitch;
             if(Mathf.Abs(correction)>.001f)
@@ -1556,29 +1548,6 @@ internal sealed partial class Rig
         var round = StartOfRound.Instance;
         if (round == null || round.allPlayerScripts == null) return;
         wristTargets.Clear();
-        if(owner!=null && owner.IsOwner && !Native.Third && !body.Crawling && !body.Immobile &&
-            !owner.isPlayerDead && !owner.inVehicleAnimation && !owner.isClimbingLadder &&
-            !owner.inSpecialInteractAnimation && owner.gameplayCamera!=null)
-        {
-            var eye=owner.gameplayCamera.transform;
-            float pitch=Mathf.Asin(Mathf.Clamp(-eye.forward.y,-1,1))*Mathf.Rad2Deg;
-            float lead=MotionRules.StandingLead(pitch);
-            var direction=owner.transform.forward;
-            if(lead>0 && Physics.SphereCast(eye.position,.06f,direction,out var obstacle,lead+.02f,
-                round.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore))
-                lead=Mathf.Max(0,obstacle.distance-.02f);
-            if(lead>0)
-            {
-                Save(eye);
-                eye.position+=direction*lead;
-                var pane=owner.localVisor;
-                if(pane!=null && !pane.IsChildOf(eye) && !eye.IsChildOf(pane))
-                {
-                    Save(pane);
-                    pane.position+=direction*lead;
-                }
-            }
-        }
         Sleeves(owner,body.State());
         spiral.Update(link);
         activeFalls.Clear();
@@ -1647,9 +1616,7 @@ internal sealed partial class Rig
                 rising.Stand(this,p,p==owner,prone || (lost&Report.LostLegs)!=0))
             {
                 activeFalls.Add(p);
-                Mask(p.thisPlayerModel,p.playerBodyAnimator,lost);
-                Mask(p.thisPlayerModelLOD1,p.playerBodyAnimator,lost);
-                Mask(p.thisPlayerModelLOD2,p.playerBodyAnimator,lost);
+                MaskExternal(p,lost);
                 continue;
             }
             float blend=0;
@@ -1670,9 +1637,7 @@ internal sealed partial class Rig
                 continue;
             }
             if (!p.isPlayerControlled) continue;
-            Mask(p.thisPlayerModel,p.playerBodyAnimator,lost);
-            Mask(p.thisPlayerModelLOD1,p.playerBodyAnimator,lost);
-            Mask(p.thisPlayerModelLOD2,p.playerBodyAnimator,lost);
+            MaskExternal(p,lost);
 
             var carrier = link.Passenger(id,out var whom) ? World.Player(whom) : null;
             var rescue=link.Mode(id);
@@ -1824,7 +1789,7 @@ internal sealed partial class Rig
     {
         Restore();
         ResetSleeves();
-        lastCrawlFrame=-2;
+
 
         foreach (var x in skins) x.Value.Restore(x.Key);
         skins.Clear();

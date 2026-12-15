@@ -173,7 +173,15 @@ internal static partial class Visor
         {
             if(m.HasProperty(key)) m.SetFloat(key,value);
         }
-        Set("_SurfaceType",1);
+        m.SetFloat("_SurfaceType",1f);
+        m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+        m.DisableKeyword("_ALPHATEST_ON");
+        m.renderQueue=3000+order;
+        Set("_AlphaRemapMin",0);
+        Set("_AlphaRemapMax",1);
+        Set("_AlphaToMask",0);
+        Set("_TransparentDepthPrepassEnable",0);
+        Set("_TransparentDepthPostpassEnable",0);
         Set("_BlendMode",0);
         Set("_TransparentSortPriority",order);
         Set("_TransparentZWrite",0);
@@ -187,7 +195,7 @@ internal static partial class Visor
         Set("_Metallic",0);
         if(m.HasProperty("_SpecularColor"))
         {
-            // HDRP/Lit fallback when the player build stripped Unlit.
+            // Suppress reflections even on clear texels of the lit surface.
             Set("_MaterialID",4); // SpecularColor
             m.SetColor("_SpecularColor",Color.black);
         }
@@ -197,6 +205,9 @@ internal static partial class Visor
         m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
         m.DisableKeyword("_ALPHATEST_ON");
         m.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+        m.DisableKeyword("_BLENDMODE_ADD");
+        m.DisableKeyword("_BLENDMODE_PRE_MULTIPLY");
+        m.EnableKeyword("_BLENDMODE_ALPHA");
         m.renderQueue=3000+order;
         m.SetInt("_SrcBlend",(int)UnityEngine.Rendering.BlendMode.SrcAlpha);
         m.SetInt("_DstBlend",(int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
@@ -204,6 +215,8 @@ internal static partial class Visor
         Set("_AlphaDstBlend",(int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
         Set("_BlendOp",(int)UnityEngine.Rendering.BlendOp.Add);
         m.SetInt("_ZWrite",0);
+        m.SetShaderPassEnabled("DepthOnly",false);
+        m.SetShaderPassEnabled("DepthForwardOnly",false);
         m.SetShaderPassEnabled("TransparentDepthPrepass",false);
         m.SetShaderPassEnabled("TransparentDepthPostpass",false);
         return m;
@@ -220,8 +233,8 @@ internal static partial class Visor
         if(blood<=.01f && fog<=.015f) return;
         if((blood>.01f && liquid==null) || (fog>.015f && condensation==null))
         {
-            var shader=Shader.Find("HDRP/Unlit");
-            if(shader==null || !shader.isSupported) shader=Shader.Find("HDRP/Lit");
+            // The game's stripped Unlit variants can ignore the opacity map.
+            var shader=Shader.Find("HDRP/Lit");
             if(shader==null || !shader.isSupported) return;
             if(fog>.015f && condensation==null)
             {

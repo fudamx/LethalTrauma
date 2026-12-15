@@ -74,35 +74,32 @@ for(int bits=0;bits<16;bits++)
     }
 }
 foreach(string bone280 in new[]{"head","spine.004","mixamorig:head","neck","mixamorig:neck","neck.001",
-    "scavmodel_backpack","oxygen_tank.l","airpack","upper_collar","helmet","visorrim"})
-    Check(!MotionRules.CrawlBody(bone280),"exclude first person obstruction "+bone280);
+    "scavmodel_backpack","oxygen_tank.l","airpack","visor_glass","helmet","visorrim"})
+    Check(MotionRules.NeckOrHead(bone280) || MotionRules.Gear(bone280),"exclude first person obstruction "+bone280);
 foreach(string bone280 in new[]{"spine.002","spine.003","chest","shoulder.l","arm.r_upper","hips",
     "arm.l_lower","arm.r_lower","hand.l","hand.r","mixamorig:leftforearm","scavmodel"})
-    Check(MotionRules.CrawlBody(bone280),"connected first-person body "+bone280);
+    Check(!MotionRules.NeckOrHead(bone280) && !MotionRules.Gear(bone280),"connected first-person body "+bone280);
 {
     Check(MotionRules.Downhill(1,1)==1 && MotionRules.Downhill(-1,.7f)==1 &&
         MotionRules.Downhill(.1f,.7f)==1 && MotionRules.Downhill(1,.4f)==1,"no assist on flat, uphill, transverse or walls");
     Check(MotionRules.Downhill(1,.7f)>MotionRules.Downhill(1,.95f) &&
         MotionRules.Downhill(1,.95f)>MotionRules.Downhill(.5f,.95f) &&
         MotionRules.Downhill(.5f,.95f)>1,"downhill assist scales with grade and alignment");
-    Check(MotionRules.StandingLead(-45)==0 && MotionRules.StandingLead(30)==0 &&
-        MotionRules.StandingLead(60)==.05f && MotionRules.StandingLead(95)==.10f,"standing pitch ramp");
-    Check(MotionRules.LowerTorso("hips") && !MotionRules.LowerTorso("chest") &&
-        MotionRules.ObstructsView(.51f,.12f,.2f,false) && !MotionRules.ObstructsView(.5f,.12f,.2f,false),
-        "standing chest excluded above belt");
-    Check(MotionRules.ObstructsView(.92f,.12f,.09f),"central collar ring removed even with chest weights");
-    Check(MotionRules.ObstructsView(.4f,-.2f,-.28f) && MotionRules.ObstructsView(.75f,.2f,-.18f),
-        "both rear cylinders excluded");
-    Check(!MotionRules.ObstructsView(.68f,.12f,.2f) && !MotionRules.ObstructsView(.89f,.42f,.08f)
-        && !MotionRules.ObstructsView(0,0,-.12f),"front torso, shoulder and pelvis retained");
-    float reach=0;
+    Check(MotionRules.FirstPerson(true,false,true,false),"local body active");
+    Check(!MotionRules.FirstPerson(false,false,true,false),"remote suit remains untouched");
+    Check(!MotionRules.FirstPerson(true,true,true,false),"F3 restores head and equipment");
+    Check(!MotionRules.FirstPerson(true,false,false,false),"no body override on death");
+    Check(!MotionRules.FirstPerson(true,false,true,true),"no body override during collapse or transport");
+    Check(MotionRules.BodyLead(false,0,0)==.18f,"standing eye lead");
+    Check(MotionRules.BodyLead(true,0,0)==.25f,"prone eye lead");
     foreach(float chest in new[]{-.06f,.03f,.12f,.05f,.14f,.02f})
     {
-        float next=MotionRules.CrawlReach(chest,reach);
-        Check(next>=reach && next>=chest+.25f,"eye ahead of chest throughout stroke "+chest);
-        reach=next;
+        float lead=MotionRules.BodyLead(true,chest,.1f);
+        Check(Math.Abs(.1f+lead-chest-.25f)<.00001f,"eye follows the final chest pose "+chest);
     }
-    Check(MotionRules.CrawlReach(0,0)==.25f && MotionRules.CrawlReach(12,0)<=.65f,"new crawl and invalid spine offsets bounded");
+    Check(MotionRules.BodyLead(false,0,.25f)==0,"never pull camera back from an existing forward offset");
+    Check(MotionRules.BodyLead(true,10,0)==.75f,"limit invalid chest transforms");
+    Check(!MotionRules.NeckOrHead("spine.003") && !MotionRules.Gear("upper_collar"),"preserve upper chest and collar geometry");
     Check(MotionRules.CrawlPitch(90)==78 && MotionRules.CrawlPitch(-90)==-85 &&
         MotionRules.CrawlPitch(45)==45 && MotionRules.CrawlPitch(0)==0,"limit vertical pitch without altering ordinary view");
 }
@@ -175,7 +172,6 @@ Check(BoneNames.Sleeve("shoulder.L")==Report.LostLeftArm && BoneNames.Sleeve("ar
 Check(BoneNames.Sleeve("spine.003")==0,"never collapse shared sleeve root");
 Check(BoneNames.CanMaskSleeve(Report.LostLeftArm,14,14) && BoneNames.CanMaskSleeve(Report.LostRightArm,14,14),"retain animated side");
 Check(!BoneNames.CanMaskSleeve(Report.LostLeftArm,29,0) && !BoneNames.CanMaskSleeve(Report.LostArms,14,14),"reject invalid sleeve mapping");
-Check(BoneNames.Waist(.1f)==0 && BoneNames.Waist(.7f) is >0 and <1 && BoneNames.Waist(1.1f)==1,"smooth hip projection");
 {
     int phase276=0,accepted276=0;
     for(int i=1;i<=3000;i++)
@@ -244,9 +240,6 @@ Check(TraceRules.Age(0,196,true,true)==TraceRules.Lifetime,"rain washes exposed 
     }
     Check(TraceRules.NextDepth(layers273)==-1 && TraceRules.Depth(500,true)<.009f,"saturated blood depth remains bounded");
     Check(TraceRules.NextDepth(layers273 ^ 32)==5,"reuse gap in overlapping marks");
-    Check(TraceRules.CrawlVertex(Report.None,Report.LostLegs,true) && !TraceRules.CrawlVertex(Report.Head,Report.LostLegs,true),"crawl torso without helmet or legs");
-    Check(!TraceRules.CrawlVertex(Report.LostRightArm,Report.LostRightArm,false) && TraceRules.CrawlVertex(Report.LostLeftArm,Report.LostRightArm,false),"crawl displays only surviving arm");
-    Check(!TraceRules.CrawlVertex(Report.LostLeftLeg,Report.LostLegs,false) && !TraceRules.CrawlVertex(Report.LostRightLeg,Report.LostLegs,false),"crawl excludes both lost legs");
 }
 Check(TraceRules.Samples(.01f)==0 && TraceRules.Samples(2)==0,"no trail on jitter or teleport");
 Check(TraceRules.Step<2*.048f*.74f*3.5f,"fresh stamps overlap at smallest radius");

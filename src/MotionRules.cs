@@ -24,16 +24,16 @@ internal static class MotionRules
     }
     internal static float Plant(float lift)=>1-Math.Clamp((lift-.035f)/.15f,0,1);
     internal static bool Gear(string key)=>key.Contains("backpack") || key.Contains("tank") ||
-        key.Contains("oxygen") || key.Contains("airpack") || key.Contains("collar") ||
-        key.Contains("neck") || key.Contains("helmet") || key.Contains("visorrim");
-    internal static bool CrawlBody(string key)=>!BoneNames.Match(key,Limb.Head) && !Gear(key);
+        key.Contains("oxygen") || key.Contains("airpack") || key.Contains("helmet") || key.Contains("visor");
 
-    // Normalised hip-to-neck coordinates. The centre of the collar and the
-    // rear equipment are part of the torso submesh on the standard suit.
-    internal static bool ObstructsView(float height,float side,float front,bool crawling=true)=>
-        (!crawling && height>.5f) ||
-        (height>.81f && Math.Abs(side)<.31f) ||
-        (height>.12f && front<-.055f && Math.Abs(side)<.56f);
+    internal static bool NeckOrHead(string key)=>BoneNames.Match(key,Limb.Head) ||
+        key=="neck" || key=="neck.001" || key=="mixamorig:neck";
+
+    internal static bool FirstPerson(bool owner,bool third,bool living,bool incapacitated)=>
+        owner && !third && living && !incapacitated;
+
+    internal static float BodyLead(bool crawl,float chestZ,float eyeZ)=>
+        Math.Clamp(chestZ+(crawl?.25f:.18f)-eyeZ,0,crawl?.75f:.45f);
 
     internal static float Downhill(float alignment,float normalY)=>
         alignment<=.1f || normalY<=.55f?1:1+.45f*Math.Clamp(alignment,0,1)*
@@ -41,18 +41,6 @@ internal static class MotionRules
 
     internal const float ThighCut=.32f;
 
-    internal static float StandingLead(float pitch)
-    {
-        float t=Math.Clamp((pitch-30f)/60f,0,1);
-        return .10f*t*t*(3-2*t);
-    }
-
-    internal static bool LowerTorso(string bone)=>bone is "spine" or "hips" or "pelvis"
-        or "spine.001" or "mixamorig:hips" or "mixamorig:spine";
-
-    internal const float EyeLead=.25f;
-    internal static float CrawlReach(float chest,float previous)=>
-        Math.Max(previous,Math.Clamp(chest,0,.4f)+EyeLead);
     internal static float CrawlPitch(float degrees)=>Math.Clamp(degrees,-85f,78f);
 
     internal static bool Torso(string bone)=>bone is "spine" or "hips" or "pelvis" or "mixamorig:hips"

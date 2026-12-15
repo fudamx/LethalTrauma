@@ -12,13 +12,6 @@ internal static class BoneNames
     internal static bool CanMaskSleeve(Report loss,int changed,int remaining) =>
         (loss==Report.LostLeftArm || loss==Report.LostRightArm) && changed>0 && remaining>0;
 
-    // Project the belt back towards the wearer. Preserve the boot contact points.
-    internal static float Waist(float height)
-    {
-        float t=System.Math.Clamp((height-.38f)/.58f,0f,1f);
-        return t*t*(3-2*t);
-    }
-
     internal static bool InvalidMask(int total,int hidden,bool possibleSleeves,Report state)
     {
         if(total<=0) return true;

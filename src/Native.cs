@@ -76,11 +76,7 @@ internal static partial class Native
             {
                 if(r==skin || r==owner.thisPlayerModelArms || r.transform==owner.localVisor) continue;
                 string key=r.name.ToLowerInvariant();
-                if(owner.localVisor!=null && r.transform.IsChildOf(owner.localVisor))
-                {
-                    if(key.Contains("rim") || key.Contains("collar")) gear.Add(r);
-                    continue;
-                }
+                if(owner.localVisor!=null && r.transform.IsChildOf(owner.localVisor)) continue;
                 if(MotionRules.Gear(key) && r.GetComponentInParent<GrabbableObject>()==null) gear.Add(r);
             }
             headMeshes.Clear();
@@ -93,9 +89,12 @@ internal static partial class Native
         if(root==null) return;
         root.GetComponentsInChildren(true,headMeshes);
         foreach(var r in headMeshes)
-            if(keep==null || !r.transform.IsChildOf(keep)) Hide(r);
+            if(r!=gearSkin && (keep==null || !r.transform.IsChildOf(keep)) &&
+               r.GetComponentInParent<GrabbableObject>()==null) Hide(r);
         headMeshes.Clear();
     }
+    static readonly FirstPersonSuit firstPerson=new();
+    internal static string BodyStatus=>third?"F3":firstPerson.Status;
     private static Transform? view;
     private static Vector3 oldPos;
     private static SkinnedMeshRenderer? player,arms;
@@ -353,6 +352,7 @@ internal static partial class Native
     }
     internal static void Restore()
     {
+        firstPerson.Restore();
         foreach(var r in hidden)if(r!=null)r.forceRenderingOff=false;
         hidden.Clear();
         if(view!=null) view.localPosition=oldPos;
@@ -486,22 +486,20 @@ internal static partial class Native
             table.Remove(id);
         }
         // Bake before disabling the local renderers, including the first frame of a new loss.
-        if(third && owner!=null && !body.Terminal && owner.gameplayCamera!=null) Visor.Body(owner);
+        if(third && owner!=null && owner.IsOwner && !body.Terminal && owner.gameplayCamera!=null) Visor.Body(owner);
         TrackVisor(owner!=null && owner.IsOwner && !third?owner.localVisor:null);
         if(owner!=null && owner.IsOwner)
         {
-            bool crawl=!body.Terminal && body.Crawling;
-            bool lookingDown=owner.gameplayCamera!=null &&
-                Vector3.Dot(owner.gameplayCamera.transform.forward,Vector3.down)>=.12f;
-            if(third || crawl)
-                {Hide(owner.thisPlayerModel);Hide(owner.thisPlayerModelLOD1);Hide(owner.thisPlayerModelLOD2);}
             if(third)
             {
+                Hide(owner.thisPlayerModel);Hide(owner.thisPlayerModelLOD1);Hide(owner.thisPlayerModelLOD2);
                 HideHead(owner.headCostumeContainerLocal);
                 HideHead(owner.localVisor);
             }
-            else if(crawl || lookingDown)
+            else if(firstPerson.Apply(owner,body))
             {
+                Hide(owner.thisPlayerModelLOD1);
+                Hide(owner.thisPlayerModelLOD2);
                 HideGear(owner);
                 // Some suits nest the actual glass below a costume container.
                 HideHead(owner.headCostumeContainerLocal,owner.localVisor);
@@ -509,7 +507,7 @@ internal static partial class Native
                 HideHead(owner.playerGlobalHead,owner.localVisor);
             }
         }
-        if(!third || owner==null || body.Terminal || owner.gameplayCamera==null) return;
+        if(!third || owner==null || !owner.IsOwner || body.Terminal || owner.gameplayCamera==null) return;
         view=owner.gameplayCamera.transform;
         oldPos=view.localPosition;
         Vector3 dir=-view.forward+Vector3.up*.16f;
@@ -522,6 +520,7 @@ internal static partial class Native
     static PhysicMaterial? rubber;
     internal static void Clear()
     {
+        firstPerson.Close();
         TrackVisor(null);
         gear.Clear();gearSkin=null;
         if(rubber!=null) Object.Destroy(rubber);
@@ -534,5 +533,163 @@ internal static partial class Native
             if(e.item!=null) Object.Destroy(e.item);
         }
         table.Clear();
+    }
+}
+
+// Applied after the animator, crawl IK and camera effects. Every override is
+// reversible before the next animation update, including on an F3 transition.
+internal sealed class FirstPersonSuit
+{
+    const float Tiny=.0001f;
+    readonly List<(Transform bone,Report region)> bones=new();
+    readonly List<(Transform bone,Vector3 scale)> scaled=new();
+    readonly List<(Transform node,Vector3 position)> shifted=new();
+    readonly List<Material> slots=new();
+    Material[] original=System.Array.Empty<Material>();
+    Material[]? filtered;
+    SkinnedMeshRenderer? bound,active;
+    Mesh? source;
+    Transform? chest,root;
+    Material? hidden;
+    bool enabled,off,replaced;
+    ShadowCastingMode shadows;
+    int layer;
+    float lead;
+    internal string Status=>active==null?"Body inactive":$"{active.name} | intact mesh | eye +{lead:F2} m";
+
+    void Bind(SkinnedMeshRenderer skin,Animator animator)
+    {
+        bound=skin;source=skin.sharedMesh;root=skin.rootBone;
+        bones.Clear();
+        chest=root==null?null:root.Find("spine.001/spine.002/spine.003");
+        if(chest==null && animator!=null && animator.isHuman)
+            chest=animator.GetBoneTransform(HumanBodyBones.UpperChest) ?? animator.GetBoneTransform(HumanBodyBones.Chest);
+        foreach(var bone in skin.bones)
+        {
+            if(bone==null || bone==root) continue;
+            string name=bone.name.ToLowerInvariant();
+            if(MotionRules.NeckOrHead(name)) bones.Add((bone,Report.Head));
+            else for(int i=0;i<4;i++)
+            {
+                if(!BoneNames.Match(name,(Limb)i)) continue;
+                bones.Add((bone,TraumaState.Flag((Limb)i)));
+                break;
+            }
+        }
+    }
+
+    // Only dedicated equipment slots can be suppressed. Shared fabric slots
+    // and their index buffers stay intact even when the neck shares the mesh.
+    void Equipment(SkinnedMeshRenderer skin)
+    {
+        skin.GetSharedMaterials(slots);
+        if(slots.Count<2) return;
+        bool changed=original.Length!=slots.Count;
+        for(int i=0;!changed && i<slots.Count;i++) changed=original[i]!=slots[i];
+        if(changed)
+        {
+            original=slots.ToArray();
+            filtered=null;
+            int count=0;
+            for(int i=0;i<original.Length;i++)
+            {
+                var m=original[i];
+                if(m==null || !MotionRules.Gear(m.name.ToLowerInvariant())) continue;
+                if(hidden==null)
+                {
+                    hidden=new Material(m){name="LT hidden exterior"};
+                    for(int pass=0;pass<hidden.passCount;pass++)
+                        hidden.SetShaderPassEnabled(hidden.GetPassName(pass),false);
+                }
+                filtered??=(Material[])original.Clone();
+                filtered[i]=hidden;count++;
+            }
+            if(count==slots.Count) filtered=null;
+        }
+        if(filtered==null) return;
+        skin.sharedMaterials=filtered;
+        replaced=true;
+    }
+
+    void Move(Transform node,Vector3 delta)
+    {
+        shifted.Add((node,node.localPosition));
+        node.position+=delta;
+    }
+
+    internal bool Apply(PlayerControllerB owner,TraumaState body)
+    {
+        var skin=owner.thisPlayerModel;
+        var camera=owner.gameplayCamera;
+        if(!MotionRules.FirstPerson(owner.IsOwner,Native.Third,owner.isPlayerControlled && !owner.isPlayerDead,
+            body.Terminal || body.Carried || body.Life.Down) || skin==null || skin.sharedMesh==null || camera==null)
+            return false;
+        if(bound!=skin || root!=skin.rootBone || source!=skin.sharedMesh) Bind(skin,owner.playerBodyAnimator);
+        active=skin;
+        enabled=skin.enabled;off=skin.forceRenderingOff;shadows=skin.shadowCastingMode;
+        layer=skin.gameObject.layer;
+        if((camera.cullingMask&(1<<layer))==0 && (camera.cullingMask&1)!=0) skin.gameObject.layer=0;
+        skin.enabled=true;skin.forceRenderingOff=false;skin.shadowCastingMode=ShadowCastingMode.On;
+        Equipment(skin);
+
+        var eye=camera.transform;
+        var loss=body.State()&Report.Loss;
+        foreach(var entry in bones)
+        {
+            var bone=entry.bone;
+            if(bone==null || (entry.region!=Report.Head && (loss&entry.region)==0)) continue;
+            if(eye.IsChildOf(bone) || owner.transform.IsChildOf(bone)) continue;
+            scaled.Add((bone,bone.localScale));
+            bone.localScale=Vector3.one*Tiny;
+        }
+
+        lead=0;
+        if(owner.isClimbingLadder || owner.inVehicleAnimation || owner.inSpecialInteractAnimation) return true;
+        // The spine's bind axes vary by suit. Measure depth in the character's
+        // forward frame so looking down never moves the eye into the floor.
+        var forward=owner.transform.forward;
+        float chestZ=chest==null?0:Vector3.Dot(chest.position-eye.position,forward);
+        lead=MotionRules.BodyLead(body.Crawling,chestZ,0);
+        if(lead<=0) return true;
+        if(Physics.SphereCast(eye.position,.065f,forward,out var wall,lead+.02f,
+            StartOfRound.Instance.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore))
+            lead=Mathf.Clamp(wall.distance-.02f,0,lead);
+        var delta=forward*lead;
+        Move(eye,delta);
+        var arms=owner.thisPlayerModelArms;
+        var frame=arms==null?null:arms.transform.parent;
+        if(frame!=null && frame.name=="ScavengerModelArmsOnly" && !frame.IsChildOf(eye) && !eye.IsChildOf(frame))
+            Move(frame,delta);
+        var glass=owner.localVisor;
+        if(glass!=null && !glass.IsChildOf(eye) && !eye.IsChildOf(glass) && (frame==null || !glass.IsChildOf(frame)))
+            Move(glass,delta);
+        return true;
+    }
+
+    internal void Restore()
+    {
+        for(int i=shifted.Count-1;i>=0;i--)
+        {
+            var entry=shifted[i];
+            if(entry.node!=null) entry.node.localPosition=entry.position;
+        }
+        shifted.Clear();
+        foreach(var entry in scaled) if(entry.bone!=null) entry.bone.localScale=entry.scale;
+        scaled.Clear();
+        if(active!=null)
+        {
+            active.enabled=enabled;active.forceRenderingOff=off;active.shadowCastingMode=shadows;
+            active.gameObject.layer=layer;
+            if(replaced) active.sharedMaterials=original;
+        }
+        active=null;replaced=false;
+    }
+
+    internal void Close()
+    {
+        Restore();bound=null;source=null;root=chest=null;
+        slots.Clear();original=System.Array.Empty<Material>();filtered=null;bones.Clear();
+        if(hidden!=null) Object.Destroy(hidden);
+        hidden=null;
     }
 }
