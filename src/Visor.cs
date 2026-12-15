@@ -116,7 +116,7 @@ internal static partial class Visor
         }
         tex.SetPixels32(pixels);tex.Apply(false,true);return tex;
     }
-    static Canvas? glassCanvas,glassHud;
+    static Canvas? glassCanvas;
     static RectTransform? dome;
     static GlassImage? haze,drops,streak;
     static Transform? tracked;
@@ -148,34 +148,15 @@ internal static partial class Visor
         return image;
     }
 
-    static void BuildGlass(Canvas hud)
+    static void BuildGlass()
     {
-        if(glassCanvas!=null) Object.Destroy(glassCanvas.gameObject);
-        glassHud=hud;
-        var root=Stretch("LT helmet glass",hud.transform);
-        root.SetAsFirstSibling();
-        glassCanvas=root.gameObject.AddComponent<Canvas>();
-        if(hud.renderMode==RenderMode.WorldSpace)
-        {
-            // A world-space dashboard can itself be tilted. Project the glass
-            // independently through the UI camera and behind its dashboard.
-            root.SetParent(null,false);
-            var camera=hud.worldCamera!=null?hud.worldCamera:HUDManager.Instance.UICamera;
-            glassCanvas.renderMode=camera!=null?RenderMode.ScreenSpaceCamera:RenderMode.ScreenSpaceOverlay;
-            if(camera!=null)
-            {
-                glassCanvas.worldCamera=camera;
-                glassCanvas.planeDistance=Mathf.Lerp(camera.nearClipPlane,camera.farClipPlane,.9f);
-            }
-            glassCanvas.sortingLayerID=hud.sortingLayerID;
-            glassCanvas.sortingOrder=hud.sortingOrder-1;
-        }
-        else
-        {
-            // Inherit the screen-space HUD's camera and scaler. The first
-            // sibling renders below stamina, inventory and text.
-            glassCanvas.overrideSorting=false;
-        }
+        // The ship HUD can be world-space, masked or disabled independently.
+        // A root overlay must not inherit its camera, CanvasGroup or clip plane.
+        var go=new GameObject("LT helmet glass",typeof(RectTransform),typeof(Canvas));
+        var root=(RectTransform)go.transform;
+        glassCanvas=go.GetComponent<Canvas>();
+        glassCanvas.renderMode=RenderMode.ScreenSpaceOverlay;
+        glassCanvas.sortingOrder=-100;
         dome=Stretch("LT dome",root,.09f);
         haze=ImageLayer("Condensation");
         drops=ImageLayer("Spatter");
@@ -238,6 +219,7 @@ internal static partial class Visor
         return tint;
     }
 
+    internal static string GlassStatus=>glassCanvas!=null && glassCanvas.gameObject.activeSelf?"on":"off";
     internal static void HideGlass()
     {
         if(glassCanvas!=null && glassCanvas.gameObject.activeSelf) glassCanvas.gameObject.SetActive(false);
@@ -247,15 +229,13 @@ internal static partial class Visor
     {
         var trail=Plugin.Instance?.trails;
         var cam=p.gameplayCamera;
-        var hud=HUDManager.Instance;
         if(!p.IsOwner || p.isPlayerDead || Native.Third || cam==null || trail==null ||
-            hud==null || hud.chatText==null || hud.chatText.canvas==null) {HideGlass();return;}
-        float blood=Mathf.Clamp01(trail.glass*trail.scale),fog=body.Life.Fog;
+            body.Life.EyesClosed) {HideGlass();return;}
+        float blood=Mathf.Sqrt(Mathf.Clamp01(trail.glass*trail.scale)),fog=body.Life.Fog;
         float wipe=trail.wiping,dry=body.Life.DrySeconds;
         if(blood<=.01f && fog<=.015f && dry<=0 && wipe<=0) {HideGlass();return;}
-        var canvas=hud.chatText.canvas.rootCanvas;
-        if(!canvas.isActiveAndEnabled){HideGlass();return;}
-        if(glassCanvas==null || glassHud!=canvas) BuildGlass(canvas);
+        if(glassCanvas==null) BuildGlass();
+        glassCanvas!.targetDisplay=cam.targetDisplay;
         if(!glassCanvas!.gameObject.activeSelf) glassCanvas.gameObject.SetActive(true);
         Follow(p,cam);
         if(wipe>0) wipeLeft=(body.State()&Report.LostRightArm)!=0 || p.isHoldingObject;
@@ -273,7 +253,7 @@ internal static partial class Visor
             if(spatter==null) spatter=Spatter();
             drops.texture=spatter;
             drops.color=BloodColor(p,cam,blood);
-            drops.uvRect=new Rect(Vector2.one*.14f-trail.splash*.72f,Vector2.one*.72f);
+            drops.uvRect=new Rect(Vector2.one*.06f-trail.splash*.32f,Vector2.one*.88f);
             drops.Sweep(wipe,0,wipeLeft);
         }
         streak!.enabled=wipe>0 || dry>0;
@@ -350,7 +330,7 @@ internal static partial class Visor
         Hide();
         EndMenu();
         if(glassCanvas!=null) Object.Destroy(glassCanvas.gameObject);
-        glassCanvas=glassHud=null;dome=null;haze=drops=streak=null;tracked=null;
+        glassCanvas=null;dome=null;haze=drops=streak=null;tracked=null;
         lights.Clear();brightness=desired=lightDue=0;
         if(spatter!=null) Object.Destroy(spatter);
         if(mist!=null) Object.Destroy(mist);

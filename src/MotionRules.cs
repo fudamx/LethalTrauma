@@ -44,8 +44,13 @@ internal static class MotionRules
     internal static bool FirstPerson(bool owner,bool third,bool living,bool incapacitated)=>
         owner && !third && living && !incapacitated;
 
-    internal static float BodyLead(bool crawl,float chestZ,float eyeZ)=>
-        Math.Clamp(chestZ+(crawl?.26f:.20f)-eyeZ,0,crawl?.75f:.45f);
+    internal static float BodyLead(bool crawl,float chestZ,float eyeZ,float downward=0,float neckZ=float.NegativeInfinity)
+    {
+        float t=Math.Clamp((downward-.25f)/.65f,0,1);
+        float pitch=t*t*(3-2*t);
+        float front=Math.Max(chestZ+(crawl?.50f:.36f),neckZ+.24f);
+        return Math.Clamp(front+.10f*pitch-eyeZ,0,crawl?1.1f:.65f);
+    }
 
     internal static float Downhill(float alignment,float normalY)=>
         alignment<=.1f || normalY<=.55f?1:1+.45f*Math.Clamp(alignment,0,1)*

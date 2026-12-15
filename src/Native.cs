@@ -545,7 +545,7 @@ internal sealed class FirstPersonSuit
     Material[] materials=System.Array.Empty<Material>();
     SkinnedMeshRenderer? bound,active,copy;
     Mesh? source,filtered;
-    Transform? chest,root;
+    Transform? chest,neck,root;
     Camera? eyeCamera;
     Report removed;
     int[][]? faces;
@@ -570,7 +570,7 @@ internal sealed class FirstPersonSuit
         RenderPipelineManager.endCameraRendering-=EndCamera;
         if(copy!=null){copy.enabled=false;Object.Destroy(copy.gameObject);}
         if(filtered!=null) Object.Destroy(filtered);
-        copy=null;filtered=null;faces=null;bound=null;source=null;root=chest=null;
+        copy=null;filtered=null;faces=null;bound=null;source=null;root=neck=chest=null;
         slots.Clear();materials=System.Array.Empty<Material>();
     }
 
@@ -620,6 +620,9 @@ internal sealed class FirstPersonSuit
         chest=root==null?null:root.Find("spine.001/spine.002/spine.003");
         if(chest==null && animator!=null && animator.isHuman)
             chest=animator.GetBoneTransform(HumanBodyBones.UpperChest) ?? animator.GetBoneTransform(HumanBodyBones.Chest);
+        neck=chest==null?null:chest.Find("spine.004");
+        if(neck==null && animator!=null && animator.isHuman)
+            neck=animator.GetBoneTransform(HumanBodyBones.Neck);
         var bones=skin.bones;
         var hide=new bool[bones.Length];
         for(int i=0;i<bones.Length;i++)
@@ -746,7 +749,8 @@ internal sealed class FirstPersonSuit
         // forward frame so looking down never moves the eye into the floor.
         var forward=owner.transform.forward;
         float chestZ=chest==null?0:Vector3.Dot(chest.position-eye.position,forward);
-        lead=MotionRules.BodyLead(body.Crawling,chestZ,0);
+        float neckZ=neck==null?float.NegativeInfinity:Vector3.Dot(neck.position-eye.position,forward);
+        lead=MotionRules.BodyLead(body.Crawling,chestZ,0,-eye.forward.y,neckZ);
         if(lead<=0) return true;
         if(Physics.SphereCast(eye.position,.065f,forward,out var wall,lead+.02f,
             StartOfRound.Instance.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore))

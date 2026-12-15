@@ -32,7 +32,7 @@ internal sealed class Atmosphere
     float nextDiagnostic;
     internal string Performance=>frames.Summary;
     internal bool Diagnostic;
-    internal string Status="LT 0.28.8 | Waiting for player";
+    internal string Status="LT 0.28.9 | Waiting for player";
     readonly Dictionary<int,AudioClip> sounds=new();
     AudioSource? heartbeat;
     float nextBeat,scan,threat;
@@ -241,7 +241,7 @@ internal sealed class Atmosphere
         if(Diagnostic && Time.unscaledTime>=nextDiagnostic)
         {
             nextDiagnostic=Time.unscaledTime+.25f;
-            Status=$"LT 0.28.8 | {Native.BodyStatus}";
+            Status=$"LT 0.28.9 | {Native.BodyStatus} | glass {Visor.GlassStatus} | fog {body.Life.Fog:P0} | blood {Plugin.Instance?.trails.glass:P0}";
         }
         foreach(var p in StartOfRound.Instance.allPlayerScripts)
         {

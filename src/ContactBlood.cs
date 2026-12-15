@@ -9,6 +9,8 @@ internal struct ContactBlood
     internal static float Transfer(float fresh)=>fresh*fresh;
     internal static bool Hit(float distanceSquared,float facing,float approach)=>
         distanceSquared<=.55f*.55f && facing<-.25f && approach>0;
+    // The lower lip is below the eye even when the player looks straight ahead.
+    internal static float GlassDrop(float downward)=>.14f+.10f*Math.Clamp(downward,0,1);
     internal static bool Ground(bool crawling,bool down,float downward)=>down || crawling && downward>.57357644f;
     internal void Stain(ref float zone,float amount,float fresh)
     {

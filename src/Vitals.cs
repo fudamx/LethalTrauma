@@ -40,11 +40,11 @@ internal sealed class Vitals
         Pulse=Step(Pulse,target,target>Pulse?.85f:.26f);
     }
     internal float Fog {get;private set;}
-    float drySeconds;
+    float drySeconds,exhale;
     internal float DrySeconds=>drySeconds;
     internal void WipeGlass()
     {
-        Fog=0;
+        exhale=Fog=0;
         drySeconds=2;
     }
     internal float Scuffs {get;private set;}
@@ -125,7 +125,7 @@ internal sealed class Vitals
 
     public void Reset(float next = 6f)
     {
-        drySeconds=Fog=Scuffs=Pressure=Recovery=Debt=Fear=Adrenaline=Light=0; Pulse=72; Missing=0;
+        drySeconds=exhale=Fog=Scuffs=Pressure=Recovery=Debt=Fear=Adrenaline=Light=0; Pulse=72; Missing=0;
         Circulation(1,0,false);
         Air = 1f;
         held=Gasp=Relief=gaspCooldown=strained=0;
@@ -176,8 +176,11 @@ internal sealed class Vitals
         Relief=Math.Max(0,Relief-dt*1.6f);
         if (dt <= 0f) return false;
         drySeconds=Math.Max(0,drySeconds-dt);
-        float mist=submerged || drySeconds>0?0:Math.Clamp((Pulse-105)/90f+.35f*Debt,0,1);
-        Fog+=(mist-Fog)*(1-(float)Math.Exp(-dt*(mist>Fog?.65f:.33f)));
+        exhale=Math.Max(0,exhale-dt);
+        if(submerged || drySeconds>0) exhale=Fog=0;
+        float effort=Math.Clamp((Pulse-80)/95f+.40f*Debt+(running?.24f:0),0,1);
+        float mist=submerged || drySeconds>0?0:Math.Max(effort,.72f*exhale);
+        Fog+=(mist-Fog)*(1-(float)Math.Exp(-dt*(mist>Fog?3.8f:.65f)));
         Recovery=Math.Max(0,Recovery-dt/3);
         if (Down)
         {
@@ -216,6 +219,7 @@ internal sealed class Vitals
         if (breathCooldown<=0 && (inhale || assisted || deep))
         {
             Shallow=severe && !assisted && !deep;
+            if(drySeconds<=0) exhale=Shallow?.65f:1;
             if(deep) held=0;
             Air = Math.Min(1f, Air + (Shallow?.18f:.75f));
             Gasp=0; Relief=Shallow?.45f:1;

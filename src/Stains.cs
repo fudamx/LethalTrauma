@@ -117,10 +117,13 @@ internal sealed partial class Trails
         contact.Stain(ref contact.Right,.10f,Nearby(belly+p.transform.right*.21f,.35f));
         contact.Stain(ref contact.Legs,.10f,Nearby(p.transform.position,.35f));
         if(!ContactBlood.Ground(crawl,down,-head.forward.y)) return;
-        float smear=Nearby(headPoint,.35f);
+        // The crawling camera is 44.5 cm above a level floor. Sample the glass,
+        // not the optical centre. The collapsed pose already gives a skull point.
+        var lip=down?headPoint:headPoint-Vector3.up*ContactBlood.GlassDrop(-head.forward.y);
+        float smear=Mathf.Max(Nearby(headPoint,.35f),Nearby(lip,.35f));
         if(smear>0)
         {
-            contact.Stain(ref contact.Visor,.16f,smear);
+            contact.Stain(ref contact.Visor,.32f,smear);
             splash=new Vector2(0,-.12f);
         }
     }

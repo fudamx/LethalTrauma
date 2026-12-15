@@ -98,15 +98,18 @@ foreach(string bone280 in new[]{"spine.002","spine.003","chest","shoulder.l","ar
     Check(!MotionRules.FirstPerson(true,true,true,false),"F3 restores head and equipment");
     Check(!MotionRules.FirstPerson(true,false,false,false),"no body override on death");
     Check(!MotionRules.FirstPerson(true,false,true,true),"no body override during collapse or transport");
-    Check(MotionRules.BodyLead(false,0,0)==.20f,"standing eye lead");
-    Check(MotionRules.BodyLead(true,0,0)==.26f,"prone eye lead");
+    Check(MotionRules.BodyLead(true,0,0,1)>.59f && MotionRules.BodyLead(false,0,0,1)>.45f,"clear collar when looking down");
+    Check(MotionRules.BodyLead(false,0,0,0,.25f)>.48f,"clear neck if it projects ahead of chest");
+    Check(MotionRules.BodyLead(false,0,0,.8f)>MotionRules.BodyLead(false,0,0,.5f),"smooth forward travel as pitch increases");
+    Check(MotionRules.BodyLead(false,0,0)==.36f,"standing eye lead");
+    Check(MotionRules.BodyLead(true,0,0)==.50f,"prone eye lead");
     foreach(float chest in new[]{-.06f,.03f,.12f,.05f,.14f,.02f})
     {
         float lead=MotionRules.BodyLead(true,chest,.1f);
-        Check(Math.Abs(.1f+lead-chest-.26f)<.00001f,"eye follows the final chest pose "+chest);
+        Check(Math.Abs(.1f+lead-chest-.50f)<.00001f,"eye follows the final chest pose "+chest);
     }
-    Check(MotionRules.BodyLead(false,0,.25f)==0,"never pull camera back from an existing forward offset");
-    Check(MotionRules.BodyLead(true,10,0)==.75f,"limit invalid chest transforms");
+    Check(MotionRules.BodyLead(false,0,.50f)==0,"never pull camera back from an existing forward offset");
+    Check(MotionRules.BodyLead(true,10,0)==1.1f,"limit invalid chest transforms");
     Check(!MotionRules.EquipmentBone("spine.003") && !MotionRules.Gear("upper_collar"),"preserve upper chest and collar geometry");
     Check(MotionRules.CrawlPitch(90)==78 && MotionRules.CrawlPitch(-90)==-85 &&
         MotionRules.CrawlPitch(45)==45 && MotionRules.CrawlPitch(0)==0,"limit vertical pitch without altering ordinary view");
@@ -532,6 +535,19 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
     heart.Stress(1,0,0,false);Check(heart.Pulse>120,"gradual recovery");
 }
 {
+    var breathGlass=new Vitals();
+    breathGlass.Tick(.02f,true,false,false,false,false,18,()=>6,0,0);
+    breathGlass.Tick(.25f,false,false,false,false,false,18,()=>6,0,0);
+    Check(breathGlass.Fog>.25f,"single resting breath clouds glass");
+    breathGlass.WipeGlass();
+    breathGlass.Tick(.9f,true,false,false,false,false,18,()=>6,0,0);
+    breathGlass.Tick(.5f,false,false,false,false,false,18,()=>6,0,0);
+    Check(breathGlass.Fog==0,"dry delay suppresses breath condensation");
+    breathGlass.Pulse=86;
+    breathGlass.Tick(1,false,false,false,false,false,18,()=>6,0,0);
+    Check(breathGlass.Fog>.04f,"moderate pulse starts light mist");
+    breathGlass.Tick(.1f,false,false,false,true,false,18,()=>6,0,0);
+    Check(breathGlass.Fog==0,"submerged glass clears");
     var helmet=new Vitals();
     helmet.ImpactMark(14);
     Check(helmet.Scuffs==0,"minor hit leaves visor clean");
@@ -891,6 +907,8 @@ Tick();
 {
     Check(ContactBlood.Hit(.30f,-.5f,.01f) && !ContactBlood.Hit(.31f,-.5f,.01f),"spray radius 55 cm");
     Check(!ContactBlood.Hit(.01f,-.25f,1) && !ContactBlood.Hit(.01f,-1,-1),"reject rear and outgoing spray");
+    float lip=.445f-ContactBlood.GlassDrop(.58f);
+    Check(lip>0 && lip*lip+.20f*.20f<.35f*.35f,"lower visor reaches nearby floor during crawl");
     Check(ContactBlood.Ground(true,false,.58f) && !ContactBlood.Ground(true,false,.57f)
         && !ContactBlood.Ground(false,false,1) && ContactBlood.Ground(false,true,0),"face down or collapsed ground contact");
     Check(ContactBlood.Freshness(-1)==1 && ContactBlood.Freshness(30)==.75f &&

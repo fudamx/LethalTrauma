@@ -330,7 +330,7 @@ internal sealed partial class Trails
                 if(ContactBlood.Hit(miss.sqrMagnitude,Vector3.Dot(eye.forward,incoming),approach))
                 {
                     d.touchedGlass=true;
-                    this.contact.Stain(ref this.contact.Visor,.085f,1);
+                    this.contact.Stain(ref this.contact.Visor,.22f,1);
                     splash=new Vector2(-Vector3.Dot(incoming,eye.right),-Vector3.Dot(incoming,eye.up))*.18f;
                 }
             }
