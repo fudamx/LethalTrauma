@@ -151,7 +151,7 @@ internal sealed class TraumaHud : PanelLayout
         if(menu.Drag>=0 && bag[menu.Drag]!=Supply.Empty) Icon(bag[menu.Drag],menu.MouseX,menu.MouseY);
     }
 
-    internal void Black(float amount)
+    internal void Black(float amount,bool soft=false)
     {
         if (amount <= 0f) return;
         var old = GUI.color;
@@ -168,6 +168,17 @@ internal sealed class TraumaHud : PanelLayout
                 float curve=x*x*amount*(1-amount);
                 float top=Mathf.Ceil(Screen.height*(.62f*amount+.59f*curve));
                 float bottom=Mathf.Ceil(Screen.height*(.38f*amount+.37f*curve));
+                if(soft)
+                {
+                    float feather=Screen.height*.009f*Mathf.Min(1,amount*10);
+                    for(int j=0;j<6;j++)
+                    {
+                        GUI.color=new Color32(0,0,0,(byte)((6-j)*36));
+                        GUI.DrawTexture(new Rect(i*width,top+j*feather,width+1,feather+1),Texture2D.whiteTexture);
+                        GUI.DrawTexture(new Rect(i*width,Screen.height-bottom-(j+1)*feather,width+1,feather+1),Texture2D.whiteTexture);
+                    }
+                    GUI.color=Color.black;
+                }
                 GUI.DrawTexture(new Rect(i*width,0,width+1,top),Texture2D.whiteTexture);
                 GUI.DrawTexture(new Rect(i*width,Screen.height-bottom,width+1,bottom),Texture2D.whiteTexture);
             }

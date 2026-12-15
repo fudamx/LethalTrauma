@@ -9,7 +9,7 @@ internal sealed class Effects
 {
     private AudioEchoFilter? echo;
     private AudioLowPassFilter? lowPass;
-    readonly AudioClip?[] breaths=new AudioClip?[4];
+    readonly AudioClip?[] breaths=new AudioClip?[5];
     int next;
     AudioSource? helmet;
     static AudioClip? impact;
@@ -38,10 +38,10 @@ internal sealed class Effects
     }
 
 
-    public void Inhale(PlayerControllerB p)
+    public void Inhale(PlayerControllerB p,bool gasp=false)
     {
         if (p.gameplayCamera == null || Plugin.InhaleGain<=0) return;
-        int slot=next++%breaths.Length;
+        int slot=gasp?4:next++%4;
         var clip=breaths[slot];
         if(clip==null)
         {
@@ -59,7 +59,7 @@ internal sealed class Effects
             helmet.dopplerLevel=0;
             helmet.reverbZoneMix=0;
         }
-        helmet.PlayOneShot(clip,.088f*Plugin.InhaleGain);
+        helmet.PlayOneShot(clip,(gasp?.16f:.11f)*Plugin.InhaleGain);
     }
 
     AudioSource? tinnitus;
@@ -97,8 +97,12 @@ internal sealed class Effects
     {
         var state=p==null?null:Plugin.StateFor(p);
         float hearing=state?.Hearing??0;
-        Ring(p,down?0:hearing*Plugin.RingGain);
-        float recovery=Mathf.Max(state?.Life.Recovery??0,hearing*.74f);
+        var life=state?.Life;
+        float distress=life?.Distress??0;
+        float silence=down?1:life?.Collapse??0;
+        Ring(p,down?0:Mathf.Max(hearing,distress+.65f*(life?.Gasp??0))*Plugin.RingGain);
+        if(tinnitus!=null) tinnitus.pitch=1+.56f*(life?.Panic??0)-.26f*(life?.ShockFade??0);
+        float recovery=Mathf.Max(distress,Mathf.Max(life?.Recovery??0,hearing*.74f));
         if ((!down && recovery<=0) || p == null) { ClearFilters(); return; }
         var listener = p.activeAudioListener;
         if (listener == null || !listener.isActiveAndEnabled) listener = StartOfRound.Instance.audioListener;
@@ -106,8 +110,8 @@ internal sealed class Effects
         if (echo != null && echo.gameObject == listener.gameObject)
         {
             float mix=down?1:recovery;
-            echo.dryMix=1-.71f*mix;
-            echo.wetMix=.045f*mix;
+            echo.dryMix=(1-.71f*mix)*(1-silence);
+            echo.wetMix=.045f*mix*(1-silence);
             if(lowPass!=null) lowPass.cutoffFrequency=480+21520*(1-mix)*(1-mix);
             return;
         }
@@ -124,8 +128,8 @@ internal sealed class Effects
         {
             echo.delay=170f;
             echo.decayRatio=.18f;
-            echo.wetMix=.045f;
-            echo.dryMix=down?.29f:1-.71f*recovery;
+            echo.wetMix=.045f*recovery*(1-silence);
+            echo.dryMix=(1-.71f*recovery)*(1-silence);
         }
     }
 

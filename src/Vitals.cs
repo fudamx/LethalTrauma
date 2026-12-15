@@ -65,6 +65,45 @@ internal sealed class Vitals
     public float HeadTilt => Math.Max(Hypoxia,startTilt*recoil*recoil*(3f-2f*recoil));
     public const float GraceSeconds=8f;
     public float Hypoxia => Math.Min(1f,emptySeconds/GraceSeconds);
+    private float bloodDeadline=float.PositiveInfinity, held, gaspCooldown, strained;
+    internal float ShockFade { get; private set; }
+    internal float Panic=>Math.Max(.32f*Unit(1-Air/.28f),Hypoxia);
+    internal float Distress=>Math.Max(ShockFade,Panic);
+    internal float Gasp { get; private set; }
+    internal bool GaspStarted { get; private set; }
+    internal bool Shallow { get; private set; }
+    internal float Relief { get; private set; }
+    static float Unit(float value)=>Math.Clamp(value,0,1);
+    float Remaining=>Math.Min(bloodDeadline,GraceSeconds-emptySeconds);
+    internal float Collapse=>Down?0:Unit((1.45f-Remaining)/.85f);
+    internal float Struggle
+    {
+        get
+        {
+            if(Down) return 1;
+            float t=Unit((4.5f-Remaining)/4.5f);
+            float Retreat(float at)=>Unit((t-at)*40)*Unit(1-(t-at)*5);
+            return Unit(t-.24f*Retreat(.25f)-.32f*Retreat(.54f)-.28f*Retreat(.77f)-Relief*.14f);
+        }
+    }
+    internal float Tunnel(float beat)
+    {
+        float cold=ShockFade*(.66f+.21f*beat);
+        float air=.18f*Unit(1-Air/.28f)+.09f*(float)Math.Floor(emptySeconds);
+        return Unit(Math.Max(cold,air)+.18f*Gasp-.14f*Relief);
+    }
+    internal void Circulation(float blood,float drain,bool fainted)
+    {
+        ShockFade=Unit((.77f-blood)/.32f);
+        bloodDeadline=fainted || drain<=0?float.PositiveInfinity:Math.Max(0,blood-.45f)/drain;
+    }
+    void Miss()
+    {
+        if(gaspCooldown>0) return;
+        GaspStarted=true;
+        Gasp=1;
+        gaspCooldown=.32f;
+    }
     public bool EyesClosed => closed > 0 || Down;
     public float Lid
     {
@@ -80,7 +119,10 @@ internal sealed class Vitals
     public void Reset(float next = 6f)
     {
         Fog=Scuffs=Pressure=Recovery=Debt=Fear=Adrenaline=Light=0; Pulse=72; Missing=0;
+        Circulation(1,0,false);
         Air = 1f;
+        held=Gasp=Relief=gaspCooldown=strained=0;
+        GaspStarted=Shallow=false;
         recoil=startTilt=emptySeconds = closed = TimeLeft = breathCooldown = 0;
         Cause = Blackout.None;
         NextBlink = next;
@@ -98,6 +140,7 @@ internal sealed class Vitals
 
     internal void Oxygen()
     {
+        Gasp=held=strained=0; Relief=1;
         Air=1;
         startTilt=HeadTilt;
         recoil=1;
@@ -108,6 +151,8 @@ internal sealed class Vitals
 
     public void Wake()
     {
+        held=Gasp=Relief=gaspCooldown=strained=0;
+        GaspStarted=Shallow=false;
         recoil=startTilt=emptySeconds = TimeLeft = closed = 0;
         Recovery=Cause==Blackout.None?0:1;
         NextBlink = Math.Max(2f, NextBlink);
@@ -117,8 +162,11 @@ internal sealed class Vitals
 
     // One edge-triggered input per inhalation. Timers use scaled game seconds.
     public bool Tick(float dt, bool inhale, bool blink, bool running, bool submerged, bool automatic,
-        float airSeconds, Func<float> interval, int fractures, int bleeding)
+        float airSeconds, Func<float> interval, int fractures, int bleeding, bool holding=false)
     {
+        GaspStarted=false;
+        Gasp=Math.Max(0,Gasp-dt*3);
+        Relief=Math.Max(0,Relief-dt*1.6f);
         if (dt <= 0f) return false;
         float mist=submerged?0:Math.Clamp((Pulse-105)/90f+.35f*Debt,0,1);
         Fog+=(mist-Fog)*(1-(float)Math.Exp(-dt*(mist>Fog?.65f:.33f)));
@@ -138,7 +186,9 @@ internal sealed class Vitals
             NextBlink = interval();
         }
         breathCooldown = Math.Max(0, breathCooldown - dt);
-        if (submerged) return false;
+        gaspCooldown=Math.Max(0,gaspCooldown-dt);
+        if (submerged) { held=0; return false; }
+        float previous=emptySeconds;
         float rate=AirMultiplier*(running ? 1.8f : 1f)*(1f+.12f*bleeding)/airSeconds;
         float reserve=Air/rate;
         Air=Math.Max(0,Air-dt*rate);
@@ -148,14 +198,25 @@ internal sealed class Vitals
             KnockOut(Blackout.Air,0,fractures,bleeding);
             return false;
         }
-        if (!submerged && breathCooldown <= 0 && (inhale || (automatic && Air <= .42f)))
+        bool assisted=automatic && Air<=.42f;
+        strained=Distress>=.58f?2:Math.Max(0,strained-dt);
+        bool severe=strained>0;
+        if(!holding || automatic) held=0;
+        else if(inhale) held=severe?dt:0;
+        else if(held>0) held+=dt;
+        bool deep=held>=.55f;
+        if (breathCooldown<=0 && (inhale || assisted || deep))
         {
-            Air = Math.Min(1f, Air + .75f);
+            Shallow=severe && !assisted && !deep;
+            if(deep) held=0;
+            Air = Math.Min(1f, Air + (Shallow?.18f:.75f));
+            Gasp=0; Relief=Shallow?.45f:1;
             startTilt=HeadTilt; recoil=1;
             emptySeconds=0;
-            breathCooldown = .8f;
+            breathCooldown = Shallow?.38f:.8f;
             return true;
         }
+        if(inhale || (int)previous<(int)emptySeconds || (Air==0 && reserve>0)) Miss();
 
         return false;
     }

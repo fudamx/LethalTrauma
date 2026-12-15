@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.28.2")]
+[BepInPlugin(Id, "Lethal Trauma", "0.28.3")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -77,7 +77,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         InhaleGain=LocalVolume("BreathVolume");
         BeatGain=LocalVolume("HeartbeatVolume");
         RingGain=LocalVolume("RingingVolume");
-        GlareScale=Config.Bind("Comfort","Glare",1f,new ConfigDescription("Brightness surge when leaving darkness. Zero disables the surge.",new AcceptableValueRange<float>(0,1))).Value;
+        GlareScale=Config.Bind("Comfort","Glare",1f,new ConfigDescription("Brightness surge when leaving darkness. Also scales bloom and motion blur before blackout.",new AcceptableValueRange<float>(0,1))).Value;
         SetupStains();
         nativeHud=Config.Bind("Interface","NativePanels",true,"Use the game HUD for inspection and the medical bag. Set false for the overlay.");
         liftKey = Config.Bind("Controls", "Carry", Key.Y, "Lift or put down a casualty or separated part.");
@@ -104,7 +104,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         proneKey=Config.Bind("Controls","Prone",Key.N,"Toggle voluntary crawling.");
         careKey = Config.Bind("Controls", "Treat", Key.J, "Stand still and hold to treat yourself.");
         otherKey = Config.Bind("Controls", "Help", Key.U, "Aim at a nearby teammate and hold.");
-        breatheKey = Config.Bind("Controls", "BreathKey", Key.Q, "Tap once per breath.");
+        breatheKey = Config.Bind("Controls", "BreathKey", Key.Q, "Tap to breathe. Hold for a deep breath under severe stress.");
         blinkKey = Config.Bind("Controls", "Blink", Key.V, "Blink early.");
         Storage = new Cases(Config.Bind("Medical", "AdditionalNames", "",
             "Additional exact display names, class names or id123 entries for a medkit, separated by semicolons. Use the same settings on the host.").Value);
@@ -120,7 +120,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             InstallLatePose();
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.28.2 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.28.3 loaded.");
         }
         catch (Exception ex)
         {
@@ -474,8 +474,10 @@ public sealed partial class Plugin : BaseUnityPlugin
         }
         bool breath = life.Tick(Time.deltaTime, !busy && KeyDown(keys, breatheKey.Value),
             !busy && KeyDown(keys, blinkKey.Value), p.isSprinting && Body.CanRun, submerged,
-            autoBreathe.Value || busy, airSeconds.Value/Body.BreathCost, Interval, Body.Legs + Body.Arms, Body.Bleeding);
-        if(breath) { effects.Inhale(p); field.Breathe(); }
+            autoBreathe.Value || busy, airSeconds.Value/Body.BreathCost, Interval, Body.Legs + Body.Arms, Body.Bleeding,
+            !busy && KeyDown(keys,breatheKey.Value,true));
+        if(life.GaspStarted) effects.Inhale(p,true);
+        if(breath) { effects.Inhale(p,life.Shallow); field.Breathe(); }
         if (before != Blackout.None && !life.Down)
         {
             if(!Body.Carried && !Body.Crawling && !p.inVehicleAnimation && !p.isClimbingLadder && !p.inSpecialInteractAnimation && !World.CanStand(p))
@@ -841,6 +843,6 @@ public sealed partial class Plugin : BaseUnityPlugin
         if(showHud && !grid.Open && !showPanel && Body.Treatment!=Care.None)
             panel.Procedure(Body,patientId==Training.Id?"Training":patientId==field?.Id?"Self":
                 World.Player(patientId)?.playerUsername??"Teammate");
-        if (Body.Life.EyesClosed) panel.Black(Body.Life.Lid);
+        panel.Black(Math.Max(Body.Life.Lid,Body.Life.Struggle),Body.Life.Struggle>0);
     }
 }

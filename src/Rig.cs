@@ -1591,7 +1591,9 @@ internal sealed partial class Rig
             bool prone=((p==owner?flags:link.Read(id))&Report.Prone)!=0;
             bool coil=(flags & Report.Spring)!=0;
             var lost=flags & (Report.Loss|Report.Head);
-            float lean=p==owner && !body.Terminal && !body.Life.Down?body.Life.HeadTilt:0;
+            var life=body.Life;
+            float lean=p==owner && !body.Terminal && !life.Down?
+                Mathf.Max(life.ShockFade,Mathf.Max(life.HeadTilt,Mathf.Max(life.Panic,life.Gasp))):0;
             if(p==owner && !body.Life.Down && !body.Terminal && body.Dizziness>0 && p.gameplayCamera!=null)
             {
                 var cameraTransform=p.gameplayCamera.transform;
@@ -1612,7 +1614,13 @@ internal sealed partial class Rig
                 var cam=p.gameplayCamera.transform;
                 Save(cam);
                 var before=cam.rotation;
-                cam.localRotation*=Quaternion.Euler(lean*lean*13f,0,lean*(16f+3f*Mathf.Sin(Time.time*1.6f)));
+                float t=Time.time,cold=life.ShockFade,panic=life.Panic;
+                float nod=cold*cold*(17+5*Mathf.Sin(t*1.7f)+Mathf.Max(0,cam.forward.y)*23);
+                float twitch=life.Gasp*Mathf.Sin(21*life.Gasp);
+                cam.localRotation*=Quaternion.Euler(nod+life.HeadTilt*9+panic*Mathf.Sin(t*39)*.42f+4*twitch,
+                    panic*Mathf.Sin(t*31)*.37f+2*twitch,cold*(14+3*Mathf.Sin(t*1.6f))+life.HeadTilt*4);
+                float height=Mathf.Max(0,cam.position.y-p.transform.position.y-.32f);
+                cam.position+=Vector3.down*(Mathf.Min(height,1.08f)*Mathf.SmoothStep(0,1,life.Collapse));
                 if(p.localVisor!=null && !p.localVisor.IsChildOf(cam) && !cam.IsChildOf(p.localVisor))
                 {
                     visor=p.localVisor;
@@ -1858,4 +1866,40 @@ internal sealed class LiveFont
     }
 
     internal void Close() { if (created != null) Object.Destroy(created); created = null; }
+}
+
+// Filter only the look action read by the local controller, leaving UI input untouched.
+[HarmonyLib.HarmonyPatch(typeof(PlayerControllerB),"PlayerLookInput")]
+internal static class WeightedLook
+{
+    static Vector2 velocity;
+    static int lastFrame;
+    static IEnumerable<HarmonyLib.CodeInstruction> Transpiler(IEnumerable<HarmonyLib.CodeInstruction> instructions)
+    {
+        foreach(var instruction in instructions)
+        {
+            yield return instruction;
+            if(instruction.operand is System.Reflection.MethodInfo method &&
+                method.Name=="ReadValue" && method.ReturnType==typeof(Vector2))
+            {
+                yield return new HarmonyLib.CodeInstruction(System.Reflection.Emit.OpCodes.Ldarg_0);
+                yield return new HarmonyLib.CodeInstruction(System.Reflection.Emit.OpCodes.Call,
+                    HarmonyLib.AccessTools.Method(typeof(WeightedLook),nameof(Filter)));
+            }
+        }
+    }
+
+    static Vector2 Filter(Vector2 delta,PlayerControllerB player)
+    {
+        var life=Plugin.StateFor(player)?.Life;
+        if(life==null) return delta;
+        float weight=life.Distress;
+        if(weight<=0 || Time.deltaTime<=0) { velocity=default; return delta; }
+        if(Time.frameCount-lastFrame>1) velocity=default;
+        lastFrame=Time.frameCount;
+        float dt=Time.deltaTime;
+        float lag=.015f+.16f*life.ShockFade+.065f*life.Panic;
+        velocity=Vector2.Lerp(velocity,delta/dt,1-Mathf.Exp(-dt/lag));
+        return Vector2.Lerp(delta,velocity*dt*.48f,weight);
+    }
 }

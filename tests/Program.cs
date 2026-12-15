@@ -548,6 +548,42 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
     meter.Update(.08f,float.NaN,true);
     Check(meter.EV==0,"invalid sample ignored");
 }
+{
+    var warning=new Vitals();
+    warning.Circulation(.48f,.01f,false);
+    Check(warning.Struggle>0 && warning.Collapse==0 && warning.Tunnel(1)>warning.Tunnel(0),"shock follows beat before buckling");
+    warning.Circulation(.46f,.01f,false);
+    Check(warning.Collapse>0 && warning.Panic==0,"shock collapse independent of air");
+    warning.Circulation(.46f,0,false);
+    Check(warning.Collapse==0 && warning.Struggle==0,"stopping blood loss releases controls");
+    warning.Reset();
+    bool Step(float dt,bool tap=false,bool hold=false)=>warning.Tick(dt,tap,false,false,false,false,18,()=>6,0,0,hold);
+    Step(18);
+    Step(.9f);
+    float narrow=warning.Tunnel(0);
+    Step(.11f);
+    Check(warning.GaspStarted && warning.Tunnel(0)>narrow,"missed breath tightens tunnel");
+    int snaps=0;
+    bool retreat=false;
+    for(int i=0;i<650;i++)
+    {
+        float before=warning.Struggle;
+        Step(.01f);
+        bool opening=warning.Struggle<before;
+        if(opening && !retreat) snaps++;
+        retreat=opening;
+    }
+    Check(snaps==3 && warning.Collapse>.99f && !warning.Down,"three eyelid retreats then collapse");
+    Check(Step(.02f,true,true) && warning.Shallow && warning.Air<.2f && warning.Collapse==0,"last shallow breath unlocks movement");
+    Check(Step(.54f,false,true) && warning.Air>.8f && !warning.Shallow,"held Q deepens the breath");
+    Check(!Step(1,false,true),"held Q cannot repeat");
+    Step(.01f,true);
+    Check(!Step(.02f,true) && warning.GaspStarted,"early tap causes wheeze");
+    warning.Reset();
+    Check(warning.Gasp==0 && warning.Relief==0 && warning.Distress==0,"reset clears warning cues");
+    var gasp=BreathSound.Make(4);
+    Check(gasp.Length<BreathSound.Rate/2 && Array.TrueForAll(gasp,x=>float.IsFinite(x) && Math.Abs(x)<.9f),"short gasp stays below clipping");
+}
 var life = new Vitals();
 bool Breathe(float dt, bool inhale=false, bool run=false, bool water=false, bool auto=false)
     => life.Tick(dt, inhale, false, run, water, auto, 18f, () => 6f, 0, 0);

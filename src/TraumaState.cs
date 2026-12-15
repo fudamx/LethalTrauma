@@ -130,7 +130,7 @@ internal sealed partial class TraumaState
     public bool Spring;
     public bool Terminal => this[Limb.Head] == Condition.Missing;
     public float HeadTime { get; private set; }
-    public bool Immobile => Life.Down || Carried || Terminal;
+    public bool Immobile => Life.Collapse>0 || Life.Down || Carried || Terminal;
     public bool Occupied => Carrying || HoldingPart;
     public int LostArms => Lost(Limb.LeftArm) + Lost(Limb.RightArm);
     public int LostLegs => Lost(Limb.LeftLeg) + Lost(Limb.RightLeg);
@@ -330,6 +330,11 @@ internal sealed partial class TraumaState
         }
         if(Details[Site.Abdomen]!=0 && running && CanRun) Pain=Math.Min(1,Pain+dt*.022f);
         if(Blood>.60f) fainted=false;
+        float drain=internalLoss?.003f:0;
+        // Project at rest. Buckling ends sprint, so sprint rate would toggle the lock.
+        if(Bleeding>0) drain+=Bleeding==1?.0035f:.0085f;
+        if(Bleeding==2) drain+=SeverRules.Drain(LostLegs+LostArms,cutAge);
+        Life.Circulation(Blood,drain,fainted || Blood<=.45f);
         if(Blood>.45f || fainted) return false;
         fainted=true;
         return true;

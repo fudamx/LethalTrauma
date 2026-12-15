@@ -12,6 +12,10 @@ internal sealed class Atmosphere
     Volume? volume;
     VolumeProfile? profile;
     ColorAdjustments? color;
+    Vignette? tunnel;
+    Bloom? bloom;
+    MotionBlur? blur;
+    float beat;
     RenderTexture? probe;
     readonly float[] samples=new float[48];
     bool pending;
@@ -25,7 +29,7 @@ internal sealed class Atmosphere
     float nextDiagnostic;
     internal string Performance=>frames.Summary;
     internal bool Diagnostic;
-    internal string Status="LT 0.28.2 | Waiting for player";
+    internal string Status="LT 0.28.3 | Waiting for player";
     Mesh? lower;
     SuitEdges? seams;
     readonly ThighCaps thighs=new();
@@ -156,19 +160,22 @@ internal sealed class Atmosphere
         float pressure=life.Surroundings(Time.deltaTime,safe?0:Mathf.InverseLerp(.25f,.025f,luminance),
             safe?0:threat,!safe && alone,body.FeltPain);
         life.Stress(Time.deltaTime,Mathf.Max(StartOfRound.Instance.fearLevel,pressure),bright,sprint,effort,injury);
-        float gain=BreathSound.BeatVolume(life.Pulse,Plugin.BeatGain);
+        float gain=Mathf.Max(BreathSound.BeatVolume(life.Pulse,Plugin.BeatGain),
+            (.26f*life.ShockFade+.44f*life.Panic)*Plugin.BeatGain);
+        beat=Mathf.Max(0,beat-Time.deltaTime*life.Pulse/16);
         if(heartbeat!=null && heartbeat.gameObject!=cam.gameObject)
         {
             heartbeat.Stop();
             Object.Destroy(heartbeat);
             heartbeat=null;
         }
-        if(life.Down || gain<=0)
+        if(life.Down || (gain<=0 && life.Distress<=0))
         {
             if(heartbeat!=null && heartbeat.isPlaying) heartbeat.Stop();
         }
         else if(Time.time>=nextBeat)
         {
+            beat=1;
             nextBeat=Time.time+60/life.Pulse;
             if(heartbeat==null)
             {
@@ -178,11 +185,13 @@ internal sealed class Atmosphere
                 heartbeat.dopplerLevel=0;
                 heartbeat.reverbZoneMix=0;
             }
-            heartbeat.PlayOneShot(Sound(-1),gain);
+            if(gain>0) heartbeat.PlayOneShot(Sound(-1),gain);
         }
         eyes.Update(life.EyesClosed && !life.Down?0:Time.deltaTime,luminance,!player.isUnderwater && !life.Down && !body.Terminal,Plugin.GlareScale);
         adapt=eyes.EV;
-        if(volume==null && (Mathf.Abs(adapt)>.001f || body.Sight>0))
+        float fade=life.Down?0:life.Distress;
+        float narrow=life.Down?0:life.Tunnel(beat);
+        if(volume==null && (Mathf.Abs(adapt)>.001f || body.Sight>0 || narrow>0 || fade>0))
         {
             var obj=new GameObject("LT outdoor adaptation");
             var hd=cam.GetComponent<HDAdditionalCameraData>();
@@ -196,6 +205,9 @@ internal sealed class Atmosphere
             profile=ScriptableObject.CreateInstance<VolumeProfile>();
             color=profile.Add<ColorAdjustments>(false);
             aberration=profile.Add<ChromaticAberration>(false);
+            tunnel=profile.Add<Vignette>(false);
+            bloom=profile.Add<Bloom>(false);
+            blur=profile.Add<MotionBlur>(false);
             volume.sharedProfile=profile;
         }
         if(volume!=null && color!=null)
@@ -204,13 +216,31 @@ internal sealed class Atmosphere
             color.postExposure.Override(adapt<0?-.42f:1.48f);
             float normal=Mathf.Clamp01(adapt/(adapt<0?-.42f:1.48f));
             float visual=life.Down?0:body.Sight;
-            volume.weight=Mathf.Max(normal,visual);
+            volume.weight=Mathf.Max(Mathf.Max(normal,visual),Mathf.Max(fade,narrow));
+            float weight=Mathf.Max(.001f,volume.weight);
+            float strength=fade/weight;
+            color.saturation.Override(-90*strength);
+            color.contrast.Override(-32*strength);
+            color.colorFilter.Override(Color.Lerp(Color.white,new Color(.68f,.83f,1),life.ShockFade/weight));
+            color.saturation.overrideState=color.contrast.overrideState=color.colorFilter.overrideState=fade>0;
+            if(tunnel!=null)
+            {
+                tunnel.active=narrow>0;
+                tunnel.intensity.Override(.94f*narrow/weight);
+                tunnel.smoothness.Override(.83f);
+            }
+            if(bloom!=null && blur!=null)
+            {
+                bloom.active=blur.active=fade>0 && Plugin.GlareScale>0;
+                bloom.intensity.Override(.42f*strength*Plugin.GlareScale);
+                blur.intensity.Override(.35f*strength*Plugin.GlareScale);
+            }
             if(aberration!=null)
             {
                 aberration.active=visual>0;
                 if(visual>0) aberration.intensity.Override(.52f*visual/volume.weight);
             }
-            if(visual>normal) color.postExposure.Override(adapt/visual);
+            if(volume.weight>normal) color.postExposure.Override(adapt/weight);
         }
     }
 
@@ -316,12 +346,12 @@ internal sealed class Atmosphere
     {
         var skin=p.thisPlayerModel;var cam=p.gameplayCamera;
         if(skin==null || skin.sharedMesh==null || cam==null)
-        {Status="LT 0.28.2 | No suit or camera";return;}
+        {Status="LT 0.28.3 | No suit or camera";return;}
         if(!p.IsOwner || Native.Third || b.Carried || b.Terminal || b.Life.Down ||
            p.isPlayerDead || p.inVehicleAnimation || p.isClimbingLadder)
-        {Status="LT 0.28.2 | Legs hidden by player state";return;}
+        {Status="LT 0.28.3 | Legs hidden by player state";return;}
         if(!b.Crawling && Vector3.Dot(cam.transform.forward,Vector3.down)<.12f)
-        {Status="LT 0.28.2 | Look down";return;}
+        {Status="LT 0.28.3 | Look down";return;}
         if(lower==null){lower=new Mesh();lower.MarkDynamic();}
         if(indices!=null && lower.subMeshCount>indices.Length) lower.subMeshCount=indices.Length;
         skin.GetSharedMaterials(materials);
@@ -422,7 +452,7 @@ internal sealed class Atmosphere
         for(int i=0;i<indices.Length;i++) lower!.SetTriangles(indices[i],i,false);
         int layer=0;
         while(layer<32 && (cam.cullingMask&(1<<layer))==0) layer++;
-        if(layer==32){Status="LT 0.28.2 | Empty camera mask";return;}
+        if(layer==32){Status="LT 0.28.3 | Empty camera mask";return;}
         var matrix=skin.transform.localToWorldMatrix;
         int draws=0;
         if(b.Crawling)
@@ -521,7 +551,7 @@ internal sealed class Atmosphere
                     total++;
                     if(v.z>cam.nearClipPlane && v.z<cam.farClipPlane && v.x>=0 && v.x<=1 && v.y>=0 && v.y<=1) inside++;
                 }
-            Status=$"LT 0.28.2 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
+            Status=$"LT 0.28.3 | {skin.name} | {triangles} tris | draws {draws} | in view {inside}/{total} | layer {layer}";
         }
     }
 
@@ -549,6 +579,9 @@ internal sealed class Atmosphere
         if(volume!=null) Object.Destroy(volume.gameObject);
         if(aberration!=null) Object.Destroy(aberration);
         aberration=null;
+        if(tunnel!=null) Object.Destroy(tunnel);
+        if(bloom!=null) Object.Destroy(bloom);
+        if(blur!=null) Object.Destroy(blur);
         if(color!=null) Object.Destroy(color);
         if(profile!=null) Object.Destroy(profile);
         if(probe!=null) Object.Destroy(probe);

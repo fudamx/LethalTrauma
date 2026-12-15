@@ -66,7 +66,7 @@ internal static class BreathSound
     internal static float[] Make(int variant)
     {
         var random=new Random(2347+variant*173);
-        double length=.78+.055*variant;
+        double length=variant==4?.31:.78+.055*variant;
         var data=new float[(int)(Rate*length)];
         double[] a=new double[3],b=new double[3],x=new double[3],y=new double[3];
         double[] hz={325,870,1750},width={160,360,660};
@@ -92,6 +92,7 @@ internal static class BreathSound
             // Short internal reflection and a low regulator resonance.
             double reflected=i>=144?data[i-144]*.24:0;
             double sample=(x[0]*.86+x[1]*(.52-.26*t)+x[2]*.08+reflected)*env;
+            if(variant==4) sample=sample*(.55+.4*Math.Sin(t*27))+.22*env*Math.Sin(1150*t-230*t*t);
             peak=Math.Max(peak,Math.Abs(sample));
             data[i]=(float)sample;
         }
