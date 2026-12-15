@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.28.3")]
+[BepInPlugin(Id, "Lethal Trauma", "0.28.4")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -120,7 +120,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             InstallLatePose();
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.28.3 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.28.4 loaded.");
         }
         catch (Exception ex)
         {
@@ -813,7 +813,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             atmosphere.After(owner,Body,field);
             UpdateStains(owner,field);
             if(owner!=null && showHud && !Body.Terminal && !Body.Life.Down && !showPanel && !grid.Open)
-                Visor.DrawBlood(owner,Body);
+                Visor.DrawGlass(owner,Body);
             if(owner!=null && showHud && !Body.Terminal && !Body.Life.Down)
                 Visor.Show(Body, Time.time<noticeUntil ? message : prompt, breatheKey.Value.ToString(),blinkKey.Value.ToString());
         }

@@ -539,6 +539,22 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
     helmet.Pulse=180;
     helmet.Tick(3,false,false,true,false,false,18,()=>6,0,0);
     Check(helmet.Fog>.5f && helmet.AirGauge.Length==10,"effort fogs visor and gauge responds");
+    float peak=TraceRules.Condensation(.5f,.12f,1);
+    Check(peak<=.35f && peak>=.15f && peak-TraceRules.Condensation(.5f,.12f,0)<.01f,"condensation has low opacity and fine grain");
+    bool smooth=true;
+    for(int i=1;i<=560;i++)
+    {
+        float a=TraceRules.Condensation(.5f,.12f+i*.001f,1);
+        smooth &= a>=0 && a<=peak && peak-a<.003f;
+        peak=a;
+    }
+    Check(smooth && peak<.00001f,"condensation fades smoothly to clear glass");
+    helmet.WipeGlass();
+    Check(helmet.Fog==0 && helmet.Scuffs>.5f,"wiping clears moisture but leaves scratches");
+    helmet.Tick(1.9f,false,false,true,false,false,18,()=>6,0,0);
+    Check(helmet.Fog==0,"wiped glass stays dry briefly during exertion");
+    helmet.Tick(1,false,false,true,false,false,18,()=>6,0,0);
+    Check(helmet.Fog>0,"breathing fogs the glass again");
     helmet.Pulse=72;
     helmet.Tick(10,false,false,false,false,true,18,()=>6,0,0);
     Check(helmet.Fog<.05f,"rest clears mist");

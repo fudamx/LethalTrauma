@@ -4,6 +4,14 @@ namespace LethalTrauma;
 internal enum Print { Drop, Pool, Palm, Boot, Tear }
 internal static class TraceRules
 {
+    // Elliptical breath plume, strongest below the line of sight.
+    internal static float Condensation(float u,float v,float grain)
+    {
+        float x=(u-.5f)/.58f,y=(v-.12f)/.56f;
+        float t=Math.Clamp(1-x*x-y*y,0,1);
+        return t*t*(3-2*t)*(.31f+.008f*(grain-.5f));
+    }
+
     internal static int NextDepth(int occupied)
     {
         if((occupied&65535)==65535) return -1;

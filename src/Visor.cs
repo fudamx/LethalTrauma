@@ -69,58 +69,49 @@ internal static partial class Visor
                     rng.Next(2,10),k%5==0?2:0,0);
             }
         }
-        // The opacity gradient gives each droplet a shallow normal profile.
-        relief=new Texture2D(w,h,TextureFormat.RGBA32,false,true){wrapMode=TextureWrapMode.Clamp};
-        var normals=new Color32[pixels.Length];
-        for(int k=0;k<pixels.Length;k++)
-        {
-            if(pixels[k].a==0 || k<w || k>=pixels.Length-w || k%w==0 || k%w==w-1)
-            {
-                normals[k]=new Color32(128,128,255,255);
-                continue;
-            }
-            float dx=(pixels[k-1].a-pixels[k+1].a)/255f;
-            float dy=(pixels[k-w].a-pixels[k+w].a)/255f;
-            var normal=new Vector3(dx,dy,1).normalized;
-            normals[k]=new Color(.5f+.5f*normal.x,.5f+.5f*normal.y,.5f+.5f*normal.z,1);
-        }
-        relief.SetPixels32(normals);relief.Apply(false,true);
         tex.SetPixels32(pixels);tex.Apply(false,true);return tex;
     }
     static Transform? wrist;
     static SkinnedMeshRenderer? armMesh;
     static int side=-1;
-    static Texture2D Overlay(bool damage)
+    static Texture2D Condensation()
+    {
+        const int w=1024,h=576;
+        var tex=new Texture2D(w,h,TextureFormat.RGBA32,true)
+        {
+            wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Trilinear
+        };
+        var pixels=new Color32[w*h];
+        var random=new System.Random(417);
+        for(int y=0;y<h;y++) for(int x=0;x<w;x++)
+        {
+            float a=TraceRules.Condensation((x+.5f)/w,(y+.5f)/h,(float)random.NextDouble());
+            pixels[y*w+x]=new Color32(192,211,214,(byte)Mathf.RoundToInt(255*a));
+        }
+        tex.SetPixels32(pixels);
+        tex.Apply(true,true);
+        return tex;
+    }
+
+    static Texture2D Scratches()
     {
         const int w=640,h=360;
         var tex=new Texture2D(w,h,TextureFormat.RGBA32,false);
         var pixels=new Color32[w*h];
-        if(!damage)
+        var rng=new System.Random(417);
+        for(int i=0;i<26;i++)
         {
-            for(int y=0;y<h;y++) for(int x=0;x<w;x++)
+            int x=rng.Next(0,90),y=rng.Next(12,h-12),sign=i%2==0?1:-1;
+            if(sign<0) x=w-1-x;
+            float slope=(float)rng.NextDouble()*1.8f-.9f;
+            int length=rng.Next(13,87);
+            for(int j=0;j<length;j++,x+=sign)
             {
-                float a=x*2f/w-1,b=y*2f/h-1;
-                float edge=Mathf.SmoothStep(0,1,Mathf.Clamp01((a*a+b*b-.39f)*1.12f));
-                pixels[y*w+x]=new Color32(192,211,214,(byte)(edge*(52+57*Mathf.PerlinNoise(x*.043f,y*.043f))));
-            }
-        }
-        else
-        {
-            var rng=new System.Random(417);
-            for(int i=0;i<26;i++)
-            {
-                int x=rng.Next(0,90),y=rng.Next(12,h-12),sign=i%2==0?1:-1;
-                if(sign<0) x=w-1-x;
-                float slope=(float)rng.NextDouble()*1.8f-.9f;
-                int length=rng.Next(13,87);
-                for(int j=0;j<length;j++,x+=sign)
-                {
-                    if(j%15==0) slope+=(float)rng.NextDouble()-.5f;
-                    y+=Mathf.RoundToInt((j+1)*slope)-Mathf.RoundToInt(j*slope);
-                    if(y<1 || y>=h-1) break;
-                    pixels[y*w+x]=new Color32(225,217,192,(byte)(195*(1f-(float)j/length)));
-                    pixels[(y-1)*w+x]=new Color32(24,18,16,63);
-                }
+                if(j%15==0) slope+=(float)rng.NextDouble()-.5f;
+                y+=Mathf.RoundToInt((j+1)*slope)-Mathf.RoundToInt(j*slope);
+                if(y<1 || y>=h-1) break;
+                pixels[y*w+x]=new Color32(225,217,192,(byte)(195*(1f-(float)j/length)));
+                pixels[(y-1)*w+x]=new Color32(24,18,16,63);
             }
         }
         tex.SetPixels32(pixels);tex.Apply(false,true);return tex;
@@ -129,9 +120,8 @@ internal static partial class Visor
     // eye pose in that frame and submit a curved surface for this camera only.
     static Transform? glassAnchor;
     static Mesh? film;
-    static Material? liquid;
+    static Material? liquid,condensation;
     static readonly Color bloodTint=new Color32(61,4,6,255);
-    static Texture2D? relief;
     const int Columns=32,Rows=18;
     static readonly Vector3[] positions=new Vector3[(Columns+1)*(Rows+1)];
     static readonly Vector2[] coords=new Vector2[positions.Length];
@@ -175,51 +165,76 @@ internal static partial class Visor
         film.bounds=new Bounds(Vector3.zero,Vector3.one*10f);
     }
 
-    static void PrepareGlass()
+    // A shared transparent surface with no light probes, reflection or decal response.
+    static Material Layer(Shader shader,Texture2D map,int order,string name)
     {
-        var shader=Shader.Find("HDRP/Lit");
-        if(shader==null || !shader.isSupported) return;
-        spatter=Spatter();
-        liquid=new Material(shader){name="LT visor droplets",renderQueue=3050};
-        liquid.SetFloat("_SurfaceType",1);
-        liquid.SetFloat("_BlendMode",0);
-        liquid.SetFloat("_TransparentSortPriority",50);
-        liquid.SetFloat("_TransparentZWrite",0);
-        liquid.SetFloat("_EnableFogOnTransparent",0);
-        // A new HDRP/Lit material defaults to no refraction. Keep specular
-        // lighting subject to alpha so clear texels cannot reflect ship lights.
-        liquid.SetFloat("_EnableBlendModePreserveSpecularLighting",0);
-        liquid.SetFloat("_ReceivesSSRTransparent",0);
-        liquid.SetFloat("_AlphaCutoffEnable",1);
-        liquid.SetFloat("_AlphaCutoff",.001f);
-        liquid.SetFloat("_Smoothness",.45f);
-        liquid.SetFloat("_Metallic",0);
-        liquid.SetFloat("_NormalScale",.35f);
-        liquid.SetColor("_BaseColor",bloodTint);
-        liquid.SetTexture("_BaseColorMap",spatter);
-        liquid.SetTexture("_NormalMap",relief);
-        UnityEngine.Rendering.HighDefinition.HDMaterial.ValidateMaterial(liquid);
-        // HDRP validation can reset the blend factors to premultiplied alpha.
-        liquid.SetInt("_SrcBlend",(int)UnityEngine.Rendering.BlendMode.SrcAlpha);
-        liquid.SetInt("_DstBlend",(int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-        liquid.SetInt("_ZWrite",0);
-        liquid.SetShaderPassEnabled("TransparentDepthPrepass",false);
-        liquid.SetShaderPassEnabled("TransparentDepthPostpass",false);
+        var m=new Material(shader){name=name};
+        void Set(string key,float value)
+        {
+            if(m.HasProperty(key)) m.SetFloat(key,value);
+        }
+        Set("_SurfaceType",1);
+        Set("_BlendMode",0);
+        Set("_TransparentSortPriority",order);
+        Set("_TransparentZWrite",0);
+        Set("_EnableFogOnTransparent",0);
+        Set("_EnableBlendModePreserveSpecularLighting",0);
+        Set("_ReceivesSSRTransparent",0);
+        Set("_SupportDecals",0);
+        Set("_AlphaCutoffEnable",0);
+        Set("_AlphaCutoff",0);
+        Set("_Smoothness",.30f);
+        Set("_Metallic",0);
+        if(m.HasProperty("_SpecularColor"))
+        {
+            // HDRP/Lit fallback when the player build stripped Unlit.
+            Set("_MaterialID",4); // SpecularColor
+            m.SetColor("_SpecularColor",Color.black);
+        }
+        m.SetTexture(m.HasProperty("_UnlitColorMap")?"_UnlitColorMap":"_BaseColorMap",map);
+        UnityEngine.Rendering.HighDefinition.HDMaterial.ValidateMaterial(m);
+        // HDRP validation rewrites blend factors. Both forward passes default to Add.
+        m.renderQueue=3000+order;
+        Set("_SrcBlend",(int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+        Set("_DstBlend",(int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        Set("_AlphaSrcBlend",(int)UnityEngine.Rendering.BlendMode.One);
+        Set("_AlphaDstBlend",(int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        Set("_BlendOp",(int)UnityEngine.Rendering.BlendOp.Add);
+        Set("_ZWrite",0);
+        m.SetShaderPassEnabled("TransparentDepthPrepass",false);
+        m.SetShaderPassEnabled("TransparentDepthPostpass",false);
+        return m;
     }
 
-    internal static void DrawBlood(PlayerControllerB p,TraumaState body)
+    internal static void DrawGlass(PlayerControllerB p,TraumaState body)
     {
         var trail=Plugin.Instance?.trails;
         var cam=p.gameplayCamera;
         var visor=p.localVisor;
         if(!p.IsOwner || p.isPlayerDead || Native.Third || cam==null || visor==null ||
-            trail==null || trail.glass*trail.scale<=.01f || trail.wiping>=1) return;
-        if(liquid==null) PrepareGlass();
-        if(liquid==null) return;
+            trail==null || trail.wiping>=1) return;
+        float blood=Mathf.Clamp01(trail.glass*trail.scale),fog=body.Life.Fog;
+        if(blood<=.01f && fog<=.015f) return;
+        if((blood>.01f && liquid==null) || (fog>.015f && condensation==null))
+        {
+            var shader=Shader.Find("HDRP/Unlit");
+            if(shader==null || !shader.isSupported) shader=Shader.Find("HDRP/Lit");
+            if(shader==null || !shader.isSupported) return;
+            if(fog>.015f && condensation==null)
+            {
+                mist=Condensation();
+                condensation=Layer(shader,mist,49,"LT visor condensation");
+            }
+            if(blood>.01f && liquid==null)
+            {
+                spatter=Spatter();
+                liquid=Layer(shader,spatter,50,"LT visor droplets");
+            }
+        }
         if(glassAnchor==null || glassAnchor.parent!=visor)
         {
             if(glassAnchor!=null) Object.Destroy(glassAnchor.gameObject);
-            glassAnchor=new GameObject("LT visor blood").transform;
+            glassAnchor=new GameObject("LT inner visor anchor").transform;
             glassAnchor.SetParent(visor,false);
             glassAnchor.SetPositionAndRotation(cam.transform.position,cam.transform.rotation);
         }
@@ -242,8 +257,14 @@ internal static partial class Visor
         int layer=0;
         while(layer<32 && (cam.cullingMask&(1<<layer))==0) layer++;
         if(layer>=32) return;
-        liquid.SetFloat("_AlphaRemapMax",Mathf.Clamp01(trail.glass*trail.scale));
-        Graphics.DrawMesh(film,matrix,liquid,layer,cam,0,null,UnityEngine.Rendering.ShadowCastingMode.Off,false);
+        void Draw(Material material,Color tint,float opacity)
+        {
+            tint.a=opacity;
+            material.SetColor(material.HasProperty("_UnlitColor")?"_UnlitColor":"_BaseColor",tint);
+            Graphics.DrawMesh(film,matrix,material,layer,cam,0,null,UnityEngine.Rendering.ShadowCastingMode.Off,false);
+        }
+        if(condensation!=null && fog>.015f) Draw(condensation,Color.white,fog);
+        if(liquid!=null && blood>.01f) Draw(liquid,bloodTint,blood);
     }
 
     internal static void Glass(TraumaState b)
@@ -252,15 +273,9 @@ internal static partial class Visor
         var rect=new Rect(0,0,Screen.width,Screen.height);
         try
         {
-            if(b.Life.Fog>.015f)
-            {
-                if(mist==null) mist=Overlay(false);
-                GUI.color=new Color(1,1,1,b.Life.Fog);
-                GUI.DrawTexture(rect,mist);
-            }
             if(b.Life.Scuffs>0)
             {
-                if(scratches==null) scratches=Overlay(true);
+                if(scratches==null) scratches=Scratches();
                 GUI.color=new Color(1,1,1,b.Life.Scuffs);
                 GUI.DrawTexture(rect,scratches);
             }
@@ -320,7 +335,7 @@ internal static partial class Visor
         if(glassAnchor!=null) Object.Destroy(glassAnchor.gameObject);
         if(film!=null) Object.Destroy(film);
         if(liquid!=null) Object.Destroy(liquid);
-        if(relief!=null) Object.Destroy(relief);
+        if(condensation!=null) Object.Destroy(condensation);
         if(spatter!=null) Object.Destroy(spatter);
         if(mist!=null) Object.Destroy(mist);
         if(scratches!=null) Object.Destroy(scratches);

@@ -501,10 +501,15 @@ internal sealed partial class Trails
             Track(p,w,state,link,p.isUnderwater,rain && outside,self);
             if(self)
             {
-                if(wipe && glass>0)
+                if(wipe && (glass>0 || body.Life.Fog>.015f || wiping>0))
                 {
                     wiping=Mathf.Min(1,wiping+Time.deltaTime*1.35f);
-                    if(wiping>=1){glass=wiping=0;w.gloves[p.isHoldingObject || body.Lost(Limb.RightArm)!=0?0:1]=1;}
+                    if(wiping>=1)
+                    {
+                        if(glass>0) w.gloves[p.isHoldingObject || body.Lost(Limb.RightArm)!=0?0:1]=1;
+                        glass=wiping=0;
+                        body.Life.WipeGlass();
+                    }
                 }
                 else wiping=0;
             }
