@@ -5,3 +5,14 @@
 panel.svg
 
 /artifacts/
+*.dll
+*.pdb
+*.exe
+*.log
+*.cfg
+/Lethal Company/
+/Lethal Company_Data/
+/BepInEx/
+/MonoBleedingEdge/
+/ExportedProject/
+/.tools/

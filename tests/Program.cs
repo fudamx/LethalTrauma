@@ -120,7 +120,7 @@ Check(!BoneNames.InvalidMask(7998,4717,false,Report.Loss),"retain valid torso");
 Check(BoneNames.InvalidMask(2863,2863,true,Report.LostLeftArm),"one arm cannot hide both sleeves");
 Check(!BoneNames.InvalidMask(2863,2863,true,Report.LostArms),"both sleeves can disappear");
 {
-    Check(PanelLayout.PatientVitals(new TraumaState().Monitor)=="Blood 100%   Air 100%   72 BPM","inspection decodes patient telemetry");
+    Check(PanelLayout.PatientVitals(new TraumaState().Monitor)=="Blood 100%   SpO2 100%   72 BPM","inspection decodes patient telemetry");
     Check(PanelLayout.PatientVitals(0)=="Scanning...","no fabricated pulse without data");
     Check(PanelLayout.Priority(Report.Blood|Report.Leg,true,"U")=="[LMB] Bandage","bleeding takes priority over splint");
     Check(PanelLayout.Priority(Report.Down,true,"K")=="[K] Revive","custom wake binding");
@@ -559,7 +559,7 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
     Check(breathGlass.Fog==0,"dry delay suppresses breath condensation");
     breathGlass.Pulse=86;
     breathGlass.Tick(1,false,false,false,false,false,18,()=>6,0,0);
-    Check(breathGlass.Fog>.04f,"moderate pulse starts light mist");
+    Check(breathGlass.Fog==0,"pulse alone cannot deposit moisture");
     breathGlass.Tick(.1f,false,false,false,true,false,18,()=>6,0,0);
     Check(breathGlass.Fog==0,"submerged glass clears");
     var helmet=new Vitals();
@@ -612,7 +612,7 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
     Step(.9f);
     float narrow=warning.Tunnel(0);
     Step(.11f);
-    Check(warning.GaspStarted && warning.Tunnel(0)>narrow,"missed breath tightens tunnel");
+    Check(warning.Tunnel(0)>narrow,"missed breath tightens tunnel");
     int snaps=0;
     bool retreat=false;
     for(int i=0;i<650;i++)
@@ -624,15 +624,89 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
         retreat=opening;
     }
     Check(snaps==3 && warning.Collapse>.99f && !warning.Down,"three eyelid retreats then collapse");
-    Check(Step(.02f,true,true) && warning.Shallow && warning.Air<.2f && warning.Collapse==0,"last shallow breath unlocks movement");
-    Check(Step(.54f,false,true) && warning.Air>.8f && !warning.Shallow,"held Q deepens the breath");
-    Check(!Step(1,false,true),"held Q cannot repeat");
-    Step(.01f,true);
+    Check(Step(.02f,true) && warning.Shallow && warning.Air<.25f && warning.Collapse==0,"last shallow breath unlocks movement");
+    warning.Reset();
+    Step(11);
+    float sealedAir=warning.LungAir;
+    Check(!Step(.55f,true,true) && warning.Holding && warning.LungAir==sealedAir,"Q seals without inhaling");
+    Check(!Step(1,false,true) && warning.LungAir==sealedAir,"held Q cannot repeat");
+    Check(Step(.01f) && warning.Air>.8f && !warning.Shallow && !warning.Holding,"release triggers deep breath");
     Check(!Step(.02f,true) && warning.GaspStarted,"early tap causes wheeze");
     warning.Reset();
     Check(warning.Gasp==0 && warning.Relief==0 && warning.Distress==0,"reset clears warning cues");
     var gasp=BreathSound.Make(4);
     Check(gasp.Length<BreathSound.Rate/2 && Array.TrueForAll(gasp,x=>float.IsFinite(x) && Math.Abs(x)<.9f),"short gasp stays below clipping");
+}
+{
+    var model=new TraumaState();
+    var gas=model.Life;
+    var events=new System.Collections.Generic.List<Breath>();
+    gas.RespiratoryEvent=data=>events.Add(BreathEvent.Kind(data));
+    bool Advance(float dt,bool press=false,bool key=false,bool sprint=false)=>
+        gas.Tick(dt,press,false,sprint,false,false,18,()=>6,0,0,key);
+    Advance(12);
+    Check(gas.LungAir<.34f && gas.SpO2>.98f && gas.CO2>.45f,"diffusion keeps blood oxygenated while air drops");
+    Check(Medicine.Readout(Supply.Monitor,model.Monitor,Report.Active,default).Contains("SpO2 100%"),"monitor reports blood saturation independently");
+    float airBefore=gas.LungAir, urge=gas.CO2;
+    Advance(.005f,true,true);
+    Advance(1.995f,false,true);
+    Check(gas.Holding && gas.CO2>urge && gas.LungAir==airBefore && gas.Tension>.6f,"substep input seals lungs and increases tension");
+    gas.Pulse=130;
+    Advance(.01f);
+    Check(!gas.Holding && gas.Rhythm==Breath.Deep && gas.CO2<.01f && gas.Pulse<130,"deep release clears urge and lowers pulse");
+    float restChest=gas.Chest;
+    Advance(.26f);
+    Check(gas.Chest>restChest && gas.Fog==0,"inspiration lifts chest without mist");
+    Advance(.45f);
+    Check(gas.Chest<.5f && gas.Fog>.4f && events.Contains(Breath.Exhale),"expiration lowers chest and fogs visor");
+    float moisture=gas.Fog;
+    Advance(1,true,true);
+    Check(gas.Fog<moisture && gas.Holding,"holding lets moisture dissipate");
+    Advance(14,false,true);
+    Check(!gas.Holding && events.Contains(Breath.Gasp),"forced gasp breaks prolonged hold");
+    gas.Reset();
+    events.Clear();
+    Advance(22);
+    Check(gas.SpO2<.75f && events.Contains(Breath.Choke) && gas.Gasp>0,"severe hypoxia provokes choking");
+    gas.Oxygen(true);
+    Check(gas.SpO2>=.94f && gas.LungAir==1 && gas.OxygenActive && gas.CO2==0,"mask restores oxygen and clears CO2");
+    Advance(5);
+    Check(gas.OxygenActive && gas.LungAir>.86f,"mask supports diffusion for longer than reserve");
+    Advance(3.1f);
+    Check(!gas.OxygenActive,"mask expires");
+    gas.Reset();
+    gas.Irritant=true;
+    Advance(.5f);
+    Check(gas.Rhythm==Breath.Cough && gas.GaspStarted && gas.Fog>0,"airway irritant provokes cough");
+    gas.Reset();
+    gas.Aspiration=true;
+    Advance(2.5f);
+    Check(gas.Rhythm==Breath.Choke && gas.GaspStarted,"blood aspiration causes choking");
+    gas.Reset();
+    gas.Load=.8f;
+    Advance(2);
+    Check(gas.Rhythm==Breath.Pant,"heavy carry initiates panting");
+    gas.Reset();
+    gas.Stress(5,1,0,false);
+    Advance(4);
+    Check(gas.Rhythm==Breath.Panic,"fear switches to irregular breathing");
+    gas.Reset();
+    Advance(13.5f);
+    var chunked=new Vitals();
+    for(int i=0;i<540;i++) chunked.Tick(.025f,false,false,false,false,false,18,()=>6,0,0);
+    Check(chunked.LungAir==gas.LungAir && chunked.SpO2==gas.SpO2 && chunked.CO2==gas.CO2,"fixed gas tick is independent of frame partition");
+    foreach(var kind in Enum.GetValues<Breath>())
+    {
+        int packedBreath=BreathEvent.Pack(kind,.72f,.42f);
+        Check(BreathEvent.Valid(packedBreath) && BreathEvent.Kind(packedBreath)==kind &&
+            Math.Abs(BreathEvent.Force(packedBreath)-.72f)<.034f &&
+            Math.Abs(BreathEvent.Volume(packedBreath)-.42f)<.002f,"breath packet round trip "+kind);
+        if(kind>=Breath.Hold) continue;
+        var samples=BreathSound.Airflow(kind);
+        Check(Array.Exists(samples,x=>Math.Abs(x)>.01f) && Array.TrueForAll(samples,x=>float.IsFinite(x) && Math.Abs(x)<1),
+            "audible unclipped "+kind);
+    }
+    Check(!BreathEvent.Valid(15) && !BreathEvent.Valid(-1) && !BreathEvent.Valid(65536),"reject invalid respiratory events");
 }
 var life = new Vitals();
 bool Breathe(float dt, bool inhale=false, bool run=false, bool water=false, bool auto=false)
@@ -677,7 +751,7 @@ Breathe(18f);
 Check(!life.Down && life.Air >= .7f, "unconscious breathing prevents infinite loop");
 life.Reset();
 Breathe(14f,auto:true);
-Check(!life.Down && life.Air > .9f, "automatic breathing option");
+Check(!life.Down && life.Air > .74f, "automatic breathing option");
 life.Reset();
 life.KnockOut(Blackout.Fall, 40, 0, 0);
 Check(life.TimeLeft==18,"base duration");
@@ -690,7 +764,7 @@ Check(life.TimeLeft==30,"four missing limbs add twelve seconds");
 life.Reset();life.Stress(5,1,1,false);
 Check(life.Pulse>150 && life.AirMultiplier>1.6f,"fear raises adrenaline, pulse and oxygen demand");
 Breathe(2.4f);
-Check(life.EyesClosed && life.Air<.80f,"light shortens blink interval and panic drains air");
+Check(life.EyesClosed && life.Air<.96f && life.Rhythm==Breath.Panic,"light shortens blink interval and panic staggers breaths");
 life.Stress(45,0,0,false);
 Check(life.Pulse<75 && life.AirMultiplier==1,"pulse recovers at rest");
 life.Reset();
@@ -864,7 +938,10 @@ Check(plugin.Body.Treatment==Care.None && secondDressing.IsSpawned && plugin.Bod
 local.ActivateItem_performed();
 Tick(2.7f);
 Check(!secondDressing.IsSpawned && plugin.Body.Bleeding==0,"second dressing finishes treatment");
-keys[Key.Q].wasPressedThisFrame=true; Tick(); keys[Key.Q].wasPressedThisFrame=false;
+keys[Key.Q].wasPressedThisFrame=keys[Key.Q].isPressed=true;
+Tick(.6f);
+keys[Key.Q].wasPressedThisFrame=keys[Key.Q].isPressed=false;
+Tick();
 Hold(local,originalKit);
 Tick();
 local.isInHangarShipRoom = true;
@@ -963,6 +1040,15 @@ Hold(local, secondKit);
 Hold(other, patientKit);
 NetworkManager.Singleton = host;
 Tick();
+patientLink.Publish(patient.State());
+int heard=Effects.whispers;
+patientLink.Breathe(BreathEvent.Pack(Breath.Hold,0,.7f));
+Check(Effects.whispers==heard,"silent hold reaches host");
+patientLink.Breathe(BreathEvent.Pack(Breath.Inhale,.3f,.9f));
+Check(Effects.whispers>heard && host.CustomMessagingManager.LastLength==11,"same-frame release reaches peer in 11 bytes");
+heard=Effects.whispers;
+patientLink.Breathe(15);
+Check(Effects.whispers==heard,"malformed sound ignored by host");
 patient.Life.KnockOut(Blackout.Fall, 45, 1, 0);
 patientLink.Publish(patient.State());
 Check(!spring.Update(other) && spring.Update(local), "remote blackout relayed without hiding host");

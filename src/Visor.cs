@@ -312,7 +312,7 @@ internal static partial class Visor
         float h=((RectTransform)root).rect.height;
         rect.sizeDelta=new Vector2(.19f*h,.06f*h);
         readout.fontSize=h*.015f;readout.color=new Color32(237,172,78,225);
-        readout.text=$"{b.Life.Air:P0} O2";readout.enabled=true;
+        readout.text=$"SpO2 {b.Life.SpO2:P0}";readout.enabled=true;
     }
     static GameObject? proxy;
     static SkinnedMeshRenderer? suit;
@@ -389,7 +389,7 @@ internal static partial class Visor
         line.color=b.Life.Air<.25f || b.Bleeding>0 ? new Color32(255,73,30,222):new Color32(255,132,48,192);
         var hint=b.Treatment!=Care.None ? "" :
             message!="" ? message : (b.Regional&Report.Internal)!=0?"Internal bleeding":b.Bleeding>0 ? "Bleeding" : "";
-        line.text=$"Air {b.Life.AirGauge} [{inhale}]    Blink {b.Life.EyeCue} [{blink}]\n{b.Life.PulseText}\n{hint}";
+        line.text=$"{(b.Life.Holding?"HOLD":"Air")} {b.Life.AirGauge} [{inhale}]    Blink {b.Life.EyeCue} [{blink}]\n{b.Life.PulseText}\n{hint}";
         Visible=true;
     }
     internal static void Body(PlayerControllerB p)

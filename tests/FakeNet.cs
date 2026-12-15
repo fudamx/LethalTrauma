@@ -59,12 +59,14 @@ namespace Unity.Netcode
     public sealed class CustomMessagingManager
     {
         private readonly ulong id;
+        internal int LastLength;
         public CustomMessagingManager(ulong id) => this.id = id;
         private readonly Dictionary<string, Action<ulong,FastBufferReader>> routes = new();
         public void RegisterNamedMessageHandler(string key, Action<ulong,FastBufferReader> handler) => routes.Add(key, handler);
         public void UnregisterNamedMessageHandler(string key) => routes.Remove(key);
         public void SendNamedMessage(string route, ulong receiver, FastBufferWriter buffer, NetworkDelivery delivery)
         {
+            LastLength=(int)buffer.stream.Length;
             if (NetworkManager.clients[receiver].CustomMessagingManager.routes.TryGetValue(route, out var receive))
                 receive(id, new FastBufferReader(buffer.stream.ToArray()));
         }

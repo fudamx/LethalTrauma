@@ -24,7 +24,8 @@ internal sealed partial class FieldSession
         internal int Reading;
         internal Report Awaiting;
         internal float Deadline;
-        internal float Started, nextBreath, Seen;
+        internal float Started, breathWindow, Seen;
+        internal int breaths;
         internal float nextStain;
         internal ulong queued;
         internal bool dirty;
@@ -198,9 +199,9 @@ internal sealed partial class FieldSession
         Announce(new Packet{Op=Op.Stain,Actor=actor,Peer=member.queued});
     }
 
-    internal void Breathe()
+    internal void Breathe(int data)
     {
-        var msg=new Packet {Op=Op.Inhale};
+        var msg=new Packet {Op=Op.Inhale,Data=data};
         if(wire.Server) Host(Id,msg);
         else wire.ToHost(msg);
     }
@@ -244,11 +245,12 @@ internal sealed partial class FieldSession
         }
         if(p.Op==Op.Inhale)
         {
-            if(player!=null && members.TryGetValue(sender,out var m) && Time.time>=m.nextBreath &&
+            if(BreathEvent.Valid(p.Data) && player!=null && members.TryGetValue(sender,out var m) &&
                 (m.State&(Report.Active|Report.Down|Report.Head))==Report.Active)
             {
-                m.nextBreath=Time.time+.72f;
-                Announce(new Packet{Op=Op.Inhale,Actor=sender});
+                if(Time.time>=m.breathWindow) { m.breathWindow=Time.time+1; m.breaths=0; }
+                if(++m.breaths>12) return;
+                Announce(new Packet{Op=Op.Inhale,Actor=sender,Data=p.Data});
             }
             return;
         }
@@ -473,8 +475,8 @@ internal sealed partial class FieldSession
             var source=World.Player(p.Actor);
             if(source!=null)
             {
-                Effects.Whisper(source);
-                if(p.Actor!=Id) Plugin.Instance?.NearbyBreath(source);
+                if(BreathEvent.Kind(p.Data)<Breath.Hold) Effects.Whisper(source,p.Data);
+                if(p.Actor!=Id) Plugin.Instance?.NearbyBreath(source,p.Data);
             }
             return;
         }

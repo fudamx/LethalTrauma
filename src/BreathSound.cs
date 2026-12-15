@@ -6,6 +6,35 @@ internal static class BreathSound
     internal static float BeatVolume(float pulse,float gain)=>
         .24f*Math.Clamp((pulse-105)/70,0,1)*Math.Clamp(gain,0,1);
     internal const int Rate=24000;
+    internal static float[] Airflow(Breath kind)
+    {
+        if(kind==Breath.Gasp) return Make(4);
+        if(kind==Breath.Deep) return Make(2);
+        bool cough=kind==Breath.Cough || kind==Breath.Choke;
+        bool outward=kind==Breath.Exhale;
+        float duration=cough?.55f:outward?.48f:.15f;
+        var samples=new float[(int)(Rate*duration)];
+        var rng=new Random(416+(int)kind);
+        double smooth=0,slow=0,phase=0;
+        for(int i=0;i<samples.Length;i++)
+        {
+            double t=i/(double)samples.Length,noise=rng.NextDouble()*2-1;
+            smooth+=(outward?.14:.43)*(noise-smooth);
+            slow+=.07*(smooth-slow);
+            double voice=0,env=Math.Sin(Math.PI*t);
+            if(cough)
+            {
+                double burst=t<.51?t:t-.51;
+                env=Math.Min(1,burst*64)*Math.Exp(-7*burst)*Math.Min(1,(1-t)*30);
+                phase+=2*Math.PI*(kind==Breath.Choke?95:154)*(1+.3*noise-burst)/Rate;
+                voice=.32*Math.Sin(phase)+.12*Math.Sin(3*phase);
+            }
+            if(kind==Breath.Panic) env*=.6+.4*Math.Cos(4*Math.PI*t);
+            samples[i]=(float)Math.Clamp((smooth-.72*slow+voice)*env,-.86,.86);
+        }
+        return samples;
+    }
+
     internal static float[] Sever(bool voice)
     {
         var samples=new float[voice?Rate*8/10:Rate/4];

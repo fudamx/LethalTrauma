@@ -32,7 +32,7 @@ internal sealed class Atmosphere
     float nextDiagnostic;
     internal string Performance=>frames.Summary;
     internal bool Diagnostic;
-    internal string Status="LT 0.29.0 | Waiting for player";
+    internal string Status="LT 0.30.0 | Waiting for player";
     readonly Dictionary<int,AudioClip> sounds=new();
     AudioSource? heartbeat;
     float nextBeat,scan,threat;
@@ -40,20 +40,10 @@ internal sealed class Atmosphere
     AudioClip Sound(int id)
     {
         if(sounds.TryGetValue(id,out var clip)) return clip;
-        var samples=id==4?BreathSound.Make(0):BreathSound.Foley(id);
+        var samples=BreathSound.Foley(id);
         clip=AudioClip.Create("LT foley "+id,samples.Length,1,BreathSound.Rate,false);
         clip.SetData(samples,0);
         return sounds[id]=clip;
-    }
-    internal void NearbyBreath(PlayerControllerB p)
-    {
-        var go=new GameObject("LT nearby breath");
-        go.transform.SetParent(p.transform,false);
-        go.transform.localPosition=Vector3.up*1.45f;
-        var source=go.AddComponent<AudioSource>();
-        source.clip=Sound(4); source.volume=.055f; source.dopplerLevel=0; source.spatialBlend=1; source.maxDistance=4;
-        source.rolloffMode=AudioRolloffMode.Linear;
-        source.Play();Object.Destroy(go,1.3f);
     }
     void Sample(Camera cam)
     {
@@ -115,9 +105,12 @@ internal sealed class Atmosphere
         bool safe=player.isInHangarShipRoom || StartOfRound.Instance.inShipPhase;
         float pressure=life.Surroundings(Time.deltaTime,safe?0:Mathf.InverseLerp(.25f,.025f,luminance),
             safe?0:threat,!safe && alone,body.FeltPain);
-        life.Stress(Time.deltaTime,Mathf.Max(StartOfRound.Instance.fearLevel,pressure),bright,sprint,effort,injury);
+        float insanity=player.insanityLevel/Mathf.Max(1,player.maxInsanityLevel);
+        life.Irritant=RespiratoryRig.Irritant(player);
+        life.Load=moving?Mathf.Clamp01((player.carryWeight-1)*.84f+(player.isExhausted?.8f:0)):0;
+        life.Stress(Time.deltaTime,Mathf.Max(Mathf.Max(StartOfRound.Instance.fearLevel,pressure),insanity),bright,sprint,effort,injury);
         float gain=Mathf.Max(BreathSound.BeatVolume(life.Pulse,Plugin.BeatGain),
-            (.26f*life.ShockFade+.44f*life.Panic)*Plugin.BeatGain);
+            (.26f*life.ShockFade+.44f*life.Panic+.3f*life.Tension)*Plugin.BeatGain);
         beat=Mathf.Max(0,beat-Time.deltaTime*life.Pulse/16);
         if(heartbeat!=null && heartbeat.gameObject!=cam.gameObject)
         {
@@ -224,7 +217,7 @@ internal sealed class Atmosphere
         go.transform.position=p.transform.position+Vector3.up*.18f;
         var audio=go.AddComponent<AudioSource>();
         audio.spatialBlend=1;audio.minDistance=1.2f;audio.maxDistance=8;
-        audio.pitch=Random.Range(.91f,1.08f);audio.volume=.28f;
+        audio.pitch=Random.Range(.91f,1.08f);audio.volume=.28f*RespiratoryRig.StepGain(p);
         go.AddComponent<AudioLowPassFilter>().cutoffFrequency=2450;
         audio.clip=clip; audio.Play();
         Object.Destroy(go,clip.length/audio.pitch+.1f);
@@ -241,7 +234,7 @@ internal sealed class Atmosphere
         if(Diagnostic && Time.unscaledTime>=nextDiagnostic)
         {
             nextDiagnostic=Time.unscaledTime+.25f;
-            Status=$"LT 0.29.0 | {Native.BodyStatus} | glass {Visor.GlassStatus} | fog {body.Life.Fog:P0} | blood {Plugin.Instance?.trails.glass:P0}";
+            Status=$"LT 0.30.0 | {Native.BodyStatus} | glass {Visor.GlassStatus} | fog {body.Life.Fog:P0} | blood {Plugin.Instance?.trails.glass:P0}";
         }
         foreach(var p in StartOfRound.Instance.allPlayerScripts)
         {

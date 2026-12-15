@@ -399,7 +399,6 @@ namespace LethalTrauma
 
     internal sealed class Atmosphere
     {
-        public void NearbyBreath(PlayerControllerB p){}
         public bool Diagnostic;public string Status="",Performance="";
         public void Clear(){}
         public void Update(PlayerControllerB p,TraumaState b){}
@@ -409,8 +408,8 @@ namespace LethalTrauma
     {
         internal static bool echo;
         public static int whispers;
-        public static void Whisper(PlayerControllerB p)=>whispers++;
-        public void Inhale(PlayerControllerB p,bool gasp=false) {}
+        public static void Whisper(PlayerControllerB p,int data)=>whispers++;
+        public void Respire(PlayerControllerB p,int data,bool local) {}
         public void Sound(PlayerControllerB? p, bool down) => echo = down;
         public void BeforeUpdate() {}
         public void AfterAnimation(PlayerControllerB? owner, TraumaState body, FieldSession link) {}

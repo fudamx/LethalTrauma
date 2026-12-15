@@ -39,7 +39,7 @@ internal static class Medicine
     internal static string Readout(Supply device,int data,Report state,Anatomy chart)
     {
         if(data==0 || (state&Report.Active)==0) return "NO SIGNAL";
-        string text=$"{data&255} BPM    AIR {(data>>22)&127}%";
+        string text=$"{data&255} BPM    SpO2 {(data>>22)&127}%";
         if(device!=Supply.Scanner) return text;
         text+=$"\nBLOOD {(data>>8)&127}%    PAIN {(data>>15)&127}%";
         string issues=(state&Report.Internal)!=0?"INTERNAL ": "";

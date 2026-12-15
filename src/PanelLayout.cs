@@ -152,7 +152,7 @@ internal abstract class PanelLayout
     }
 
     internal static string PatientVitals(int reading)=>reading==0?"Scanning...":
-        $"Blood {(reading>>8)&127}%   Air {(reading>>22)&127}%   {reading&255} BPM";
+        $"Blood {(reading>>8)&127}%   SpO2 {(reading>>22)&127}%   {reading&255} BPM";
 
     internal static string Priority(Report state,bool remote,string wake)
     {

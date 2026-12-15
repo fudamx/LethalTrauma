@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.29.0")]
+[BepInPlugin(Id, "Lethal Trauma", "0.30.0")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -72,6 +72,7 @@ public sealed partial class Plugin : BaseUnityPlugin
     internal static float GlareScale=1, InhaleGain=1, BeatGain=1, RingGain=1;
     private void Awake()
     {
+        Body.Life.RespiratoryEvent=OnBreath;
         float LocalVolume(string name)=>Config.Bind("Comfort",name,1f,
             new ConfigDescription("Local helmet volume. Does not change AI or teammate hearing.",new AcceptableValueRange<float>(0,1))).Value;
         InhaleGain=LocalVolume("BreathVolume");
@@ -104,7 +105,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         proneKey=Config.Bind("Controls","Prone",Key.N,"Toggle voluntary crawling.");
         careKey = Config.Bind("Controls", "Treat", Key.J, "Stand still and hold to treat yourself.");
         otherKey = Config.Bind("Controls", "Help", Key.U, "Aim at a nearby teammate and hold.");
-        breatheKey = Config.Bind("Controls", "BreathKey", Key.Q, "Tap to breathe. Hold for a deep breath under severe stress.");
+        breatheKey = Config.Bind("Controls", "BreathKey", Key.Q, "Tap for a short inhale. Hold to seal, release after 0.55 s for a deep inhale.");
         blinkKey = Config.Bind("Controls", "Blink", Key.V, "Blink early.");
         Storage = new Cases(Config.Bind("Medical", "AdditionalNames", "",
             "Additional exact display names, class names or id123 entries for a medkit, separated by semicolons. Use the same settings on the host.").Value);
@@ -120,7 +121,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             InstallLatePose();
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.29.0 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.30.0 loaded.");
         }
         catch (Exception ex)
         {
@@ -144,6 +145,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         slotHud.Clear();
         Native.Restore();
         rig.Close();
+        ClearChest();
         ClearMedicine();
         Crawl(null);
         Native.Clear();
@@ -185,6 +187,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         slotHud.Clear();
         Native.Restore();
         rig.Close();
+        ClearChest();
         ClearMedicine();
         Body.Reset();
         applying=Cases.NoId;
@@ -409,6 +412,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         Visor.Hide();
         Native.Restore();
         rig.Restore();
+        RestoreChest();
 
         var round = StartOfRound.Instance;
         if (round == null || !Wire.Ready || !ReferenceEquals(round,lobby))
@@ -481,12 +485,11 @@ public sealed partial class Plugin : BaseUnityPlugin
             life.SyncWater(round.drowningTimer);
         }
         if(Body.UseReserve() && submerged) round.drowningTimer=life.Air;
-        bool breath = life.Tick(Time.deltaTime, !busy && KeyDown(keys, breatheKey.Value),
+        life.Aspiration=(Body.Regional&Report.Lung)!=0 && (Body.Bleeding>0 || (Body.Regional&Report.Internal)!=0);
+        life.Tick(Time.deltaTime, !busy && KeyDown(keys, breatheKey.Value),
             !busy && KeyDown(keys, blinkKey.Value), p.isSprinting && Body.CanRun, submerged,
             autoBreathe.Value || busy, airSeconds.Value/Body.BreathCost, Interval, Body.Legs + Body.Arms, Body.Bleeding,
             !busy && KeyDown(keys,breatheKey.Value,true));
-        if(life.GaspStarted) effects.Inhale(p,true);
-        if(breath) { effects.Inhale(p,life.Shallow); field.Breathe(); }
         if (before != Blackout.None && !life.Down)
         {
             if(!Body.Carried && !Body.Crawling && !p.inVehicleAnimation && !p.isClimbingLadder && !p.inSpecialInteractAnimation && !World.CanStand(p))
@@ -542,7 +545,15 @@ public sealed partial class Plugin : BaseUnityPlugin
         Instance != null && ReferenceEquals(Instance.owner, p) && Instance.grid.Open;
 
     // Intercept the normal item action before use, battery consumption or healing.
-    internal void NearbyBreath(PlayerControllerB p)=>atmosphere.NearbyBreath(p);
+    void OnBreath(int data)
+    {
+        if(owner==null) return;
+        effects.Respire(owner,data,true);
+        field?.Breathe(data);
+    }
+    internal void NearbyBreath(PlayerControllerB p,int data)=>effects.Respire(p,data,false);
+    partial void RestoreChest();
+    partial void ClearChest();
     internal void DeliverCase(GrabbableObject bag)=>field?.DeliverCase(bag);
     internal void Delivery(ulong id,Supply kind,Vector3 at)=>field?.Deliver(id,kind,at);
     private ulong applying=Cases.NoId;

@@ -88,7 +88,7 @@ internal sealed partial class TraumaState
 
     internal bool UseReserve()
     {
-        if(!Reserve || Life.Air>.2f) return false;
+        if(!Reserve || (Life.LungAir>.2f && Life.SpO2>.84f)) return false;
         Reserve=false;
         Life.Oxygen();
         return true;
@@ -113,7 +113,7 @@ internal sealed partial class TraumaState
         Seconds(c)*(self && c!=Care.Ship && (state&Report.LostArms)!=0?1.5f:1);
     internal static bool Hands(Report state,Care c)=>c==Care.Ship || (state&Report.LostArms)!=Report.LostArms;
     internal int Monitor=>(int)Math.Round(Life.Pulse) | ((int)Math.Round(Blood*100)<<8) |
-        ((int)Math.Round(FeltPain*100)<<15) | ((int)Math.Round(Life.Air*100)<<22) | (Reserve?ReserveBit:0);
+        ((int)Math.Round(FeltPain*100)<<15) | ((int)Math.Round(Life.SpO2*100)<<22) | (Reserve?ReserveBit:0);
     public float Shock=>Math.Min(1,Math.Max(0,.84f-Blood)*2+.22f*FeltPain);
     internal static float Roll(Report state)
     {
@@ -382,7 +382,7 @@ internal sealed partial class TraumaState
         var r = Report.Active;
         if(Prone) r|=Report.Prone;
         if(Regional!=0 || Details.Any) r|=Regional|Report.Injured;
-        if(Life.Air<=.6f) r|=Report.LowAir;
+        if(Life.LungAir<=.6f || Life.SpO2<.94f) r|=Report.LowAir;
         if(Pain>.05f && ReliefSeconds<=0) r|=Report.Hurting;
         if(Treatment!=Care.None) r|=Report.Treating;
         if(Bleeding==2) r|=Report.Heavy;
@@ -430,7 +430,7 @@ internal sealed partial class TraumaState
         }
         switch (action)
         {
-            case Care.Oxygen: Life.Oxygen(); break;
+            case Care.Oxygen: Life.Oxygen(true); break;
             case Care.Relief: ReliefSeconds=45; break;
             case Care.Ship: Heal(); break;
             case Care.Wake: Life.Wake(); break;

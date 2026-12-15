@@ -9,9 +9,8 @@ internal sealed class Effects
 {
     private AudioEchoFilter? echo;
     private AudioLowPassFilter? lowPass;
-    readonly AudioClip?[] breaths=new AudioClip?[5];
-    int next;
-    AudioSource? helmet;
+    readonly Dictionary<PlayerControllerB,AudioSource> mouths=new();
+    readonly Dictionary<Breath,AudioClip> breaths=new();
     static AudioClip? impact;
     internal static void Fall(Vector3 position)
     {
@@ -29,37 +28,65 @@ internal sealed class Effects
         source.PlayDelayed(.22f);
         Object.Destroy(go,1f);
     }
-    public static void Whisper(PlayerControllerB player)
+    public static void Whisper(PlayerControllerB player,int data)
     {
         if(player==null || player.isPlayerDead || RoundManager.Instance==null) return;
-        var origin=player.transform.position+Vector3.up*(player.isCrouching?.85f:1.35f);
-        RoundManager.Instance.PlayAudibleNoise(origin,2.2f,.09f,0,
+        var origin=player.playerEye!=null?player.playerEye.position:player.transform.position+Vector3.up;
+        float force=BreathEvent.Force(data);
+        RoundManager.Instance.PlayAudibleNoise(origin,1.4f+force*6,.05f+.34f*force,0,
             player.isInHangarShipRoom && StartOfRound.Instance.hangarDoorsClosed,0);
     }
 
-
-    public void Inhale(PlayerControllerB p,bool gasp=false)
+    internal void Respire(PlayerControllerB p,int data,bool local)
     {
-        if (p.gameplayCamera == null || Plugin.InhaleGain<=0) return;
-        int slot=gasp?4:next++%4;
-        var clip=breaths[slot];
-        if(clip==null)
+        var kind=BreathEvent.Kind(data);
+        if(!local) RespiratoryRig.Receive(p,data);
+        mouths.TryGetValue(p,out var source);
+        if(kind>=Breath.Hold || Plugin.InhaleGain<=0)
         {
-            var samples=BreathSound.Make(slot);
-            clip=AudioClip.Create("LT inhale",samples.Length,1,BreathSound.Rate,false);
+            if(source!=null) source.Stop();
+            return;
+        }
+        var anchor=p.playerEye!=null?p.playerEye:p.gameplayCamera.transform;
+        if(source==null || source.transform.parent!=anchor)
+        {
+            if(source!=null) Object.Destroy(source.gameObject);
+            var go=new GameObject("LT mouth");
+            go.transform.SetParent(anchor,false);
+            go.transform.localPosition=new Vector3(0,-.09f,.055f);
+            source=mouths[p]=go.AddComponent<AudioSource>();
+            source.playOnAwake=false;
+            source.spatialBlend=1;
+            source.dopplerLevel=0;
+            source.minDistance=1;
+            source.rolloffMode=AudioRolloffMode.Linear;
+            go.AddComponent<AudioLowPassFilter>().enabled=false;
+        }
+        if(!breaths.TryGetValue(kind,out var clip))
+        {
+            var samples=BreathSound.Airflow(kind);
+            clip=AudioClip.Create("LT "+kind,samples.Length,1,BreathSound.Rate,false);
             clip.SetData(samples,0);
-            breaths[slot]=clip;
+            breaths[kind]=clip;
         }
-        if(helmet==null || helmet.transform!=p.gameplayCamera.transform)
-        {
-            if(helmet!=null) Object.Destroy(helmet);
-            helmet=p.gameplayCamera.gameObject.AddComponent<AudioSource>();
-            helmet.playOnAwake=false;
-            helmet.spatialBlend=0;
-            helmet.dopplerLevel=0;
-            helmet.reverbZoneMix=0;
-        }
-        helmet.PlayOneShot(clip,(gasp?.16f:.11f)*Plugin.InhaleGain);
+        var listener=StartOfRound.Instance.audioListener;
+        bool blocked=!local && listener!=null && Physics.Linecast(source.transform.position,listener.transform.position,
+            StartOfRound.Instance.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore);
+        var filter=source.GetComponent<AudioLowPassFilter>();
+        filter.enabled=blocked;
+        if(blocked) filter.cutoffFrequency=1100;
+        float effort=BreathEvent.Force(data);
+        source.maxDistance=3+6*effort;
+        source.volume=Plugin.InhaleGain*(.065f+.24f*effort)*(blocked?.32f:1);
+        source.pitch=kind==Breath.Pant?1+.24f*effort:1;
+        source.clip=clip;
+        source.Play();
+    }
+
+    internal void ClearBreaths()
+    {
+        foreach(var source in mouths.Values) if(source!=null) Object.Destroy(source.gameObject);
+        mouths.Clear();
     }
 
     AudioSource? tinnitus;
@@ -102,7 +129,7 @@ internal sealed class Effects
         float silence=down?1:life?.Collapse??0;
         Ring(p,down?0:Mathf.Max(hearing,distress+.65f*(life?.Gasp??0))*Plugin.RingGain);
         if(tinnitus!=null) tinnitus.pitch=1+.56f*(life?.Panic??0)-.26f*(life?.ShockFade??0);
-        float recovery=Mathf.Max(distress,Mathf.Max(life?.Recovery??0,hearing*.74f));
+        float recovery=Mathf.Max(Mathf.Max(distress,life?.Tension??0),Mathf.Max(life?.Recovery??0,hearing*.74f));
         if ((!down && recovery<=0) || p == null) { ClearFilters(); return; }
         var listener = p.activeAudioListener;
         if (listener == null || !listener.isActiveAndEnabled) listener = StartOfRound.Instance.audioListener;
@@ -144,16 +171,13 @@ internal sealed class Effects
     {
 
         ClearFilters();
-        if(helmet!=null) Object.Destroy(helmet);
+        ClearBreaths();
         Ring(null,0);
         if(tone!=null) Object.Destroy(tone);
         tone=null;
         if(impact!=null) Object.Destroy(impact);
-        helmet=null; impact=null;
-        for(int i=0;i<breaths.Length;i++)
-        {
-            if(breaths[i]!=null) Object.Destroy(breaths[i]);
-            breaths[i]=null;
-        }
+        impact=null;
+        foreach(var clip in breaths.Values) if(clip!=null) Object.Destroy(clip);
+        breaths.Clear();
     }
 }
