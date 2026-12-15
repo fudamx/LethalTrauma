@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace LethalTrauma;
 
-internal enum Op { Status, Begin, Complete, Drop, Pickup, Inventory, Treated, Spawn, Taken, Rejected, Convert, Move, Part, Lift, Release, CarryState, Motion, Inhale, Trace, MaskedCut, Stain, CancelAid, Take, Connect, Circuit }
+internal enum Op { Status, Begin, Complete, Drop, Pickup, Inventory, Treated, Spawn, Taken, Rejected, Convert, Move, Part, Lift, Release, CarryState, Motion, Inhale, Trace, MaskedCut, Stain, CancelAid, Take, Connect, Circuit, FreeWeb }
 internal struct Packet
 {
     public byte Stress;
@@ -106,6 +106,11 @@ internal sealed partial class FieldSession
         members.Clear();
     }
 
+    internal bool Webbed(ulong id)=>Flagged(id,32);
+    internal bool Narrow(ulong id)=>Flagged(id,64) || Stage(id)>=StressStage.Terrified;
+    bool Flagged(ulong id,int flag)=>(Read(id)&Report.Active)!=0 && reports.TryGetValue(id,out var item) && (item.statusByte&flag)!=0;
+    partial void ValidateCut(GameNetcodeStuff.PlayerControllerB? player,ulong target,ref bool allowed);
+    internal void Cut(ulong target)=>Request(new Packet{Op=Op.FreeWeb,Peer=target});
     internal float Voice(ulong peer)=>reports.TryGetValue(peer,out var entry)?Acoustics.Voice(Read(peer),entry.statusByte):0;
 
     public Report Read(ulong peer)
@@ -132,6 +137,8 @@ internal sealed partial class FieldSession
         ulong pose=open && body.Kit.Available && body.Kit.Id==held?(ulong)(body.Kit.Selected+1):0;
         if(report!=0) pose|=Medicine.Pose(body);
         byte stress=Acoustics.Status(body.Life.Stage,body.Blood,body.Life.SpO2);
+        if(body.Web>0) stress|=32;
+        if(body.Life.Scuffs>0) stress|=64;
         if (stress==lastStress && report == last && lastPose==pose && lastReserve==(body.Monitor&TraumaState.ReserveBit) && previous.Low==anatomy.Low && previous.High==anatomy.High && Time.time < heartbeat && lastHeld == held) return;
         previous=anatomy; lastPose=pose;
         lastReserve=body.Monitor&TraumaState.ReserveBit;
@@ -174,7 +181,7 @@ internal sealed partial class FieldSession
 
     private void Request(Packet msg)
     {
-        if (msg.Op != Op.Status && msg.Op != Op.Begin && msg.Op != Op.Lift && msg.Op != Op.Release && msg.Op != Op.Connect) pendingUntil = Time.time + 3f;
+        if (msg.Op != Op.FreeWeb && msg.Op != Op.Status && msg.Op != Op.Begin && msg.Op != Op.Lift && msg.Op != Op.Release && msg.Op != Op.Connect) pendingUntil = Time.time + 3f;
         if (wire.Server) Host(Id, msg);
         else wire.ToHost(msg);
     }
@@ -241,6 +248,13 @@ internal sealed partial class FieldSession
     {
         p.Actor = sender;
         var player = World.Player(sender);
+        if(p.Op==Op.FreeWeb)
+        {
+            bool allowed=false;
+            if(sender!=p.Peer && Webbed(p.Peer)) ValidateCut(player,p.Peer,ref allowed);
+            if(allowed) Reply(p.Peer,new Packet{Op=Op.FreeWeb,Actor=p.Peer});
+            return;
+        }
         if(p.Op==Op.Circuit) { ReadPressure(p); return; }
         if(p.Op==Op.Stain)
         {
@@ -499,6 +513,7 @@ internal sealed partial class FieldSession
         if (p.Op == Op.Motion) { Native.Motion(p); return; }
         if (p.Op == Op.Part || p.Op == Op.CarryState) { ReceiveTransfer(p); return; }
         bool mine = p.Actor == Id;
+        if(p.Op==Op.FreeWeb) { if(mine) body.FreeWeb(); return; }
         if (p.Op == Op.Status)
         {
             if(Acoustics.Stage(p.Stress)>StressStage.Panic) return;

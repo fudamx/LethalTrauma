@@ -140,7 +140,7 @@ internal static partial class Visor
             marks.texture=scratches;
             marks.color=new Color(1,1,1,life.Scuffs);
         }
-        doubleSight=life.Diplopia*Plugin.GlareScale;
+        doubleSight=Mathf.Max(life.Diplopia,life.Glitch*(.5f+.45f*Mathf.Sin(Time.time*49)))*Plugin.GlareScale;
         ghost.enabled=doubleSight>.003f && cam.targetTexture!=null;
         if(ghost.enabled)
         {

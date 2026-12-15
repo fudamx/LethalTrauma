@@ -161,7 +161,7 @@ internal sealed partial class TraumaState
     public bool Spring;
     public bool Terminal => this[Limb.Head] == Condition.Missing;
     public float HeadTime { get; private set; }
-    public bool Immobile => Life.Collapse>0 || Life.Down || Carried || Terminal;
+    public bool Immobile => Web>0 || Life.Collapse>0 || Life.Down || Carried || Terminal;
     public bool Occupied => Carrying || HoldingPart;
     public int LostArms => Lost(Limb.LeftArm) + Lost(Limb.RightArm);
     public int LostLegs => Lost(Limb.LeftLeg) + Lost(Limb.RightLeg);
@@ -258,6 +258,7 @@ internal sealed partial class TraumaState
 
     public void Reset()
     {
+        Web=WebGrace=StrikeGrace=Escape=0; Survived=0;
         Motor.Reset();
         Array.Clear(limbs, 0, limbs.Length);
         Prone=false;

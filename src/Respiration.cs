@@ -50,6 +50,7 @@ internal sealed partial class Vitals
         previousBreath=false;
         pattern=0;
         cycle=fullTime=0;
+        Obstructed=false; Haunt=Glitch=0;
         fillTime=FillSeconds;
         ignoreHeld=expired=Irritant=Aspiration=false;
         Rhythm=Breath.Release;
@@ -122,7 +123,8 @@ internal sealed partial class Vitals
         exhale=ExhaleSeconds(force);
         Fog=Math.Max(Fog,(Stage>=StressStage.Afraid?.45f:.32f)+.4f*force);
         CO2=Unit(CO2-.6f*force);
-        Emit(exerted && force>=.8f?Breath.Pant:Breath.Exhale,force);
+        if(Stage==StressStage.Panic) Emit(Breath.Panic,Math.Max(.85f,force));
+        else Emit(exerted && force>=.8f?Breath.Pant:Breath.Exhale,force);
     }
 
     void Reflex(bool unconscious)
@@ -141,19 +143,19 @@ internal sealed partial class Vitals
     {
         water=water && !Sealed;
         if(!key) ignoreHeld=false;
-        if(water)
+        if(water || Obstructed)
         {
             InterruptBreath();
             Fog=0;
         }
         // Handle both edges immediately, even between two gas exchange steps.
-        bool started=press && !Down && !water && !ignoreHeld && !Inhaling && !Holding;
+        bool started=press && !Down && !Obstructed && !water && !ignoreHeld && !Inhaling && !Holding;
         if(started) BeginInhale();
         if(!key && (Inhaling || Holding))
         {
             if(Inhaling && inhaled==0) Fill();
             // Only deliberate manual cycles count. Tapping at full air and reflexes never calm.
-            bool paced=Holding && inhaled>=.06f && fullTime<=(Stage==StressStage.Panic?.28f:1.2f);
+            bool paced=Holding && inhaled>=.06f && fullTime<=(Haunt>0?.16f:Stage==StressStage.Panic?.28f:1.2f);
             if(paced && previousBreath && cycle>=2.5f && cycle<=7f)
                 Pressure=Unit(Pressure-.14f);
             previousBreath=paced;
@@ -172,6 +174,19 @@ internal sealed partial class Vitals
             reflexDelay=Math.Max(0,reflexDelay-Step);
             exhale=Math.Max(0,exhale-Step);
 
+            if(Obstructed)
+            {
+                LungAir=Unit(LungAir-Step*.16f);
+                SpO2=Unit(SpO2-Step*.065f);
+                CO2=Unit(CO2+Step*.12f);
+                if(!Down && SpO2<.45f)
+                {
+                    KnockOut(Blackout.Air,0,fractures,bleeding);
+                    remainder=0;
+                    break;
+                }
+                continue;
+            }
             if(water)
             {
                 // Vanilla owns the drowning deadline. Never draw air underwater.

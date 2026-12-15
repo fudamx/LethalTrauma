@@ -9,7 +9,7 @@ internal static class Acoustics
     internal static bool Audible(int data,bool sealedMask) =>
         BreathEvent.Valid(data) && BreathEvent.Kind(data) switch
         {
-            Breath.Cough or Breath.Choke or Breath.Gasp => true,
+            Breath.Cough or Breath.Choke or Breath.Gasp or Breath.Panic => true,
             Breath.Pant => !sealedMask && BreathEvent.Force(data)>=.8f,
             _ => false
         };
@@ -17,7 +17,7 @@ internal static class Acoustics
     // The top bit travels with the stage even when there is no change in injury flags.
     internal static byte Status(StressStage stage,float blood,float oxygen) =>
         (byte)((int)stage | (blood<=.6f || oxygen<.75f ? 128 : 0));
-    internal static StressStage Stage(byte status)=>(StressStage)(status&127);
+    internal static StressStage Stage(byte status)=>(StressStage)(status&31);
     internal static float Voice(Report report,byte status)
     {
         if((report&Report.Active)==0) return 0;

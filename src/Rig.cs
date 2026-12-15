@@ -1854,6 +1854,7 @@ internal sealed partial class Rig
             if((loss&Report.Head)==0) HeldPose(p,p==owner,loss);
         }
         Plugin.Instance?.trails.MaskEnemies(this);
+        MaskMimics();
         foreach(var target in wristTargets) target.hand.rotation=target.rotation;
         foreach(var item in mirrors)
         {

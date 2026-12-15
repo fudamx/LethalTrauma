@@ -49,6 +49,7 @@ internal sealed partial class Trails
 {
     internal float scale=1,wiping;
     ContactBlood contact;
+    internal ulong LocalStains=>contact.Packed;
     internal void Damage(int loss)=>contact.Injury(loss,0);
     internal float wash;
     internal float glass=>contact.Visor;
@@ -1073,7 +1074,7 @@ internal sealed class ContactOverlay
             if(u>=0 && v>=0 && u+v<=1) zones[y*N+x]=zone;
         }
     }
-    void Bind(PlayerControllerB player,SkinnedMeshRenderer skin)
+    void Bind(Transform basis,Animator animator,SkinnedMeshRenderer skin)
     {
         Close();
         bound=skin.sharedMesh;root=skin.rootBone;
@@ -1086,10 +1087,10 @@ internal sealed class ContactOverlay
             var vertices=baked.vertices;
             var uv=baked.uv;
             if(uv.Length!=vertices.Length) return;
-            var labels=Rig.Classify(skin,player.playerBodyAnimator,vertices);
+            var labels=Rig.Classify(skin,animator,vertices);
             var triangles=baked.triangles;
             var normals=baked.normals;
-            var forward=skin.transform.InverseTransformDirection(player.transform.forward);
+            var forward=skin.transform.InverseTransformDirection(basis.forward);
             Array.Clear(zones,0,zones.Length);
             for(int i=0;i<triangles.Length;i+=3)
             {
@@ -1120,9 +1121,12 @@ internal sealed class ContactOverlay
     internal void Hide(){if(overlay!=null) overlay.enabled=false;}
     internal void Show(PlayerControllerB p,ulong packed,Report loss,bool first)
     {
-        var skin=first?Native.LocalSuit:p.thisPlayerModel;
+        ShowSkin(p.transform,p.playerBodyAnimator,first?Native.LocalSuit:p.thisPlayerModel,packed,loss,first);
+    }
+    internal void ShowSkin(Transform basis,Animator animator,SkinnedMeshRenderer? skin,ulong packed,Report loss,bool first=false)
+    {
         if(packed==0 || skin==null || skin.sharedMesh==null){Hide();return;}
-        if(bound!=skin.sharedMesh || root!=skin.rootBone) Bind(p,skin);
+        if(bound!=skin.sharedMesh || root!=skin.rootBone) Bind(basis,animator,skin);
         if(overlay==null || surface==null || mask==null) return;
         var t=skin.transform;
         overlay.transform.SetPositionAndRotation(t.position,t.rotation);

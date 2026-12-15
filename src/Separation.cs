@@ -445,6 +445,7 @@ internal sealed partial class Trails
             var enemy=j.enemy;
             if(enemy==null) continue;
             var lost=TraumaState.Flag(j.limb);
+            if(enemy.TryGetComponent<Imitation>(out var copy)) lost|=copy.state&Report.Loss;
             void Mask(SkinnedMeshRenderer skin)
             {
                 if(skin!=null && skin.enabled && skin.gameObject.activeInHierarchy)

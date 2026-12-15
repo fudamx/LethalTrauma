@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.34.0")]
+[BepInPlugin(Id, "Lethal Trauma", "0.35.0")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -122,7 +122,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             InstallLatePose();
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.34.0 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.35.0 loaded.");
         }
         catch (Exception ex)
         {
@@ -228,6 +228,12 @@ public sealed partial class Plugin : BaseUnityPlugin
     {
         if (finishing || !ReferenceEquals(p,owner) || p.isPlayerDead) return false;
         if (Body.Terminal) return spawn && Landed();
+        if(cause==CauseOfDeath.Snipping && DamageContext.Current.Source=="ClaySurgeonAI")
+        {
+            bool saved=false;
+            Snip(p,ref saved);
+            if(saved) return true;
+        }
         bool spring = cause == CauseOfDeath.Strangulation && animation == 2;
         if(spawn && Landed() && p.AllowPlayerDeath() && !spring && cause!=CauseOfDeath.Snipping &&
            cause!=CauseOfDeath.Fan && field!=null && DamageContext.Current.Source!="" &&
@@ -247,6 +253,9 @@ public sealed partial class Plugin : BaseUnityPlugin
         return true;
     }
 
+    partial void Creatures(PlayerControllerB p);
+    partial void Snip(PlayerControllerB p,ref bool saved);
+    bool mauling=false;
     private void RemoveLimb(Limb limb,Vector3 force=default)
     {
         if (!Body.Sever(limb)) return;
@@ -276,7 +285,7 @@ public sealed partial class Plugin : BaseUnityPlugin
 
     internal void OnDamage(PlayerControllerB player, int previousHp, CauseOfDeath cause, bool fall,Vector3 force=default)
     {
-        if (!Landed() || previousHp <= player.health || !ReferenceEquals(ActivePlayer(), player)) return;
+        if (mauling || !Landed() || previousHp <= player.health || !ReferenceEquals(ActivePlayer(), player)) return;
         BindPlayer(player);
         if (Body.Terminal) return;
         int loss = previousHp - player.health;
@@ -487,6 +496,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         }
         Crawl(p);
         var life = Body.Life;
+        Creatures(p);
         atmosphere.Update(p,Body);
         var before = life.Cause;
         bool submerged = Visor.Submerged(p);
@@ -523,6 +533,14 @@ public sealed partial class Plugin : BaseUnityPlugin
             field.PutDown();
         showHud = !busy && !life.Down;
         showPanel = showHud && KeyDown(keys, statusKey.Value, true);
+        if(Body.Web>0)
+        {
+            prompt="Webbed / "+(int)Math.Ceiling(Body.Web)+" s";
+            Body.Cancel();
+            grid.Close();
+            showPanel=false;
+            return;
+        }
         if (Body.Carried || Body.Occupied)
         {
             grid.Close();

@@ -13,6 +13,41 @@ void Check(bool condition, string description)
     count++;
     Console.WriteLine("OK  " + description);
 }
+{
+    var victim=new TraumaState();
+    Check(!victim.Wrap(20),"healthy player avoids cocoon");
+    Check(victim.Wrap(30,true) && victim.Web==25 && victim.Immobile,"injured spider cocoon immobilizes");
+    victim.AdvanceThreats(8);
+    Check(victim.Wrap(20,true) && victim.Web==17,"repeated collision cannot extend web");
+    victim.FreeWeb();
+    Check(!victim.Immobile && victim.Wrap(20,true) && victim.Web==0,"rescue grants escape time");
+    victim.AdvanceThreats(5);
+    victim.Sever(Limb.LeftLeg);
+    Check(victim.Wrap(1) && victim.Web==15,"amputee minimum web duration");
+    victim.AdvanceThreats(15);
+    Check(!victim.Immobile && victim.WebGrace>0,"natural web expiry");
+    Check(TraumaState.Vulnerable(victim.State(),100) && TraumaState.Vulnerable(Report.Down,90) &&
+        TraumaState.Vulnerable(Report.None,15) && !TraumaState.Vulnerable(Report.Prone,100),"prey priority");
+    victim.Survived=Predator.Barber;
+    Check(!victim.CanSurvive(Predator.Barber) && victim.CanSurvive(Predator.Dog),"first maul per species");
+    victim.Escape=10;
+    victim.StrikeGrace=5;
+    victim.AdvanceThreats(6);
+    Check(victim.StrikeGrace==0 && victim.Escape==4,"silence extends only the escape window");
+    victim.AdvanceThreats(5);
+    Check(victim.Escape==0,"holding breath cannot block future attacks indefinitely");
+    victim.Reset();
+    Check(victim.CanSurvive(Predator.Barber) && victim.WebGrace==0,"new life resets hazards");
+    Check(Acoustics.Audible(BreathEvent.Pack(Breath.Panic,1,1),false),"panic exhale alerts dogs");
+    victim.Life.Apparition();
+    Check(victim.Life.Glitch==1 && victim.Life.Haunt>0,"haunt starts");
+    victim.AdvanceThreats(8);
+    Check(victim.Life.Glitch==0 && victim.Life.Haunt==0,"haunt fades");
+    victim.Life.Obstructed=true;
+    for(int i=0;i<100 && !victim.Life.Down;i++) victim.Life.Tick(.1f,true,false,false,false,20,0,0,true);
+    Check(victim.Life.Down && victim.Life.SpO2<.45f && victim.Life.LungAir<.1f,"flea blocks manual intake to blackout");
+    Check(Acoustics.Stage(0xe4)==StressStage.Panic,"web and visor bits leave stage intact");
+}
 for(int bits=0;bits<16;bits++)
 {
     var model278=new TraumaState();
@@ -439,7 +474,7 @@ foreach(var kind in new[]{Supply.Monitor,Supply.Oxygen,Supply.Relief,Supply.Spli
     foreach(Breath kind in Enum.GetValues(typeof(Breath)))
     {
         int packed=BreathEvent.Pack(kind,1,.6f);
-        bool severe=kind is Breath.Cough or Breath.Gasp or Breath.Choke;
+        bool severe=kind is Breath.Cough or Breath.Gasp or Breath.Choke or Breath.Panic;
         Check(Acoustics.Audible(packed,false)==(severe || kind==Breath.Pant) &&
             Acoustics.Audible(packed,true)==severe,"monster routing "+kind);
     }
