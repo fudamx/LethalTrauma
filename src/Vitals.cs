@@ -2,6 +2,7 @@ using System;
 
 namespace LethalTrauma;
 
+internal enum StressStage : byte { Calm, Nervous, Afraid, Terrified, Panic }
 internal enum Blackout { None, Air, Bleeding, Fall, Hit, Blast, Shock }
 [Flags]
 internal enum Report { None=0, Blood=1, Leg=2, Arm=4, Down=8, Eyes=16, Active=32, Injured=64, Ship=128,
@@ -18,11 +19,19 @@ internal sealed partial class Vitals
     internal int Missing;
     internal float Fear,Adrenaline,Light;
     internal float Recovery,Debt;
-    internal float Pressure;
-    internal float Surroundings(float dt,float dark,float danger,bool alone,float injury)
+    internal float Pressure, Muffling;
+    internal float StressLevel=>100*Pressure;
+    internal StressStage Stage=>Classify(Pressure);
+    static StressStage Classify(float value)=>value switch
     {
-        float goal=Math.Clamp((alone?.17f:0)+dark*(alone?.32f:.12f)+.67f*danger+injury*.23f,0,1);
-        float rate=goal>Pressure?.52f:alone?.18f:.52f;
+        <.20f=>StressStage.Calm, <.45f=>StressStage.Nervous, <.70f=>StressStage.Afraid,
+        <.88f=>StressStage.Terrified, _=>StressStage.Panic
+    };
+    internal void Fright(float amount)=>Pressure=Unit(Pressure+amount);
+    internal float Surroundings(float dt,float dark,float danger,bool alone,float injury,float fear=0,bool ship=false)
+    {
+        float goal=ship?0:Unit((alone?.61f*dark:0)+danger*(alone?1:.8f)+injury*.23f+.24f*Unit(fear));
+        float rate=goal>Pressure?.085f+.45f*danger:ship?.75f:alone?.055f:.52f;
         Pressure+=(goal-Pressure)*(1-(float)Math.Exp(-rate*Math.Max(0,dt)));
         return Pressure;
     }
@@ -35,7 +44,14 @@ internal sealed partial class Vitals
         Fear=Math.Max(0,Math.Min(1,fear));
         Light=Math.Max(0,Math.Min(1,brightness));
         Debt=Step(Debt,sprint?1:0,sprint?.32f:.16f);
-        Adrenaline=Step(Adrenaline,Fear,Fear>Adrenaline?1.5f:.13f);
+        float bpm=Classify(Fear) switch
+        {
+            StressStage.Calm=>0, StressStage.Nervous=>12, StressStage.Afraid=>34,
+            StressStage.Terrified=>58, _=>88
+        };
+        Muffling=Step(Muffling,Stage==StressStage.Panic?.68f:0,4);
+        if(Muffling<.001f) Muffling=0;
+        Adrenaline=Step(Adrenaline,bpm/88,Fear>Adrenaline?1.5f:.13f);
         float target=Math.Min(195f,72f+88f*Adrenaline+(sprint?48:0)+effort+injury+Math.Max(0,.3f-Air)*80f);
         Pulse=Step(Pulse,target,target>Pulse?.85f:.26f);
     }
@@ -131,7 +147,7 @@ internal sealed partial class Vitals
     public void Reset()
     {
         flash=Sealed=false; reflexCooldown=doubleTime=0;
-        drySeconds=exhale=Fog=Scuffs=Pressure=Recovery=Debt=Fear=Adrenaline=Light=0; Pulse=72; Missing=0;
+        drySeconds=exhale=Fog=Scuffs=Muffling=Pressure=Recovery=Debt=Fear=Adrenaline=Light=0; Pulse=72; Missing=0;
         Circulation(1,0,false);
         ResetRespiration();
         Gasp=Relief=0;

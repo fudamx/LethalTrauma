@@ -37,11 +37,20 @@ internal sealed partial class Vitals
     double remainder,holdProgress;
     bool ignoreHeld,expired;
 
+    float fillTime=FillSeconds,cycle,fullTime;
+    bool previousBreath;
+    int pattern;
+    float CarbonRate=>Stage>=StressStage.Terrified?1.35f:1;
+
     void ResetRespiration()
     {
         LungAir=SpO2=1;
         CO2=oxygenSeconds=force=irritation=inhaled=reflexDelay=reflexInhale=Load=Chest=0;
         remainder=holdProgress=0;
+        previousBreath=false;
+        pattern=0;
+        cycle=fullTime=0;
+        fillTime=FillSeconds;
         ignoreHeld=expired=Irritant=Aspiration=false;
         Rhythm=Breath.Release;
     }
@@ -72,6 +81,10 @@ internal sealed partial class Vitals
 
     void BeginInhale()
     {
+        fullTime=0;
+        fillTime=FillSeconds*(Stage==StressStage.Panic
+            ? ((pattern++ & 3) switch {0=>.55f,1=>.81f,2=>.64f,_=>.74f})
+            : Stage>=StressStage.Afraid?.84f:1);
         startTilt=HeadTilt;
         recoil=1;
         Gasp=inhaled=exhale=reflexInhale=0;
@@ -84,7 +97,7 @@ internal sealed partial class Vitals
     void Fill()
     {
         inhaled+=Step;
-        LungAir=Unit(LungAir+Step/FillSeconds);
+        LungAir=Unit(LungAir+Step/fillTime);
         CO2=Unit(CO2-Step);
         SpO2=Unit(SpO2+Step*.35f);
         emptySeconds=0;
@@ -107,7 +120,7 @@ internal sealed partial class Vitals
         // The effort nibble carries the inhalation duration, excluding the hold.
         force=Math.Max(1/15f,Unit(amount));
         exhale=ExhaleSeconds(force);
-        Fog=Math.Max(Fog,.32f+.4f*force);
+        Fog=Math.Max(Fog,(Stage>=StressStage.Afraid?.45f:.32f)+.4f*force);
         CO2=Unit(CO2-.6f*force);
         Emit(Breath.Exhale,force);
     }
@@ -139,7 +152,13 @@ internal sealed partial class Vitals
         if(!key && (Inhaling || Holding))
         {
             if(Inhaling && inhaled==0) Fill();
-            Exhale(inhaled/FillSeconds);
+            // Only deliberate manual cycles count. Tapping at full air and reflexes never calm.
+            bool paced=Holding && inhaled>=.06f && fullTime<=(Stage==StressStage.Panic?.28f:1.2f);
+            if(paced && previousBreath && cycle>=2.5f && cycle<=7f)
+                Pressure=Unit(Pressure-.14f);
+            previousBreath=paced;
+            cycle=0;
+            Exhale(inhaled/fillTime);
         }
 
         remainder+=dt;
@@ -147,6 +166,7 @@ internal sealed partial class Vitals
         while(remainder>=.01-2e-6)
         {
             remainder-=.01;
+            cycle=Math.Min(8,cycle+Step);
             drySeconds=Math.Max(0,drySeconds-Step);
             oxygenSeconds=Math.Max(0,oxygenSeconds-Step);
             reflexDelay=Math.Max(0,reflexDelay-Step);
@@ -165,8 +185,9 @@ internal sealed partial class Vitals
             {
                 // Each second spends a fraction of the same budget, even across sprint changes.
                 double cost=.01/(run?SprintHoldSeconds:RestHoldSeconds);
+                fullTime+=Step;
                 holdProgress+=cost;
-                CO2=Unit(CO2+(float)cost);
+                CO2=Unit(CO2+(float)cost*CarbonRate);
                 if(holdProgress>=1-1e-9)
                 {
                     ignoreHeld=true;
@@ -178,7 +199,7 @@ internal sealed partial class Vitals
             {
                 float work=AirMultiplier*(run?1.8f:1)*(1+.12f*bleeding+.48f*ShockFade+.35f*Load);
                 float used=Step*work/Math.Max(1,seconds)*(OxygenActive?.45f:1);
-                CO2=Unit(CO2+used*.74f);
+                CO2=Unit(CO2+used*.74f*CarbonRate);
                 float available=LungAir*(1-.82f*CO2);
                 float diffusion=OxygenActive?.28f:Math.Min(.23f,available*.54f);
                 SpO2=Unit(SpO2+Step*diffusion-used*.82f);
@@ -218,7 +239,7 @@ internal sealed partial class Vitals
 
             float outflow=Unit(exhale*5);
             float mist=outflow*Unit(.65f*force+.42f*effort+.43f);
-            Fog=Unit(Fog+Step*(mist-Fog)*(mist>Fog?5:.85f));
+            Fog=Unit(Fog+Step*(mist-Fog)*(mist>Fog?(Stage>=StressStage.Afraid?8:5):.85f));
             float lift=Inhaling || reflexInhale>0?force:0;
             float target=.62f*(LungAir-.55f)+lift-.34f*outflow*force;
             if(!Holding) Chest+=(target-Chest)*Step*(lift>0?15:6);

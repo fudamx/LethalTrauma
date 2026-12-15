@@ -1085,6 +1085,48 @@ internal sealed partial class Rig
             wound.HasValue?phase:Mathf.Clamp01(5*Mathf.Min(phase,1-phase))),side-frame.up);
     }
 
+    readonly Dictionary<SkinnedMeshRenderer,Transform[]> wrists=new();
+    readonly List<MeshRenderer> props=new();
+    void Tremor(PlayerControllerB p,bool first,StressStage stage,Report loss)
+    {
+        if(stage<StressStage.Terrified || (loss&Report.Down)!=0) return;
+        var skin=first?p.thisPlayerModelArms:p.thisPlayerModel;
+        if(skin==null) return;
+        if(!wrists.TryGetValue(skin,out var pair))
+        {
+            wrists[skin]=pair=new Transform[2];
+            foreach(var b in skin.bones)
+            {
+                if(b==null || (p.gameplayCamera!=null && p.gameplayCamera.transform.IsChildOf(b))) continue;
+                if(b.name=="hand.L" || b.name=="LeftHand" || b.name=="mixamorig:LeftHand") pair[0]=b;
+                if(b.name=="hand.R" || b.name=="RightHand" || b.name=="mixamorig:RightHand") pair[1]=b;
+            }
+        }
+        float t=Time.time+p.actualClientId%13;
+        float gain=stage==StressStage.Panic?1.8f:.85f;
+        for(int i=0;i<2;i++)
+        {
+            var hand=pair[i];
+            if(hand==null || !TraceRules.HasHand(loss,i==0)) continue;
+            Save(hand);
+            hand.localRotation*=Quaternion.Euler(gain*Mathf.Sin(53*t+i),0,gain*Mathf.Sin(73*t+i));
+        }
+        // Only visual leaf nodes. Never move the item root, its socket, lights or colliders.
+        if(!p.isHoldingObject) return;
+        var item=Cases.Held(p);
+        if(item==null || item.isPocketed) return;
+        item.GetComponentsInChildren<MeshRenderer>(false,props);
+        foreach(var mesh in props)
+        {
+            var node=mesh.transform;
+            if(node==item.transform || node.childCount!=0 || node.GetComponent<Collider>()!=null ||
+                node.GetComponent<Light>()!=null || node.GetComponent<Camera>()!=null) continue;
+            Save(node);
+            node.position+=p.transform.right*(.001f*gain*Mathf.Sin(53*t+1));
+        }
+        props.Clear();
+    }
+
     void HeldPose(PlayerControllerB p,bool local,Report lost)
     {
         var item=Cases.Held(p);
@@ -1806,6 +1848,7 @@ internal sealed partial class Rig
             var loss=p==owner?body.State():link.Read(p.actualClientId);
             Tend(p,p==owner && !Native.Third && !body.Crawling,loss,
                 p==owner?Medicine.Pose(body):link.Pose(p.actualClientId),p==owner?body.Progress:-1);
+            Tremor(p,p==owner && !Native.Third,p==owner?body.Life.Stage:link.Stage(p.actualClientId),loss);
             if(!p.isHoldingObject) continue;
             if(p!=owner) loss=link.Missing(p.actualClientId)|(loss&Report.Prone);
             if((loss&Report.Head)==0) HeldPose(p,p==owner,loss);
@@ -1844,7 +1887,7 @@ internal sealed partial class Rig
         packs.Clear();
         spiral.Clear();
         corpses.Clear();
-        reach.Clear();leftHands.Clear();palms.Clear();
+        reach.Clear();wrists.Clear();leftHands.Clear();palms.Clear();
         strides.Clear(); motion.Clear();fixedLimbs.Clear();
         foreach(var fall in falls.Values) fall.Dispose();
         falls.Clear();

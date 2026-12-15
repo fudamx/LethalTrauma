@@ -396,7 +396,42 @@ foreach(var kind in new[]{Supply.Monitor,Supply.Oxygen,Supply.Relief,Supply.Spli
 }
 {
     var stress=new Vitals();
+    foreach(var (level,expected) in new[]{(0f,StressStage.Calm),(.199f,StressStage.Calm),(.20f,StressStage.Nervous),
+        (.45f,StressStage.Afraid),(.70f,StressStage.Terrified),(.88f,StressStage.Panic),(1f,StressStage.Panic)})
+    {
+        stress.Pressure=level;
+        Check(stress.Stage==expected,"stress boundary "+level);
+    }
+    stress.Reset();
+    Check(stress.Surroundings(60,0,0,true,0)==0,"lit solitude stays calm");
+    Check(stress.Surroundings(30,1,0,true,0)>.45f,"unlit isolation builds fear");
+    stress.Fright(.55f);
+    Check(stress.StressLevel==100,"witness impulse bounded");
+    Check(stress.Surroundings(5,1,1,true,1,1,true)<.03f,"ship recovery");
+    stress.Stress(15,.3f,0,false);
+    Check(stress.Pulse>82 && stress.Pulse<87,"nervous pulse");
+    stress.Reset();
     float pressure=stress.Surroundings(8,1,1,true,1);
+    stress.Stress(2,pressure,0,false);
+    Check(stress.Muffling>.6f && stress.Pulse>119,"panic hearing and heart");
+    Vitals Cycle(float level,float release)
+    {
+        var subject=new Vitals { Pressure=level };
+        for(int i=0;i<2;i++)
+        {
+            subject.Tick(3,false,false,false,false,18,0,0);
+            subject.Tick(release,true,false,false,false,18,0,0,true);
+            subject.Tick(.01f,false,false,false,false,18,0,0);
+        }
+        return subject;
+    }
+    Check(Cycle(.96f,.32f).Pressure<.88f,"slow controlled breathing eases panic");
+    Check(Cycle(.96f,.8f).Pressure==.96f && Cycle(.76f,.8f).Pressure<.7f,"panic shortens the release window");
+    Check(Cycle(.52f,.45f).Fog>Cycle(0,.45f).Fog,"fear increases condensation");
+    var tense=new Vitals {Pressure=.71f};
+    var calm=new Vitals();
+    foreach(var subject in new[]{tense,calm}) subject.Tick(2,false,false,false,false,18,0,0);
+    Check(tense.CO2>calm.CO2*1.3f && tense.LungAir==calm.LungAir,"accelerated carbon buildup");
     Check(pressure>.9f && stress.Surroundings(30,1,1,true,1)<=1,"bounded fear under repeated threat");
     Check(stress.Surroundings(8,0,0,false,0)<.03f,"regroup lowers fear");
     Check(BreathSound.BeatVolume(100,1)==0 && BreathSound.BeatVolume(200,0)==0,"pulse silent at rest or muted");
@@ -1103,6 +1138,13 @@ Hold(other, patientKit);
 NetworkManager.Singleton = host;
 Tick();
 patientLink.Publish(patient.State());
+var stainHost=(FieldSession)typeof(Plugin).GetField("field",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(plugin)!;
+patient.Life.Pressure=.92f;
+patientLink.Publish(patient.State());
+Check(stainHost.Stage(15)==StressStage.Panic,"stage change bypasses status heartbeat");
+patient.Life.Pressure=0;
+patientLink.Publish(patient.State());
+Check(stainHost.Stage(15)==StressStage.Calm,"remote recovery");
 int heard=Effects.whispers;
 patientLink.Breathe(BreathEvent.Pack(Breath.Hold,0,.7f));
 Check(Effects.whispers==heard,"silent hold reaches host");
@@ -1114,7 +1156,6 @@ Check(Effects.whispers==heard,"malformed sound ignored by host");
 patient.Life.KnockOut(Blackout.Fall, 45, 1, 0);
 patientLink.Publish(patient.State());
 Check(!spring.Update(other) && spring.Update(local), "remote blackout relayed without hiding host");
-var stainHost=(FieldSession)typeof(Plugin).GetField("field",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(plugin)!;
 patientLink.PublishStains(0xFFEE76312901UL);
 Check(stainHost.Stains(15)==0xFFEE76312901UL && patientLink.Stains(15)==stainHost.Stains(15),"compact mask relayed to owner and host");
 patientLink.PublishStains(0);

@@ -7,6 +7,7 @@ namespace LethalTrauma;
 internal enum Op { Status, Begin, Complete, Drop, Pickup, Inventory, Treated, Spawn, Taken, Rejected, Convert, Move, Part, Lift, Release, CarryState, Motion, Inhale, Trace, MaskedCut, Stain, CancelAid, Take, Connect, Circuit }
 internal struct Packet
 {
+    public byte Stress;
     internal Anatomy Detail;
     internal Op Op;
     internal ulong Actor, Peer, CaseId;
@@ -22,6 +23,7 @@ internal sealed partial class FieldSession
         internal Packet Begin;
         internal Anatomy Detail;
         internal int Reading;
+        internal byte Stress;
         internal Report Awaiting;
         internal float Deadline;
         internal float Started, breathWindow, Seen;
@@ -32,7 +34,7 @@ internal sealed partial class FieldSession
     }
 
     private readonly Dictionary<ulong, Member> members = new();
-    private readonly Dictionary<ulong, (Report status, float seen)> reports = new();
+    private readonly Dictionary<ulong, (Report status, float seen, StressStage stage)> reports = new();
     private Anatomy previous;
     private readonly Dictionary<ulong,Anatomy> detail=new();
     internal Anatomy Details(ulong id)=> (Read(id)&Report.Active)!=0 && detail.TryGetValue(id,out var value)?value:default;
@@ -59,6 +61,9 @@ internal sealed partial class FieldSession
     private ulong lastHeld = Cases.NoId;
     private readonly Action<string> note;
     private int nextDrop;
+    private byte lastStress;
+    internal StressStage Stage(ulong peer)=>reports.TryGetValue(peer,out var entry) &&
+        Time.time-entry.seen<=3 && (entry.status&Report.Active)!=0?entry.stage:StressStage.Calm;
     private Report last;
     private int lastReserve;
     private ulong lastPose;
@@ -124,13 +129,15 @@ internal sealed partial class FieldSession
         var anatomy=report==0?default:body.Details;
         ulong pose=open && body.Kit.Available && body.Kit.Id==held?(ulong)(body.Kit.Selected+1):0;
         if(report!=0) pose|=Medicine.Pose(body);
-        if (report == last && lastPose==pose && lastReserve==(body.Monitor&TraumaState.ReserveBit) && previous.Low==anatomy.Low && previous.High==anatomy.High && Time.time < heartbeat && lastHeld == held) return;
+        byte stress=(byte)body.Life.Stage;
+        if (stress==lastStress && report == last && lastPose==pose && lastReserve==(body.Monitor&TraumaState.ReserveBit) && previous.Low==anatomy.Low && previous.High==anatomy.High && Time.time < heartbeat && lastHeld == held) return;
         previous=anatomy; lastPose=pose;
         lastReserve=body.Monitor&TraumaState.ReserveBit;
         lastHeld = held;
+        lastStress=stress;
         last = report;
         heartbeat = Time.time + 1f;
-        Request(new Packet { Op = Op.Status, Peer=pose, Point=impulse, Detail=anatomy, Data = (int)report, Arg=body.Monitor, CaseId = held,
+        Request(new Packet { Op = Op.Status, Stress=stress, Peer=pose, Point=impulse, Detail=anatomy, Data = (int)report, Arg=body.Monitor, CaseId = held,
             Stock = CasesByItem.Get(selected)?.Pack() ?? -1 });
     }
 
@@ -258,6 +265,7 @@ internal sealed partial class FieldSession
         var held = Cases.Held(player);
         if (p.Op == Op.Status)
         {
+            if(p.Stress>(byte)StressStage.Panic) return;
             bool fresh = !members.TryGetValue(sender, out var entry);
             if (entry == null) members[sender] = entry = new Member();
             // A status can precede its PlayerController. Consume loss flags only after spawning.
@@ -266,7 +274,7 @@ internal sealed partial class FieldSession
             if((entry.State&Report.Treating)!=0 && (incoming&Report.Treating)==0) entry.Begin=default;
             entry.State=incoming;
             if((incoming&Report.Active)==0){entry.dirty=false;entry.nextStain=0;}
-            entry.Reading=p.Arg; entry.Detail=p.Detail;
+            entry.Stress=p.Stress; entry.Reading=p.Arg; entry.Detail=p.Detail;
             // Do not reopen an already treated wound on an in-flight status.
             if((entry.Awaiting&Report.Heavy)!=0 && (incoming&Report.Heavy)==0)
                 entry.Awaiting&=~Report.Blood;
@@ -304,7 +312,7 @@ internal sealed partial class FieldSession
                 Reply(sender, Snapshot(known));
             if(known==null || known.Id!=p.CaseId || BusyWithCarry(sender) ||
                 (entry.State&(Report.Active|Report.Head|Report.Down))!=Report.Active) p.Peer&=~7UL;
-            Announce(new Packet { Op = Op.Status, Actor = sender, CaseId=known?.Id??Cases.NoId, Peer=p.Peer, Data = (int)entry.State, Arg=entry.Reading, Detail=entry.Detail });
+            Announce(new Packet { Op = Op.Status, Stress=p.Stress, Actor = sender, CaseId=known?.Id??Cases.NoId, Peer=p.Peer, Data = (int)entry.State, Arg=entry.Reading, Detail=entry.Detail });
             return;
         }
         if (!members.TryGetValue(sender, out var actor)) return;
@@ -491,6 +499,7 @@ internal sealed partial class FieldSession
         bool mine = p.Actor == Id;
         if (p.Op == Op.Status)
         {
+            if(p.Stress>(byte)StressStage.Panic) return;
             if(((Report)p.Data&Report.Active)==0)
             {
                 stains.Remove(p.Actor);
@@ -499,7 +508,7 @@ internal sealed partial class FieldSession
             appearance[p.Actor]=(p.CaseId,p.Peer);
             readings[p.Actor]=p.Arg;
             detail[p.Actor]=p.Detail;
-            reports[p.Actor] = ((Report)p.Data, Time.time);
+            reports[p.Actor] = ((Report)p.Data, Time.time,(StressStage)p.Stress);
             if (((Report)p.Data & Report.Active) != 0) losses[p.Actor] = (Report)p.Data & (Report.Loss | Report.Head | Report.Spring);
             return;
         }

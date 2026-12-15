@@ -8,6 +8,7 @@ using Object=UnityEngine.Object;
 namespace LethalTrauma;
 public sealed partial class Plugin
 {
+    internal Atmosphere Psychology=>atmosphere;
     internal float GlassLight=>atmosphere.GlassLight;
 }
 // HDRP 12 has manual focus ranges but no Gaussian DepthOfField mode.
@@ -64,10 +65,54 @@ internal sealed class Atmosphere
     float nextDiagnostic;
     internal string Performance=>frames.Summary;
     internal bool Diagnostic;
-    internal string Status="LT 0.32.0 | Waiting for player";
+    internal string Status="LT 0.33.0 | Waiting for player";
     readonly Dictionary<int,AudioClip> sounds=new();
     AudioSource? heartbeat;
-    float nextBeat,scan,threat;
+    readonly HashSet<PlayerControllerB> visible=new(), mourned=new();
+    float nextBeat,scan,threat,noiseDue;
+
+    internal void Noise(Vector3 source,float range,float volume,int repeat)
+    {
+        var p=StartOfRound.Instance?.localPlayerController;
+        if(p==null || !p.isPlayerControlled || p.isPlayerDead || repeat>0 || volume<.75f ||
+           range<=0 || Time.time<noiseDue) return;
+        float proximity=Mathf.Clamp01(1-Vector3.Distance(source,p.transform.position)/range);
+        if(proximity<=0) return;
+        noiseDue=Time.time+1.6f;
+        Plugin.Instance?.Body.Life.Fright(.3f*proximity*Mathf.Clamp01(volume));
+    }
+
+    void Scan(PlayerControllerB player,Vitals life)
+    {
+        scan=Time.time+.2f;
+        alone=true;
+        threat=0;
+        var origin=player.transform.position;
+        foreach(var mate in StartOfRound.Instance.allPlayerScripts)
+        {
+            if(mate==null || mate==player) continue;
+            if(mate.isPlayerDead)
+            {
+                bool witnessed=visible.Remove(mate);
+                if(mourned.Contains(mate) || life.EyesClosed || life.Down) continue;
+                var corpse=mate.deadBody;
+                if(!witnessed && (corpse==null || !player.HasLineOfSightToPosition(corpse.transform.position,55,15))) continue;
+                mourned.Add(mate);
+                life.Fright(witnessed?.55f:.34f);
+                continue;
+            }
+            visible.Remove(mate);
+            mourned.Remove(mate);
+            if(!mate.isPlayerControlled || (mate.transform.position-origin).sqrMagnitude>225) continue;
+            alone=false;
+            if(!life.EyesClosed && !life.Down && player.HasLineOfSightToPosition(mate.transform.position+Vector3.up,55,16))
+                visible.Add(mate);
+        }
+        var enemies=RoundManager.Instance?.SpawnedEnemies;
+        if(enemies!=null) foreach(var enemy in enemies)
+            if(enemy!=null && enemy.isActiveAndEnabled && !enemy.isEnemyDead && enemy.isOutside!=player.isInsideFactory)
+                threat=Mathf.Max(threat,Mathf.InverseLerp(13,2,Vector3.Distance(origin,enemy.transform.position)));
+    }
     bool alone;
     AudioClip Sound(int id)
     {
@@ -123,24 +168,14 @@ internal sealed class Atmosphere
         bool sprint=player.isSprinting && body.CanRun && moving;
         float effort=moving?((sprint?0:body.Crawling?24:11)+Mathf.Clamp((player.carryWeight-1)*21,0,24)):0;
         float injury=((body.Regional&Report.Concussion)!=0?14f:0)+body.FeltPain*15+body.Shock*32+body.Bleeding*6+life.Missing*4+Mathf.Clamp((60-player.health)*.25f,0,15);
-        if(Time.time>=scan)
-        {
-            scan=Time.time+.35f; alone=true; threat=0;
-            foreach(var mate in StartOfRound.Instance.allPlayerScripts)
-                if(mate!=null && mate!=player && mate.isPlayerControlled && !mate.isPlayerDead &&
-                    (mate.transform.position-player.transform.position).sqrMagnitude<100) {alone=false;break;}
-            var enemies=RoundManager.Instance?.SpawnedEnemies;
-            if(enemies!=null) foreach(var enemy in enemies)
-                if(enemy!=null && !enemy.isEnemyDead && enemy.isOutside!=player.isInsideFactory)
-                    threat=Mathf.Max(threat,Mathf.InverseLerp(13,2,Vector3.Distance(player.transform.position,enemy.transform.position)));
-        }
+        if(Time.time>=scan) Scan(player,life);
         bool safe=player.isInHangarShipRoom || StartOfRound.Instance.inShipPhase;
-        float pressure=life.Surroundings(Time.deltaTime,safe?0:Mathf.InverseLerp(.25f,.025f,luminance),
-            safe?0:threat,!safe && alone,body.FeltPain);
         float insanity=player.insanityLevel/Mathf.Max(1,player.maxInsanityLevel);
+        float pressure=life.Surroundings(Time.deltaTime,player.isInsideFactory?Mathf.InverseLerp(.25f,.025f,luminance):0,
+            threat,alone,body.FeltPain,Mathf.Max(StartOfRound.Instance.fearLevel,insanity),safe);
         life.Irritant=RespiratoryRig.Irritant(player);
         life.Load=moving?Mathf.Clamp01((player.carryWeight-1)*.84f+(player.isExhausted?.8f:0)):0;
-        life.Stress(Time.deltaTime,Mathf.Max(Mathf.Max(StartOfRound.Instance.fearLevel,pressure),insanity),bright,sprint,effort,injury);
+        life.Stress(Time.deltaTime,pressure,bright,sprint,effort,injury);
         float gain=Mathf.Max(BreathSound.BeatVolume(life.Pulse,Plugin.BeatGain),
             (.26f*life.ShockFade+.44f*life.Panic)*Plugin.BeatGain)+.3f*life.Tension*Plugin.BeatGain;
         beat=Mathf.Max(0,beat-Time.deltaTime*life.Pulse/16);
@@ -173,7 +208,7 @@ internal sealed class Atmosphere
         adapt=Mathf.SmoothDamp(adapt,eyes.EV,ref exposureSpeed,.12f,2,Time.deltaTime);
         float fade=life.Down?0:life.Distress;
         float smooth=1-Mathf.Exp(-6*Time.deltaTime);
-        narrow+=((life.Down?0:Mathf.Max(life.Tunnel(beat),.58f*life.Strain))*Plugin.GlareScale-narrow)*smooth;
+        narrow+=((life.Down?0:life.Stage==StressStage.Panic?.98f:Mathf.Max(life.Tunnel(beat),.58f*life.Strain))*Plugin.GlareScale-narrow)*smooth;
         defocus+=(Mathf.Max(life.Hypoxia,life.ShockFade)*Plugin.GlareScale-defocus)*smooth;
         if(narrow<.001f) narrow=0;
         if(volume==null && (Mathf.Abs(adapt)>.001f || body.Sight>0 || narrow>0 || fade>0 || defocus>.002f))
@@ -292,7 +327,7 @@ internal sealed class Atmosphere
         if(Diagnostic && Time.unscaledTime>=nextDiagnostic)
         {
             nextDiagnostic=Time.unscaledTime+.25f;
-            Status=$"LT 0.32.0 | {Native.BodyStatus} | glass {Visor.GlassStatus} | fog {body.Life.Fog:P0} | blood {Plugin.Instance?.trails.glass:P0}";
+            Status=$"LT 0.33.0 | {Native.BodyStatus} | stress {body.Life.StressLevel:F0}% {body.Life.Stage} | glass {Visor.GlassStatus} | fog {body.Life.Fog:P0} | blood {Plugin.Instance?.trails.glass:P0}";
         }
         foreach(var p in StartOfRound.Instance.allPlayerScripts)
         {
@@ -321,7 +356,15 @@ internal sealed class Atmosphere
         Diagnostic=false;frames.Reset();nextDiagnostic=0;
         foreach(var clip in sounds.Values) if(clip!=null) Object.Destroy(clip);
         if(heartbeat!=null) { heartbeat.Stop(); Object.Destroy(heartbeat); heartbeat=null; }
+        visible.Clear();mourned.Clear();noiseDue=0;
         sounds.Clear();scan=nextBeat=threat=0;
         tracks.Clear();volume=null;profile=null;probe=null;color=null;
     }
+}
+
+[HarmonyLib.HarmonyPatch(typeof(RoundManager),"PlayAudibleNoise")]
+internal static class StressNoise
+{
+    static void Postfix(Vector3 __0,float __1,float __2,int __3)
+        =>Plugin.Instance?.Psychology.Noise(__0,__1,__2,__3);
 }

@@ -150,6 +150,7 @@ internal sealed class Effects
         Ring(p,down?0:Mathf.Max(hearing,distress+.65f*(life?.Gasp??0))*Plugin.RingGain);
         if(tinnitus!=null) tinnitus.pitch=1+.56f*(life?.Panic??0)-.26f*(life?.ShockFade??0);
         float recovery=Mathf.Max(Mathf.Max(distress,life?.Tension??0),Mathf.Max(life?.Recovery??0,hearing*.74f));
+        recovery=Mathf.Max(recovery,life?.Muffling??0);
         if ((!down && recovery<=0) || p == null) { ClearFilters(); return; }
         var listener = p.activeAudioListener;
         if (listener == null || !listener.isActiveAndEnabled) listener = StartOfRound.Instance.audioListener;

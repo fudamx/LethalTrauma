@@ -7,7 +7,7 @@ namespace LethalTrauma;
 
 internal sealed class Wire
 {
-    private const string Channel = "lt.survival.lethaltrauma/v13";
+    private const string Channel = "lt.survival.lethaltrauma/v14";
     // One operation, two client IDs, an object ID, three int fields, one Vector3 and two packed anatomy words.
     const int BreathBytes=1+8+2;
     const int StainBytes=1+8+6;
@@ -54,7 +54,7 @@ internal sealed class Wire
             manager.SendNamedMessage(Channel,receiver,small,NetworkDelivery.ReliableSequenced);
             return;
         }
-        using var buffer = new FastBufferWriter(Bytes, Allocator.Temp);
+        using var buffer = new FastBufferWriter(Bytes+(packet.Op==Op.Status?1:0), Allocator.Temp);
         buffer.WriteValueSafe((int)packet.Op);
         buffer.WriteValueSafe(packet.Actor);
         buffer.WriteValueSafe(packet.Peer);
@@ -65,6 +65,7 @@ internal sealed class Wire
         buffer.WriteValueSafe(packet.Point);
         buffer.WriteValueSafe(packet.Detail.Low);
         buffer.WriteValueSafe(packet.Detail.High);
+        if(packet.Op==Op.Status) buffer.WriteValueSafe(packet.Stress);
         manager.SendNamedMessage(Channel, receiver, buffer, NetworkDelivery.ReliableSequenced);
     }
     public void Broadcast(Packet packet)
@@ -101,8 +102,10 @@ internal sealed class Wire
             deliver?.Invoke(sender,new Packet{Op=Op.Stain,Actor=actor,Peer=levels});
             return;
         }
-        if(buffer.Length-buffer.Position!=Bytes) return;
+        int length=buffer.Length-buffer.Position;
+        if(length!=Bytes && length!=Bytes+1) return;
         buffer.ReadValueSafe(out int op);
+        if(length!=Bytes+(op==(int)Op.Status?1:0)) return;
         if(op==(int)Op.Stain || op==(int)Op.Inhale) return;
         var packet = new Packet { Op = (Op)op };
         buffer.ReadValueSafe(out packet.Actor);
@@ -114,6 +117,7 @@ internal sealed class Wire
         buffer.ReadValueSafe(out packet.Point);
         buffer.ReadValueSafe(out packet.Detail.Low);
         buffer.ReadValueSafe(out packet.Detail.High);
+        if(packet.Op==Op.Status) buffer.ReadValueSafe(out packet.Stress);
         deliver?.Invoke(sender, packet);
     }
 }
