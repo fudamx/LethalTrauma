@@ -166,7 +166,7 @@ internal static partial class Visor
     }
 
     // A shared transparent surface with no light probes, reflection or decal response.
-    static Material Layer(Shader shader,Texture2D map,int order,string name)
+    internal static Material Layer(Shader shader,Texture2D map,int order,string name)
     {
         var m=new Material(shader){name=name};
         void Set(string key,float value)
@@ -194,13 +194,16 @@ internal static partial class Visor
         m.SetTexture(m.HasProperty("_UnlitColorMap")?"_UnlitColorMap":"_BaseColorMap",map);
         UnityEngine.Rendering.HighDefinition.HDMaterial.ValidateMaterial(m);
         // HDRP validation rewrites blend factors. Both forward passes default to Add.
+        m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+        m.DisableKeyword("_ALPHATEST_ON");
+        m.DisableKeyword("_ALPHAPREMULTIPLY_ON");
         m.renderQueue=3000+order;
-        Set("_SrcBlend",(int)UnityEngine.Rendering.BlendMode.SrcAlpha);
-        Set("_DstBlend",(int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        m.SetInt("_SrcBlend",(int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+        m.SetInt("_DstBlend",(int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
         Set("_AlphaSrcBlend",(int)UnityEngine.Rendering.BlendMode.One);
         Set("_AlphaDstBlend",(int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
         Set("_BlendOp",(int)UnityEngine.Rendering.BlendOp.Add);
-        Set("_ZWrite",0);
+        m.SetInt("_ZWrite",0);
         m.SetShaderPassEnabled("TransparentDepthPrepass",false);
         m.SetShaderPassEnabled("TransparentDepthPostpass",false);
         return m;
@@ -223,12 +226,12 @@ internal static partial class Visor
             if(fog>.015f && condensation==null)
             {
                 mist=Condensation();
-                condensation=Layer(shader,mist,49,"LT visor condensation");
+                condensation=Layer(shader,mist,0,"LT visor condensation");
             }
             if(blood>.01f && liquid==null)
             {
                 spatter=Spatter();
-                liquid=Layer(shader,spatter,50,"LT visor droplets");
+                liquid=Layer(shader,spatter,1,"LT visor droplets");
             }
         }
         if(glassAnchor==null || glassAnchor.parent!=visor)
@@ -264,7 +267,14 @@ internal static partial class Visor
             Graphics.DrawMesh(film,matrix,material,layer,cam,0,null,UnityEngine.Rendering.ShadowCastingMode.Off,false);
         }
         if(condensation!=null && fog>.015f) Draw(condensation,Color.white,fog);
-        if(liquid!=null && blood>.01f) Draw(liquid,bloodTint,blood);
+        if(liquid!=null && blood>.01f)
+        {
+            string key=liquid.HasProperty("_UnlitColorMap")?"_UnlitColorMap":"_BaseColorMap";
+            liquid.SetTextureScale(key,Vector2.one*.72f);
+            liquid.SetTextureOffset(key,Vector2.one*.14f-trail.splash*.72f);
+            if(liquid.HasProperty("_Smoothness")) liquid.SetFloat("_Smoothness",.25f+.1f*trail.shine);
+            Draw(liquid,bloodTint,blood);
+        }
     }
 
     internal static void Glass(TraumaState b)

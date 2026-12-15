@@ -14,6 +14,7 @@ namespace Unity.Netcode
         private readonly int size;
         public FastBufferWriter(int bytes, Unity.Collections.Allocator ignored)
         { size = bytes; writer = new BinaryWriter(stream); }
+        public void WriteValueSafe(byte value) => writer.Write(value);
         public void WriteValueSafe(int value) => writer.Write(value);
         public void WriteValueSafe(ulong value) => writer.Write(value);
         public void WriteValueSafe(Vector3 v) { writer.Write(v.x); writer.Write(v.y); writer.Write(v.z); }
@@ -30,6 +31,7 @@ namespace Unity.Netcode
         public int Length => (int)reader.BaseStream.Length;
         public int Position => (int)reader.BaseStream.Position;
         public FastBufferReader(byte[] bytes) { reader = new BinaryReader(new MemoryStream(bytes)); }
+        public void ReadValueSafe(out byte value) => value=reader.ReadByte();
         public void ReadValueSafe(out int value) => value = reader.ReadInt32();
         public void ReadValueSafe(out ulong value) => value = reader.ReadUInt64();
         public void ReadValueSafe(out Vector3 value) =>

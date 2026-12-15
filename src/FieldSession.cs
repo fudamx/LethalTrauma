@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace LethalTrauma;
 
-internal enum Op { Status, Begin, Complete, Drop, Pickup, Inventory, Treated, Spawn, Taken, Rejected, Convert, Move, Part, Lift, Release, CarryState, Motion, Inhale, Trace, MaskedCut }
+internal enum Op { Status, Begin, Complete, Drop, Pickup, Inventory, Treated, Spawn, Taken, Rejected, Convert, Move, Part, Lift, Release, CarryState, Motion, Inhale, Trace, MaskedCut, Stain }
 internal struct Packet
 {
     internal Anatomy Detail;
@@ -25,6 +25,9 @@ internal sealed partial class FieldSession
         internal Report Awaiting;
         internal float Deadline;
         internal float Started, nextBreath, Seen;
+        internal float nextStain;
+        internal ulong queued;
+        internal bool dirty;
     }
 
     private readonly Dictionary<ulong, Member> members = new();
@@ -78,6 +81,7 @@ internal sealed partial class FieldSession
         ClearTransfers();
         World.ClearDrops();
         drops.Clear(); supplies.Clear();
+        stains.Clear();lastStain=0;stainDue=0;
         reports.Clear(); readings.Clear(); detail.Clear();
         members.Clear();
     }
@@ -94,7 +98,12 @@ internal sealed partial class FieldSession
 
     internal void Publish(Report report,Vector3 impulse=default)
     {
-        if (wire.Server) Sweep();
+        if (wire.Server)
+        {
+            Sweep();
+            foreach(var pair in members)
+                if(pair.Value.dirty) FlushStain(pair.Key,pair.Value);
+        }
         var selected = Cases.Held(World.Player(Id));
         var held = Cases.Id(selected);
         var anatomy=report==0?default:body.Details;
@@ -142,6 +151,29 @@ internal sealed partial class FieldSession
         else if (sender == 0) Client(request);
     }
 
+    readonly Dictionary<ulong,ulong> stains=new();
+    ulong lastStain;
+    float stainDue;
+    internal ulong Stains(ulong id)=>stains.TryGetValue(id,out var value)?value:0;
+    internal void PublishStains(ulong value)
+    {
+        if(value==lastStain || Time.time<stainDue) return;
+        lastStain=value;
+        stainDue=Time.time+.5f;
+        var msg=new Packet{Op=Op.Stain,Peer=value};
+        if(wire.Server) Host(Id,msg);
+        else wire.ToHost(msg);
+    }
+
+    void FlushStain(ulong actor,Member member)
+    {
+        if(Time.time<member.nextStain) return;
+        member.dirty=false;
+        if(member.queued==Stains(actor)) return;
+        member.nextStain=Time.time+.5f;
+        Announce(new Packet{Op=Op.Stain,Actor=actor,Peer=member.queued});
+    }
+
     internal void Breathe()
     {
         var msg=new Packet {Op=Op.Inhale};
@@ -175,6 +207,17 @@ internal sealed partial class FieldSession
     {
         p.Actor = sender;
         var player = World.Player(sender);
+        if(p.Op==Op.Stain)
+        {
+            if(player!=null && members.TryGetValue(sender,out var stainMember) &&
+               (stainMember.State&Report.Active)!=0)
+            {
+                stainMember.queued=p.Peer;
+                stainMember.dirty=true;
+                FlushStain(sender,stainMember);
+            }
+            return;
+        }
         if(p.Op==Op.Inhale)
         {
             if(player!=null && members.TryGetValue(sender,out var m) && Time.time>=m.nextBreath &&
@@ -195,6 +238,7 @@ internal sealed partial class FieldSession
             var incoming=(Report)p.Data & Report.All;
             if((entry.State&Report.Treating)!=0 && (incoming&Report.Treating)==0) entry.Begin=default;
             entry.State=incoming;
+            if((incoming&Report.Active)==0){entry.dirty=false;entry.nextStain=0;}
             entry.Reading=p.Arg; entry.Detail=p.Detail;
             // Do not reopen an already treated wound on an in-flight status.
             entry.Awaiting &= entry.State;
@@ -202,7 +246,12 @@ internal sealed partial class FieldSession
             entry.State &= ~entry.Awaiting;
             if (fresh)
             {
-                if(sender!=Id) ReplayTraces(sender);
+                if(sender!=Id)
+                {
+                    ReplayTraces(sender);
+                    foreach(var pair in stains)
+                        Reply(sender,new Packet{Op=Op.Stain,Actor=pair.Key,Peer=pair.Value});
+                }
                 SendTransfers(sender);
                 foreach (var kit in CasesByItem.Live()) Reply(sender, Snapshot(kit));
                 foreach (var existing in drops.Values)
@@ -360,6 +409,12 @@ internal sealed partial class FieldSession
 
     private void Client(Packet p)
     {
+        if(p.Op==Op.Stain)
+        {
+            if(p.Peer==0) stains.Remove(p.Actor);
+            else stains[p.Actor]=p.Peer;
+            return;
+        }
         if(p.Op==Op.MaskedCut){ReceiveMasked(p);return;}
         if(p.Op==Op.Trace){ ReceiveTrace(p); return; }
         if(p.Op==Op.Inhale)
@@ -377,6 +432,11 @@ internal sealed partial class FieldSession
         bool mine = p.Actor == Id;
         if (p.Op == Op.Status)
         {
+            if(((Report)p.Data&Report.Active)==0)
+            {
+                stains.Remove(p.Actor);
+                if(mine){lastStain=0;stainDue=0;}
+            }
             readings[p.Actor]=p.Arg;
             detail[p.Actor]=p.Detail;
             reports[p.Actor] = ((Report)p.Data, Time.time);

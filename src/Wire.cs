@@ -9,6 +9,7 @@ internal sealed class Wire
 {
     private const string Channel = "lt.survival.lethaltrauma/v11";
     // One operation, two client IDs, an object ID, three int fields, one Vector3 and two packed anatomy words.
+    const int StainBytes=1+8+6;
     private const int Bytes = 4 + 24 + 12 + 12 + 16;
     private readonly NetworkManager? net = NetworkManager.Singleton;
     private CustomMessagingManager? manager;
@@ -33,6 +34,15 @@ internal sealed class Wire
     public void To(ulong receiver, Packet packet)
     {
         if (manager == null || net == null || !net.IsListening) return;
+        if(packet.Op==Op.Stain)
+        {
+            using var small=new FastBufferWriter(StainBytes,Allocator.Temp);
+            small.WriteValueSafe((byte)Op.Stain);
+            small.WriteValueSafe(packet.Actor);
+            for(int i=0;i<6;i++) small.WriteValueSafe((byte)(packet.Peer>>(8*i)));
+            manager.SendNamedMessage(Channel,receiver,small,NetworkDelivery.ReliableSequenced);
+            return;
+        }
         using var buffer = new FastBufferWriter(Bytes, Allocator.Temp);
         buffer.WriteValueSafe((int)packet.Op);
         buffer.WriteValueSafe(packet.Actor);
@@ -54,8 +64,24 @@ internal sealed class Wire
     }
     private void Receive(ulong sender, FastBufferReader buffer)
     {
-        if (buffer.Length - buffer.Position != Bytes || (!Server && sender != NetworkManager.ServerClientId)) return;
+        if(!Server && sender!=NetworkManager.ServerClientId) return;
+        if(buffer.Length-buffer.Position==StainBytes)
+        {
+            buffer.ReadValueSafe(out byte kind);
+            if(kind!=(byte)Op.Stain) return;
+            buffer.ReadValueSafe(out ulong actor);
+            ulong levels=0;
+            for(int i=0;i<6;i++)
+            {
+                buffer.ReadValueSafe(out byte level);
+                levels|=(ulong)level<<(8*i);
+            }
+            deliver?.Invoke(sender,new Packet{Op=Op.Stain,Actor=actor,Peer=levels});
+            return;
+        }
+        if(buffer.Length-buffer.Position!=Bytes) return;
         buffer.ReadValueSafe(out int op);
+        if(op==(int)Op.Stain) return;
         var packet = new Packet { Op = (Op)op };
         buffer.ReadValueSafe(out packet.Actor);
         buffer.ReadValueSafe(out packet.Peer);

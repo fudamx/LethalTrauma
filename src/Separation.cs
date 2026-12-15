@@ -38,7 +38,8 @@ internal sealed partial class Trails
     }
     struct Drop
     {
-        internal Vector3 pos,velocity;
+        internal Vector3 pos,velocity,origin;
+        internal bool touchedGlass;
         internal float age,width;
         internal bool outside;
     }
@@ -124,8 +125,13 @@ internal sealed partial class Trails
         if(p==null || packet.Arg<0 || packet.Arg>1 || p.isUnderwater) return;
         if(!crew.TryGetValue(p,out var w)) crew[p]=w=new Wear();
         w.gloves[packet.Arg]=1;
+        if(p.IsOwner)
+        {
+            if(packet.Arg==0) contact.Stain(ref contact.Left,.35f,1);
+            else contact.Stain(ref contact.Right,.35f,1);
+        }
     }
-    void Touch(PlayerControllerB p,Wear w,Report state,bool wet,Transform deck)
+    void Touch(PlayerControllerB p,Wear w,Report state,bool wet,bool local)
     {
         w.hands??=Hands(p.thisPlayerModel);
         for(int k=0;k<2;k++)
@@ -133,7 +139,7 @@ internal sealed partial class Trails
             if(!TraceRules.HasHand(state,k==0)){w.gloves[k]=0;continue;}
             var hand=w.hands[k];
             bool touch=false;
-            if(!wet && hand!=null && w.gloves[k]<1)
+            if(sampling && !wet && hand!=null)
             {
                 var point=hand.position;
                 foreach(var j in jets)
@@ -142,15 +148,12 @@ internal sealed partial class Trails
                     if(j.flowing && (point-j.Stump).sqrMagnitude<.0121f ||
                         j.part!=null && j.age<9 && (point-j.Outlet).sqrMagnitude<.0121f){touch=true;break;}
                 }
-                for(int i=MarkCount-1;i>=0 && !touch;i--)
+                float fresh=touch?1:Nearby(point,.13f,true);
+                w.gloves[k]=Mathf.Max(w.gloves[k],ContactBlood.Transfer(fresh));
+                if(local)
                 {
-                    var s=Mark(i);
-                    if(s.age>=20) continue;
-                    var delta=point-s.World(deck);
-                    float radius=.05f+s.size*.05f;
-                    if(delta.sqrMagnitude>radius*radius) continue;
-                    var normal=s.anchor!=null?s.anchor.TransformDirection(s.normal):s.ship?deck.TransformDirection(s.normal):s.normal;
-                    touch=Mathf.Abs(Vector3.Dot(normal,delta))<.07f;
+                    if(k==0) contact.Stain(ref contact.Left,.25f,fresh);
+                    else contact.Stain(ref contact.Right,.25f,fresh);
                 }
             }
             w.gloves[k]=SeverRules.Contact(w.gloves[k],touch,wet,Time.deltaTime);
@@ -177,14 +180,14 @@ internal sealed partial class Trails
         return false;
     }
 
-    void ImpactSpot(Packet p)
+    void ImpactSpot(Packet p,float spawned)
     {
         var encoded=SeverRules.Decode(p.Detail.Low);
         float coverage=Mathf.Clamp01(encoded.magnitude);
         if(coverage<.01f || p.CaseId!=Cases.NoId) return;
         var normal=encoded.normalized;
 
-        var spot=splashes.Rent();spot.impact=true;
+        var spot=splashes.Rent();spot.spawnTime=spawned;spot.impact=true;
         spot.packet=p;spot.kind=Print.Drop;spot.point=p.Point;spot.normal=normal;spot.anchor=null;
         spot.age=p.Peer*.01f;spot.turn=Quaternion.FromToRotation(Vector3.up,normal)*Quaternion.Euler(0,p.Arg,0);
         spot.ship=(p.Stock&1)!=0;spot.outdoors=(p.Stock&2)!=0;spot.size=(1.75f+(p.Arg%8)*.21f)*coverage;
@@ -216,7 +219,7 @@ internal sealed partial class Trails
         var jitter=new Vector3(j.Noise(),j.Noise(),j.Noise());
         float speed=TraceRules.JetSpeed(pressure,part);
         var dir=(outward+jitter*(pressure>.5f?.115f:.33f)+j.impulse*(part?.38f:.18f)).normalized;
-        spray.Add(new Drop{pos=source+dir*.035f,velocity=dir*speed+Vector3.up*pressure,
+        spray.Add(new Drop{origin=source,pos=source+dir*.035f,velocity=dir*speed+Vector3.up*pressure,
             width=.023f+.009f*(1+j.Noise()),outside=j.enemy!=null?j.enemy.isOutside:!p.isInsideFactory && !p.isInHangarShipRoom});
     }
     int warm;
@@ -305,6 +308,9 @@ internal sealed partial class Trails
                 }
         }
         if(spray.Count==0) return;
+        var eye=owner!=null && !owner.isPlayerDead && !owner.isUnderwater && owner.gameplayCamera!=null?
+            owner.gameplayCamera.transform:null;
+        var headPoint=eye!=null?HeadPoint(owner!,body.Life.Down):Vector3.zero;
         PrepareBead();
         var mat=World.Surface(0x4B0608);
         for(int i=spray.Count-1;i>=0;i--)
@@ -314,6 +320,20 @@ internal sealed partial class Trails
             var path=d.velocity*dt;
             bool hit=SolidSurface.Cast(d.pos,path.normalized,out var contact,path.magnitude,true);
             if(link.HostTraces && HitHand(d.pos,hit?contact.point-d.pos:path,link)){spray[i]=spray[spray.Count-1];spray.RemoveAt(spray.Count-1);continue;}
+            if(!d.touchedGlass && eye!=null)
+            {
+                var segment=hit?contact.point-d.pos:path;
+                var to=headPoint-d.pos;
+                float approach=Vector3.Dot(to,segment);
+                var miss=to-segment*Mathf.Clamp01(approach/Mathf.Max(1e-8f,segment.sqrMagnitude));
+                var incoming=(headPoint-d.origin).normalized;
+                if(ContactBlood.Hit(miss.sqrMagnitude,Vector3.Dot(eye.forward,incoming),approach))
+                {
+                    d.touchedGlass=true;
+                    this.contact.Stain(ref this.contact.Visor,.085f,1);
+                    splash=new Vector2(-Vector3.Dot(incoming,eye.right),-Vector3.Dot(incoming,eye.up))*.18f;
+                }
+            }
             if(hit || d.age>1.8f)
             {
                 if(hit && link.HostTraces) Strike(contact,link,d.outside);

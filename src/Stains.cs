@@ -46,7 +46,85 @@ public sealed partial class Plugin
 
 internal sealed partial class Trails
 {
-    internal float scale=1,glass,wiping;
+    internal float scale=1,wiping;
+    ContactBlood contact;
+    internal float glass=>contact.Visor;
+    internal Vector2 splash;
+    internal float shine=>contact.Fresh;
+    float sampleDue;
+    bool sampling;
+    // Snapshot while updating the projector pools. Indices never reference recycled spots.
+    readonly Dictionary<Vector3Int,int> cells=new();
+    readonly (Vector3 point,float fresh,float radius,bool floor,int next)[] samples=
+        new (Vector3,float,float,bool,int)[TraceRules.TrailLimit+TraceRules.SprayLimit];
+    int used;
+    static Vector3Int Cell(Vector3 point)=>Vector3Int.FloorToInt(point/.4f);
+    void Index(Spot s,Vector3 point,Transform deck)
+    {
+        float fresh=ContactBlood.Freshness(Time.time-s.spawnTime);
+        if(fresh<=0 || s.kind==Print.Boot) return;
+        var normal=s.anchor!=null?s.anchor.TransformDirection(s.normal):s.ship?deck.TransformDirection(s.normal):s.normal;
+        var cell=Cell(point);
+        cells.TryGetValue(cell,out int prior);
+        samples[used]=(point,fresh,.05f+.05f*s.size,normal.y>.65f,prior);
+        cells[cell]=++used;
+    }
+    float Nearby(Vector3 point,float radius,bool hand=false)
+    {
+        var c=Cell(point);
+        float best=0;
+        for(int x=-1;x<=1;x++)
+        for(int y=-1;y<=1;y++)
+        for(int z=-1;z<=1;z++)
+        {
+            if(!cells.TryGetValue(new Vector3Int(c.x+x,c.y+y,c.z+z),out int i)) continue;
+            while(i>0)
+            {
+                var item=samples[i-1];i=item.next;
+                if(!hand && !item.floor) continue;
+                float r=hand?Mathf.Min(item.radius,radius):radius;
+                if((point-item.point).sqrMagnitude<=r*r) best=Mathf.Max(best,item.fresh);
+            }
+        }
+        return best;
+    }
+    Transform? skull,skullRoot;
+    Vector3 HeadPoint(PlayerControllerB p,bool down)
+    {
+        var skin=p.thisPlayerModel;
+        if(!down || skin==null) return p.gameplayCamera.transform.position;
+        if(skullRoot!=skin.rootBone)
+        {
+            skullRoot=skin.rootBone;skull=null;
+            foreach(var bone in skin.bones)
+                if(bone!=null && BoneNames.Match(bone.name,Limb.Head)){skull=bone;break;}
+        }
+        return skull!=null?skull.position:p.gameplayCamera.transform.position;
+    }
+    void SampleSuit(PlayerControllerB p,Report state,bool crawl)
+    {
+        bool down=(state&Report.Down)!=0;
+        if((state&Report.Blood)!=0 && (state&Report.Loss)!=0)
+            contact.Stain(ref contact.Torso,.065f,1);
+        if(!crawl && !down) return;
+        var camera=p.gameplayCamera;
+        if(camera==null) return;
+        var head=camera.transform;
+        var headPoint=HeadPoint(p,down);
+        var belly=Vector3.Lerp(p.transform.position,headPoint,.45f);
+        float floor=Nearby(belly,.35f);
+        contact.Stain(ref contact.Torso,.18f,floor);
+        contact.Stain(ref contact.Left,.10f,Nearby(belly-p.transform.right*.21f,.35f));
+        contact.Stain(ref contact.Right,.10f,Nearby(belly+p.transform.right*.21f,.35f));
+        contact.Stain(ref contact.Legs,.10f,Nearby(p.transform.position,.35f));
+        if(!ContactBlood.Ground(crawl,down,-head.forward.y)) return;
+        float smear=Nearby(headPoint,.35f);
+        if(smear>0)
+        {
+            contact.Stain(ref contact.Visor,.16f,smear);
+            splash=new Vector2(0,-.12f);
+        }
+    }
     internal bool LocalWear(PlayerControllerB player,out Anatomy damage,out float soil)
     {
         damage=default;soil=0;
@@ -66,6 +144,7 @@ internal sealed partial class Trails
         internal int steps;
         internal Report prior;
         internal Anatomy damage;
+        internal ContactOverlay? overlay;
         internal readonly SuitMarks marks=new();
     }
     sealed class Spot
@@ -74,7 +153,7 @@ internal sealed partial class Trails
         internal Print kind;
         internal Vector3 point,normal;
         internal Quaternion turn;
-        internal float age,size;
+        internal float age,size,spawnTime;
         internal int layer,style;
         internal DecalProjector? projector;
         internal int tile=-1;
@@ -116,6 +195,7 @@ internal sealed partial class Trails
         // Never retire neighbours just to open up a depth slot.
         var existing=marks[nearest];
         existing.age=Mathf.Min(existing.age,s.age);
+        existing.spawnTime=Mathf.Max(existing.spawnTime,s.spawnTime);
         marks.RemoveAt(nearest);marks.Insert(marks.Count-1,existing);
         s.Hide();s.anchor=null;
         pool.Return(marks.Count-1);
@@ -143,8 +223,9 @@ internal sealed partial class Trails
         RestoreLayers();
         ResetSpray();impactPhase=0;
         foreach(var shape in shapes.Values) Object.Destroy(shape);
+        foreach(var w in crew.Values) w.overlay?.Close();
         shapes.Clear();while(MarkCount>0) Recycle(MarkCount-1);warm=0;crew.Clear();gone.Clear();
-        glass=wiping=nextScan=nextScent=0;
+        contact=default;splash=default;cells.Clear();sampleDue=wiping=nextScan=nextScent=0;
     }
 
     // Suit damage follows the skeleton independently of world decals.
@@ -298,16 +379,20 @@ internal sealed partial class Trails
         {
             var packet=pool.active[i].packet;
             packet.Peer=(ulong)(pool.active[i].age*100);
+            packet.Data|=(1+Mathf.Clamp((int)((Time.time-pool.active[i].spawnTime)*100),0,30000))<<8;
             yield return packet;
         }
     }
     internal void Receive(Packet p)
     {
         if(p.Stock==8){PalmHit(p);return;}
+        int elapsed=p.Data>>8;
+        p.Data &= 255;
+        float spawned=Time.time-(elapsed>0?elapsed-1:(float)p.Peer)*.01f;
         if(p.Data<0 || p.Data>(int)Print.Boot || StartOfRound.Instance==null) return;
         var deck=StartOfRound.Instance.elevatorTransform;
         bool ship=(p.Stock&1)!=0;
-        if((p.Stock&4)!=0){ImpactSpot(p);return;}
+        if((p.Stock&4)!=0){ImpactSpot(p,spawned);return;}
         var at=ship?deck.TransformPoint(p.Point):p.Point;
         if(!SolidSurface.Cast(at+Vector3.up*.4f,Vector3.down,out var hit,1.15f,true)) return;
         float coverage=SolidSurface.Footprint(hit,Vector3.up);
@@ -324,7 +409,7 @@ internal sealed partial class Trails
                 if(old.packet.Actor!=p.Actor || (old.packet.Stock&4)!=0 || old.ship!=ship ||
                     (old.kind!=Print.Drop && old.kind!=Print.Pool)) continue;
                 if((old.packet.Point-p.Point).sqrMagnitude>.0001f) break;
-                old.kind=Print.Pool;old.packet=p;old.age=p.Peer*.01f;
+                old.spawnTime=spawned;old.kind=Print.Pool;old.packet=p;old.age=p.Peer*.01f;
                 old.size=Mathf.Min(5.8f*coverage,old.size+.82f);
                 old.style=TraceRules.Style(TraceRules.Seed(p.Point.x,p.Point.y,p.Point.z,p.Arg),false);
                 spots.RemoveAt(i);spots.Add(old);StackSpot(old,false);
@@ -332,7 +417,7 @@ internal sealed partial class Trails
             }
         }
         var normal=ship?deck.InverseTransformDirection(hit.normal):hit.normal;
-        var spot=paths.Rent();spot.impact=false;
+        var spot=paths.Rent();spot.spawnTime=spawned;spot.impact=false;
         spot.packet=p;spot.age=p.Peer*.01f;spot.point=ship?deck.InverseTransformPoint(hit.point):hit.point;
         spot.normal=normal;spot.ship=ship;spot.outdoors=(p.Stock&2)!=0;spot.kind=(Print)p.Data;
         spot.turn=Quaternion.FromToRotation(Vector3.up,normal)*Quaternion.Euler(0,p.Arg,0);
@@ -382,14 +467,15 @@ internal sealed partial class Trails
             w.soil=Mathf.Max(w.soil,.5f);
             if((state&Report.LostLegs)!=0) w.damage.Record(Site.Pelvis,Lesion.Fracture);
             if((state&Report.LostArms)!=0) w.damage.Record(Site.Chest,Lesion.Fracture);
-            if(local) glass=Mathf.Min(1,glass+((state&Report.Heavy)!=0?.8f:.35f));
+
         }
         w.prior=state;
         float dt=Time.deltaTime;
         w.soil=TraceRules.Soil(w.soil,dt,wet,bleed,rain);
-        Touch(p,w,state,wet,deck);
+        Touch(p,w,state,wet,local);
+        if(local && sampling && !wet && !link.Passenger(p.actualClientId,out _)) SampleSuit(p,state,crawl);
         if(wet || !bleed) w.tracking=false;
-        if(wet){w.steps=0;if(local) glass=Mathf.Max(0,glass-dt*.6f);return;}
+        if(wet){w.steps=0;return;}
         if(!link.HostTraces) return;
         bool carried=link.Passenger(p.actualClientId,out _);
         if(bleed)
@@ -426,13 +512,7 @@ internal sealed partial class Trails
         w.distance+=d;
         if(w.distance<(crawl?.36f:.55f)) return;
         w.distance=0;w.left=!w.left;
-        for(int i=MarkCount-1;i>=0;i--)
-        {
-            var s=Mark(i);
-            if(!TraceRules.Fresh(s.age,s.kind) || (p.transform.position-s.World(deck)).sqrMagnitude>.16f) continue;
-            if(!crawl) w.steps=4;
-            break;
-        }
+        if(!crawl && Nearby(p.transform.position,.4f)>.83f) w.steps=4;
         if(crawl && (state&Report.LostArms)!=Report.LostArms)
         {
             if(!TraceRules.HasHand(state,w.left)) w.left=!w.left;
@@ -457,12 +537,17 @@ internal sealed partial class Trails
         if(round.shipIsLeaving)
         {
             if(!leaving) Clear();
+            link.PublishStains(0);
             leaving=true;return;
         }
         leaving=false;
         var deck=round.elevatorTransform;
         if(deck==null || round.allPlayerScripts==null) return;
         Warm(owner);
+        sampling=Time.time>=sampleDue;
+        if(sampling){sampleDue=Time.time+.25f;cells.Clear();used=0;}
+        if(owner==null || owner.isPlayerDead){contact=default;splash=default;}
+        else contact.Age(Time.deltaTime,owner.isUnderwater);
         bool rain=round.currentLevel?.currentWeather is LevelWeatherType.Rainy or LevelWeatherType.Stormy;
         bool render=MarkCount>0 && scale>0 && Film.Shared()!=null;
         if(render) PrepareLayers(round.allPlayerScripts);
@@ -473,6 +558,7 @@ internal sealed partial class Trails
             if(s.age>=TraceRules.Lifetime){Recycle(i);continue;}
             if(s.anchor is not null && s.anchor==null){Recycle(i);continue;}
             var center=s.World(deck);
+            if(sampling) Index(s,center,deck);
             if(!render){s.Hide();continue;}
             var rot=s.anchor!=null?s.anchor.rotation*s.turn:s.ship?deck.rotation*s.turn:s.turn;
             Project(s,center,rot);
@@ -483,16 +569,20 @@ internal sealed partial class Trails
         {
             nextScan=Time.time+1;
             foreach(var pair in crew) if(pair.Key==null || pair.Key.isPlayerDead || !pair.Key.isPlayerControlled) gone.Add(pair.Key!);
-            foreach(var old in gone) crew.Remove(old);
+            foreach(var old in gone){crew[old].overlay?.Close();crew.Remove(old);}
             gone.Clear();
         }
-        if(owner==null) glass=wiping=0;
+        if(owner==null) wiping=0;
         foreach(var p in round.allPlayerScripts)
         {
             if(p==null || p.isPlayerDead || !p.isPlayerControlled || p.thisPlayerModel==null) continue;
             bool self=p==owner;
             var state=self?body.State():link.Read(p.actualClientId);
-            if((state&Report.Active)==0) continue;
+            if((state&Report.Active)==0)
+            {
+                if(crew.TryGetValue(p,out var inactive)) inactive.overlay?.Hide();
+                continue;
+            }
             if(!crew.TryGetValue(p,out var w)) crew[p]=w=new Wear();
             var chart=self?body.Details:link.Details(p.actualClientId);
             if((state&Report.Injured)==0 && (w.prior&Report.Injured)!=0 && !chart.Any)
@@ -506,13 +596,24 @@ internal sealed partial class Trails
                     wiping=Mathf.Min(1,wiping+Time.deltaTime*1.35f);
                     if(wiping>=1)
                     {
-                        if(glass>0) w.gloves[p.isHoldingObject || body.Lost(Limb.RightArm)!=0?0:1]=1;
-                        glass=wiping=0;
+                        if(glass>0)
+                        {
+                            int hand=p.isHoldingObject || body.Lost(Limb.RightArm)!=0?0:1;
+                            w.gloves[hand]=Mathf.Max(w.gloves[hand],glass);
+                            if(hand==0) contact.Left=Mathf.Min(1,contact.Left+glass);
+                            else contact.Right=Mathf.Min(1,contact.Right+glass);
+                        }
+                        contact.Visor=wiping=0;splash=default;
                         body.Life.WipeGlass();
                     }
                 }
                 else wiping=0;
+                link.PublishStains(contact.Packed);
             }
+            ulong levels=self?contact.Packed:link.Stains(p.actualClientId);
+            if(levels!=0 && scale>0 && (!self || Native.Third) && (state&Report.Head)==0)
+                (w.overlay??=new ContactOverlay()).Show(p,levels,state);
+            else w.overlay?.Hide();
             if(scale<=0 || (state&Report.Head)!=0) continue;
             for(int i=0;i<(int)Site.None;i++) w.damage.Record((Site)i,chart[(Site)i]);
             if((state&Report.Down)!=0) continue;
@@ -830,5 +931,136 @@ internal sealed partial class Trails
         s.style=TraceRules.Style(seed,smear);
         s.size*=.94f+((seed>>8)&255)*.00075f;
         s.turn*=Quaternion.Euler(0,TraceRules.Spin(seed,smear),0);
+    }
+}
+
+// One skinned overlay per visible stained suit. Rasterize the suit's UV islands
+// once per mesh; subsequent updates only recolour the small CPU-side mask.
+internal sealed class ContactOverlay
+{
+    const int N=128;
+    static readonly float[] pattern=Pattern();
+    static float[] Pattern()
+    {
+        var noise=new float[N*N];
+        for(int i=0;i<noise.Length;i++) noise[i]=Mathf.PerlinNoise(i%N*.21f+1.3f,i/N*.21f+2.7f);
+        return noise;
+    }
+    readonly byte[] zones=new byte[N*N];
+    readonly Color32[] pixels=new Color32[N*N];
+    SkinnedMeshRenderer? overlay;
+    Material? surface;
+    Texture2D? mask;
+    Mesh? bound;
+    Transform? root;
+    ulong previous;
+    Report removed;
+    float next;
+    static float Cross(Vector2 u,Vector2 v)=>u.x*v.y-u.y*v.x;
+    void Triangle(Vector2 a,Vector2 b,Vector2 c,byte zone)
+    {
+        a*=N;b*=N;c*=N;
+        int x0=Mathf.Max(0,Mathf.FloorToInt(Mathf.Min(a.x,Mathf.Min(b.x,c.x))));
+        int y0=Mathf.Max(0,Mathf.FloorToInt(Mathf.Min(a.y,Mathf.Min(b.y,c.y))));
+        int x1=Mathf.Min(N-1,Mathf.CeilToInt(Mathf.Max(a.x,Mathf.Max(b.x,c.x))));
+        int y1=Mathf.Min(N-1,Mathf.CeilToInt(Mathf.Max(a.y,Mathf.Max(b.y,c.y))));
+        float area=Cross(b-a,c-a);
+        if(Mathf.Abs(area)<.00001f) return;
+        for(int y=y0;y<=y1;y++)
+        for(int x=x0;x<=x1;x++)
+        {
+            var d=new Vector2(x+.5f,y+.5f)-a;
+            float u=Cross(d,c-a)/area,v=Cross(b-a,d)/area;
+            if(u>=0 && v>=0 && u+v<=1) zones[y*N+x]=zone;
+        }
+    }
+    void Bind(PlayerControllerB player,SkinnedMeshRenderer skin)
+    {
+        Close();
+        bound=skin.sharedMesh;root=skin.rootBone;
+        var shader=Shader.Find("HDRP/Lit");
+        if(shader==null || !shader.isSupported) return;
+        var baked=new Mesh();
+        try
+        {
+            Rig.Bake(skin,baked);
+            var vertices=baked.vertices;
+            var uv=baked.uv;
+            if(uv.Length!=vertices.Length) return;
+            var labels=Rig.Classify(skin,player.playerBodyAnimator,vertices);
+            var triangles=baked.triangles;
+            var normals=baked.normals;
+            var forward=skin.transform.InverseTransformDirection(player.transform.forward);
+            Array.Clear(zones,0,zones.Length);
+            for(int i=0;i<triangles.Length;i+=3)
+            {
+                int a=triangles[i],b=triangles[i+1],c=triangles[i+2];
+                var region=labels[b]==labels[c]?labels[b]:labels[a];
+                byte zone=region switch {
+                    Report.Head=>1,Report.LostLeftArm=>3,Report.LostRightArm=>4,
+                    Report.LostLeftLeg=>5,Report.LostRightLeg=>6,_=>2
+                };
+                if(zone==1 && normals.Length==vertices.Length && Vector3.Dot(normals[a],forward)<.25f) continue;
+                Triangle(uv[a],uv[b],uv[c],zone);
+            }
+        }
+        finally { Object.Destroy(baked); }
+        mask=new Texture2D(N,N,TextureFormat.RGBA32,false){wrapMode=TextureWrapMode.Clamp};
+        surface=Visor.Layer(shader,mask,2,"LT contact stains");
+        var go=new GameObject("LT suit stain mask");
+        overlay=go.AddComponent<SkinnedMeshRenderer>();
+        overlay.enabled=false;
+        overlay.shadowCastingMode=ShadowCastingMode.Off;
+        overlay.sharedMesh=bound;overlay.rootBone=root;overlay.bones=skin.bones;
+        overlay.localBounds=skin.localBounds;
+        var materials=new Material[bound.subMeshCount];
+        Array.Fill(materials,surface);
+        overlay.sharedMaterials=materials;
+        previous=0;next=0;
+    }
+    internal void Hide(){if(overlay!=null) overlay.enabled=false;}
+    internal void Show(PlayerControllerB p,ulong packed,Report loss)
+    {
+        var skin=p.thisPlayerModel;
+        if(packed==0 || skin==null || skin.sharedMesh==null){Hide();return;}
+        if(bound!=skin.sharedMesh || root!=skin.rootBone) Bind(p,skin);
+        if(overlay==null || surface==null || mask==null) return;
+        var t=skin.transform;
+        overlay.transform.SetPositionAndRotation(t.position,t.rotation);
+        overlay.transform.localScale=t.lossyScale;
+        overlay.gameObject.layer=skin.gameObject.layer;
+        loss&=Report.Loss;
+        if(loss!=removed && Time.time<next){Hide();return;}
+        overlay.enabled=true;
+        if((previous==packed && removed==loss) || Time.time<next) return;
+        bool dirty=(previous<<24)!=(packed<<24) || removed!=loss;
+        next=Time.time+.25f;previous=packed;removed=loss;
+        var stain=ContactBlood.From(packed);
+        surface.SetFloat("_Smoothness",.15f+.55f*stain.Fresh);
+        surface.SetColor("_SpecularColor",new Color(.025f,.012f,.012f)*stain.Fresh);
+        if(!dirty) return;
+        surface.SetColor("_BaseColor",new Color32(61,4,6,255));
+        for(int i=0;i<pixels.Length;i++)
+        {
+            float amount=zones[i] switch {
+                1=>stain.Visor,2=>stain.Torso,
+                3 when (loss&Report.LostLeftArm)==0=>stain.Left,
+                4 when (loss&Report.LostRightArm)==0=>stain.Right,
+                5 when (loss&Report.LostLeftLeg)==0=>stain.Legs,
+                6 when (loss&Report.LostRightLeg)==0=>stain.Legs,_=>0
+            };
+            if(amount<=0){pixels[i]=default;continue;}
+            float noise=pattern[i];
+            float alpha=Mathf.Clamp01((noise-.57f+.38f*amount)*6)*Mathf.Sqrt(amount);
+            pixels[i]=new Color32(255,255,255,(byte)(236*alpha));
+        }
+        mask.SetPixels32(pixels);mask.Apply(false,false);
+    }
+    internal void Close()
+    {
+        if(overlay!=null){Hide();Object.Destroy(overlay.gameObject);}
+        if(surface!=null) Object.Destroy(surface);
+        if(mask!=null) Object.Destroy(mask);
+        bound=null;root=null;overlay=null;surface=null;mask=null;
     }
 }

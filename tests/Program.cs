@@ -887,6 +887,24 @@ round.shipIsLeaving = false;
 local.health = 100;
 local.disableInteract = false;
 Tick();
+{
+    Check(ContactBlood.Hit(.30f,-.5f,.01f) && !ContactBlood.Hit(.31f,-.5f,.01f),"spray radius 55 cm");
+    Check(!ContactBlood.Hit(.01f,-.25f,1) && !ContactBlood.Hit(.01f,-1,-1),"reject rear and outgoing spray");
+    Check(ContactBlood.Ground(true,false,.58f) && !ContactBlood.Ground(true,false,.57f)
+        && !ContactBlood.Ground(false,false,1) && ContactBlood.Ground(false,true,0),"face down or collapsed ground contact");
+    Check(ContactBlood.Freshness(-1)==1 && ContactBlood.Freshness(30)==.75f &&
+        ContactBlood.Freshness(90)==.25f && ContactBlood.Freshness(121)==0,"two minute blood freshness");
+    var marks=new ContactBlood();
+    marks.Stain(ref marks.Torso,.4f,1);
+    marks.Stain(ref marks.Left,.4f,.20f);
+    Check(marks.Visor==0 && marks.Left<.02f && marks.Torso==.4f,"dry contact is faint and suit does not stain visor");
+    marks.Age(60,false);
+    Check(marks.Torso==.4f && marks.Fresh==.5f,"stains dry without washing away");
+    marks.Age(1,true);
+    Check(marks.Packed==0,"washed suit sends clean mask");
+    const ulong packed=0xFFEE76312901UL;
+    Check(ContactBlood.From(packed).Packed==packed,"six byte stain precision");
+}
 var host = NetworkManager.Singleton;
 NetworkManager.Singleton = new NetworkManager(15);
 var patient = new TraumaState();
@@ -900,10 +918,17 @@ Tick();
 patient.Life.KnockOut(Blackout.Fall, 45, 1, 0);
 patientLink.Publish(patient.State());
 Check(!spring.Update(other) && spring.Update(local), "remote blackout relayed without hiding host");
+var stainHost=(FieldSession)typeof(Plugin).GetField("field",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(plugin)!;
+patientLink.PublishStains(0xFFEE76312901UL);
+Check(stainHost.Stains(15)==0xFFEE76312901UL && patientLink.Stains(15)==stainHost.Stains(15),"compact mask relayed to owner and host");
+patientLink.PublishStains(0);
+Check(stainHost.Stains(15)!=0,"mask updates throttled");
 World.lookingAt = other;
 keys[Key.U].isPressed = true;
 Tick(2.6f);
 Check(!patient.Life.Down && plugin.Body.Kit.Count(Supply.Bandage) == 2, "teammate woken without supplies");
+patientLink.PublishStains(0);
+Check(stainHost.Stains(15)==0 && patientLink.Stains(15)==0,"clean mask clears all peers");
 keys[Key.U].isPressed = false;
 Tick();
 patient.Hit(Impact.Wound, 20, true, 20, 25, 15);
@@ -1305,6 +1330,7 @@ Check(!plugin.Body.Carrying && !patient.Carried && patient.Speed==.18f,"passenge
     Check(!patient.Carried && !plugin.Body.Occupied,"fall releases both players");
     CarryKey();
     Check(patient.Transport==Rescue.Support,"one leg permits shoulder support");
+    patientLink.PublishStains(0xAB1122334455UL);
     var helperPlayer=new PlayerControllerB{actualClientId=20};
     World.players[20]=helperPlayer;
     NetworkManager.Singleton=new NetworkManager(20);
@@ -1312,6 +1338,7 @@ Check(!plugin.Body.Carrying && !patient.Carried && patient.Speed==.18f,"passenge
     var helperLink=new FieldSession(helperBody,new Wire(),_=>{},new Cases());
     NetworkManager.Singleton=host;
     helperLink.Publish(helperBody.State());
+    Check(helperLink.Stains(15)==0xAB1122334455UL,"late join receives active stain mask");
     Check(helperLink.Passenger(15,out var lead) && lead==0,"joining player receives current rescue");
     var kept=Example(7201,"Air horn");
     other.ItemSlots[0]=kept;
