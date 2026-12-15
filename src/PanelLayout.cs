@@ -250,7 +250,7 @@ internal abstract class PanelLayout
         Label(115,0,99,13, body.Life.AirGauge, air,true,true);
         Bars(9,22,205,5,body.Life.Air,air,23);
         Label(7,48,207,12,body.Life.PulseText,body.Life.Pulse>=150?Danger:Accent,true);
-        uint eye = body.Life.NextBlink < 1 ? Danger : Muted;
+        uint eye = body.Life.EyesClosed ? Danger : Muted;
         Label(7,28,139,12,"[" + blink + "] BLINK",eye,true);
         Label(138,28,76,12,body.Life.EyeCue,eye,true,true);
     }

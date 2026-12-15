@@ -10,6 +10,32 @@ public sealed partial class Plugin
 {
     internal float GlassLight=>atmosphere.GlassLight;
 }
+// HDRP 12 has manual focus ranges but no Gaussian DepthOfField mode.
+// Blur only the gameplay scene before post-processing and HUD composition.
+[System.Serializable]
+internal sealed class FaintBlur : CustomPass
+{
+    internal Camera? View;
+    internal float Strength;
+    RTHandle? scratch;
+
+    protected override void Execute(CustomPassContext ctx)
+    {
+        if(Strength<=.01f || ctx.hdCamera.camera!=View || ctx.cameraColorBuffer.rt==null ||
+            ctx.cameraColorBuffer.rt.antiAliasing>1) return;
+        scratch??=RTHandles.Alloc(Vector2.one,colorFormat:ctx.cameraColorBuffer.rt.graphicsFormat,
+            filterMode:FilterMode.Bilinear,name:"LT defocus");
+        CustomPassUtils.GaussianBlur(ctx,ctx.cameraColorBuffer,ctx.cameraColorBuffer,scratch,
+            sampleCount:9,radius:5*Strength,downSample:false);
+    }
+
+    protected override void Cleanup()
+    {
+        scratch?.Release();
+        scratch=null;
+    }
+}
+
 internal sealed class Atmosphere
 {
     internal float GlassLight=>Mathf.InverseLerp(.035f,.7f,luminance);
@@ -21,7 +47,8 @@ internal sealed class Atmosphere
     Bloom? bloom;
     MotionBlur? blur;
     DepthOfField? focus;
-    float narrow,defocus;
+    FaintBlur? gaussian;
+    float narrow,defocus,exposureSpeed;
     internal static bool Torch(PlayerControllerB player)=>
         (player.currentlyHeldObjectServer is FlashlightItem held && held.isBeingUsed) ||
         (player.pocketedFlashlight is FlashlightItem pocket && pocket.isBeingUsed);
@@ -37,7 +64,7 @@ internal sealed class Atmosphere
     float nextDiagnostic;
     internal string Performance=>frames.Summary;
     internal bool Diagnostic;
-    internal string Status="LT 0.31.1 | Waiting for player";
+    internal string Status="LT 0.32.0 | Waiting for player";
     readonly Dictionary<int,AudioClip> sounds=new();
     AudioSource? heartbeat;
     float nextBeat,scan,threat;
@@ -53,7 +80,7 @@ internal sealed class Atmosphere
     void Sample(Camera cam)
     {
         if(pending || Time.unscaledTime<next) return;
-        next=Time.unscaledTime+.1f;
+        next=Time.unscaledTime+1f/12;
         if(cam.targetTexture==null || !SystemInfo.supportsAsyncGPUReadback)
         {
             LightProbes.GetInterpolatedProbe(cam.transform.position,null,out var sh);
@@ -90,7 +117,7 @@ internal sealed class Atmosphere
         var life=body.Life;
         var cam=player.gameplayCamera;
         if(cam==null) return;
-        if(!life.Down && !life.EyesClosed) Sample(cam);
+        if(!life.EyesClosed && !body.Terminal && cam.enabled) Sample(cam);
         float bright=Mathf.InverseLerp(.48f,.9f,luminance);
         bool moving=player.moveInputVector.sqrMagnitude>.01f && !life.Down;
         bool sprint=player.isSprinting && body.CanRun && moving;
@@ -142,15 +169,16 @@ internal sealed class Atmosphere
             if(gain>0) heartbeat.PlayOneShot(Sound(-1),gain);
         }
         eyes.Update(life.EyesClosed && !life.Down?0:Time.deltaTime,luminance,!life.Down && !body.Terminal,Plugin.GlareScale,Torch(player));
-        adapt=eyes.EV;
+        if(eyes.Flash) life.Flash();
+        adapt=Mathf.SmoothDamp(adapt,eyes.EV,ref exposureSpeed,.12f,2,Time.deltaTime);
         float fade=life.Down?0:life.Distress;
         float smooth=1-Mathf.Exp(-6*Time.deltaTime);
         narrow+=((life.Down?0:Mathf.Max(life.Tunnel(beat),.58f*life.Strain))*Plugin.GlareScale-narrow)*smooth;
-        defocus+=(Mathf.Max(.47f*life.Tears,Mathf.Max(life.Hypoxia,life.ShockFade))*Plugin.GlareScale-defocus)*smooth;
+        defocus+=(Mathf.Max(life.Hypoxia,life.ShockFade)*Plugin.GlareScale-defocus)*smooth;
         if(narrow<.001f) narrow=0;
         if(volume==null && (Mathf.Abs(adapt)>.001f || body.Sight>0 || narrow>0 || fade>0 || defocus>.002f))
         {
-            var obj=new GameObject("LT outdoor adaptation");
+            var obj=new GameObject("LT Human Vision");
             var hd=cam.GetComponent<HDAdditionalCameraData>();
             if(hd!=null)
             {
@@ -170,12 +198,17 @@ internal sealed class Atmosphere
             focus.nearFocusStart.Override(0);
             focus.nearFocusEnd.Override(.1f);
             volume.sharedProfile=profile;
+            var passes=obj.AddComponent<CustomPassVolume>();
+            passes.isGlobal=true;
+            passes.injectionPoint=CustomPassInjectionPoint.BeforePostProcess;
+            gaussian=new FaintBlur {name="LT pre-faint",enabled=false};
+            passes.customPasses.Add(gaussian);
         }
         if(volume!=null && color!=null)
         {
             // Fade the override itself, including when returning to the game's grade.
-            color.postExposure.Override(adapt<0?-.42f:1.48f);
-            float normal=Mathf.Clamp01(adapt/(adapt<0?-.42f:1.48f));
+            color.postExposure.Override(adapt<0?-.42f:.9f);
+            float normal=Mathf.Clamp01(adapt/(adapt<0?-.42f:.9f));
             float visual=life.Down?0:body.Sight;
             volume.weight=Mathf.Max(Mathf.Max(normal,visual),Mathf.Max(defocus,Mathf.Max(fade,narrow)));
             float weight=Mathf.Max(.001f,volume.weight);
@@ -184,6 +217,12 @@ internal sealed class Atmosphere
             color.contrast.Override(-32*strength);
             color.colorFilter.Override(Color.Lerp(Color.white,new Color(.68f,.83f,1),life.ShockFade/weight));
             color.saturation.overrideState=color.contrast.overrideState=color.colorFilter.overrideState=fade>0;
+            if(gaussian!=null)
+            {
+                gaussian.View=cam;
+                gaussian.Strength=defocus;
+                gaussian.enabled=defocus>.01f;
+            }
             if(focus!=null)
             {
                 focus.active=defocus>.005f;
@@ -207,6 +246,7 @@ internal sealed class Atmosphere
                 aberration.active=visual>0;
                 if(visual>0) aberration.intensity.Override(.52f*visual/volume.weight);
             }
+            color.postExposure.overrideState=normal>.0001f;
             if(volume.weight>normal) color.postExposure.Override(adapt/weight);
         }
     }
@@ -252,7 +292,7 @@ internal sealed class Atmosphere
         if(Diagnostic && Time.unscaledTime>=nextDiagnostic)
         {
             nextDiagnostic=Time.unscaledTime+.25f;
-            Status=$"LT 0.31.1 | {Native.BodyStatus} | glass {Visor.GlassStatus} | fog {body.Life.Fog:P0} | blood {Plugin.Instance?.trails.glass:P0}";
+            Status=$"LT 0.32.0 | {Native.BodyStatus} | glass {Visor.GlassStatus} | fog {body.Life.Fog:P0} | blood {Plugin.Instance?.trails.glass:P0}";
         }
         foreach(var p in StartOfRound.Instance.allPlayerScripts)
         {
@@ -273,7 +313,8 @@ internal sealed class Atmosphere
         if(bloom!=null) Object.Destroy(bloom);
         if(blur!=null) Object.Destroy(blur);
         if(focus!=null) Object.Destroy(focus);
-        narrow=defocus=0;
+        gaussian=null;
+        exposureSpeed=narrow=defocus=0;
         if(color!=null) Object.Destroy(color);
         if(profile!=null) Object.Destroy(profile);
         if(probe!=null) Object.Destroy(probe);

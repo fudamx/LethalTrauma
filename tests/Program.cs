@@ -520,9 +520,9 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
 {
     var eyes=new EyeAdaptation();
     void TickEyes(float light,int frames){for(int i=0;i<frames;i++) eyes.Update(1f/60,light,true);}
-    TickEyes(.02f,90);Check(eyes.EV<-.2f && eyes.EV>=-.42f,"soft dark entry");
-    TickEyes(.02f,420);Check(eyes.EV>.98f,"dark adaptation");
-    TickEyes(.8f,10);TickEyes(.03f,90);Check(eyes.EV>.98f,"isolated flare ignored");
+    TickEyes(.02f,90);Check(eyes.EV>=0 && eyes.EV<.05f,"soft dark entry");
+    TickEyes(.02f,420);Check(eyes.EV>.87f && eyes.EV<=.9f,"dark adaptation");
+    TickEyes(.8f,10);TickEyes(.03f,90);Check(eyes.EV>.87f && eyes.EV<=.9f,"isolated flare ignored");
     TickEyes(.8f,32);Check(eyes.Glare>.45f && eyes.EV<1,"pupil contracts on exit");
     TickEyes(.8f,360);Check(eyes.EV<.01f,"glare fades");
     float[] patch=new float[48];Array.Fill(patch,.02f);patch[1]=1;
@@ -557,19 +557,19 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
 }
 {
     var breathGlass=new Vitals();
-    breathGlass.Tick(.02f,true,false,false,false,18,()=>6,0,0);
-    breathGlass.Tick(.25f,false,false,false,false,18,()=>6,0,0);
+    breathGlass.Tick(.02f,true,false,false,false,18,0,0);
+    breathGlass.Tick(.25f,false,false,false,false,18,0,0);
     Check(breathGlass.Fog>.25f,"single resting breath clouds glass");
-    for(int n=0;n<6;n++) breathGlass.Tick(.05f,true,false,false,false,18,()=>6,0,0);
+    for(int n=0;n<6;n++) breathGlass.Tick(.05f,true,false,false,false,18,0,0);
     Check(breathGlass.Fog<.5f,"taps cannot stack condensation without limit");
     breathGlass.WipeGlass();
-    breathGlass.Tick(.9f,true,false,false,false,18,()=>6,0,0);
-    breathGlass.Tick(.5f,false,false,false,false,18,()=>6,0,0);
+    breathGlass.Tick(.9f,true,false,false,false,18,0,0);
+    breathGlass.Tick(.5f,false,false,false,false,18,0,0);
     Check(breathGlass.Fog>0,"outer wipe preserves breath condensation");
     breathGlass.Pulse=86;
-    breathGlass.Tick(1,false,false,false,false,18,()=>6,0,0);
+    breathGlass.Tick(1,false,false,false,false,18,0,0);
     Check(breathGlass.Fog<.5f,"rest allows moisture to fade");
-    breathGlass.Tick(.1f,false,false,false,true,18,()=>6,0,0);
+    breathGlass.Tick(.1f,false,false,false,true,18,0,0);
     Check(breathGlass.Fog==0,"submerged glass clears");
     var helmet=new Vitals();
     helmet.ImpactMark(14);
@@ -577,10 +577,10 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
     helmet.ImpactMark(60);
     Check(helmet.Scuffs>.5f,"damage accumulates");
     helmet.Pulse=180;
-    helmet.Tick(3,false,false,true,false,18,()=>6,0,0);
+    helmet.Tick(3,false,false,true,false,18,0,0);
     Check(helmet.Fog==0,"sprint alone does not fog visor");
-    helmet.Tick(.6f,true,false,true,false,18,()=>6,0,0,true);
-    helmet.Tick(.3f,false,false,true,false,18,()=>6,0,0);
+    helmet.Tick(.6f,true,false,true,false,18,0,0,true);
+    helmet.Tick(.3f,false,false,true,false,18,0,0);
     Check(helmet.Fog>.5f && helmet.AirGauge.Length==10,"exhale fogs visor and gauge responds");
     float peak=TraceRules.Condensation(.5f,.12f,1);
     Check(GlassRules.FogOpacity(0)==0 && GlassRules.FogOpacity(.5f)>0 &&
@@ -598,13 +598,13 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
     float beforeWipe=helmet.Fog;
         helmet.WipeGlass();
     Check(helmet.Fog==beforeWipe && helmet.Scuffs>.5f,"wiping leaves internal moisture and scratches");
-    helmet.Tick(1.9f,false,false,true,false,18,()=>6,0,0);
+    helmet.Tick(1.9f,false,false,true,false,18,0,0);
     Check(helmet.Fog>0,"exertion still fogs wiped glass");
-    helmet.Tick(.4f,true,false,true,false,18,()=>6,0,0,true);
-    helmet.Tick(.6f,false,false,true,false,18,()=>6,0,0);
+    helmet.Tick(.4f,true,false,true,false,18,0,0,true);
+    helmet.Tick(.6f,false,false,true,false,18,0,0);
     Check(helmet.Fog>0,"breathing fogs the glass again");
     helmet.Pulse=72;
-    helmet.Tick(10,false,false,false,false,18,()=>6,0,0);
+    helmet.Tick(10,false,false,false,false,18,0,0);
     Check(helmet.Fog<.05f,"rest clears mist");
     helmet.Reset();
     Check(helmet.Scuffs==0 && helmet.Fog==0 && helmet.Precision.Contains("72 BPM"),"fresh visor and accessible vital signs");
@@ -621,7 +621,7 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
     warning.Circulation(.46f,0,false);
     Check(warning.Collapse==0 && warning.Struggle==0,"stopping blood loss releases controls");
     warning.Reset();
-    bool Step(float dt,bool tap=false,bool hold=false)=>warning.Tick(dt,tap,false,false,false,18,()=>6,0,0,hold);
+    bool Step(float dt,bool tap=false,bool hold=false)=>warning.Tick(dt,tap,false,false,false,18,0,0,hold);
     Step(18);
     Step(.9f);
     float narrow=warning.Tunnel(0);
@@ -657,7 +657,7 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
     var events=new System.Collections.Generic.List<Breath>();
     gas.RespiratoryEvent=data=>events.Add(BreathEvent.Kind(data));
     bool Advance(float dt,bool press=false,bool key=false,bool sprint=false)=>
-        gas.Tick(dt,press,false,sprint,false,18,()=>6,0,0,key);
+        gas.Tick(dt,press,false,sprint,false,18,0,0,key);
     Advance(12);
     Check(gas.LungAir<.34f && gas.SpO2>.98f && gas.CO2>.45f,"diffusion keeps blood oxygenated while air drops");
     Check(Medicine.Readout(Supply.Monitor,model.Monitor,Report.Active,default).Contains("SpO2 100%"),"monitor reports blood saturation independently");
@@ -742,7 +742,7 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
     gas.Reset();
     Advance(13.5f);
     var chunked=new Vitals();
-    for(int i=0;i<540;i++) chunked.Tick(.025f,false,false,false,false,18,()=>6,0,0);
+    for(int i=0;i<540;i++) chunked.Tick(.025f,false,false,false,false,18,0,0);
     Check(chunked.LungAir==gas.LungAir && chunked.SpO2==gas.SpO2 && chunked.CO2==gas.CO2,"fixed gas tick is independent of frame partition");
     foreach(var kind in Enum.GetValues<Breath>())
     {
@@ -759,9 +759,11 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
 }
 var life = new Vitals();
 bool Breathe(float dt, bool inhale=false, bool run=false, bool water=false, bool key=false)
-    => life.Tick(dt, inhale, false, run, water, 18f, () => 6f, 0, 0, key);
+    => life.Tick(dt, inhale, false, run, water, 18f, 0, 0, key);
 Breathe(6);
-Check(life.EyesClosed, "automatic blink");
+Check(!life.EyesClosed, "no idle blink");
+life.Tick(.01f,false,true,false,false,18,0,0);
+Check(life.EyesClosed,"manual blink");
 Breathe(.05f);
 Check(life.Lid == 1, "fully closed eye interval");
 Breathe(.07f);
@@ -819,7 +821,7 @@ Check(life.TimeLeft==30,"four missing limbs add twelve seconds");
 life.Reset();life.Stress(5,1,1,false);
 Check(life.Pulse>150 && life.AirMultiplier>1.6f,"fear raises adrenaline, pulse and oxygen demand");
 Breathe(2.4f);
-Check(life.EyesClosed && life.Air<.96f && life.Rhythm==Breath.Release,"light shortens blink interval without automatic breaths");
+Check(!life.EyesClosed && life.Air<.96f && life.Rhythm==Breath.Release,"steady light does not cause blinking");
 life.Stress(45,0,0,false);
 Check(life.Pulse<75 && life.AirMultiplier==1,"pulse recovers at rest");
 life.Reset();
@@ -1470,10 +1472,10 @@ Tick(.6f);
 patientLink.TickGas(.6f);
 Check(patient.Life.Sealed && patientLink.Pressure(gasId) is >.98f and <1,"hose relays pressure from host");
 patient.Life.Irritant=true;
-patient.Life.Tick(2,false,false,true,true,20,()=>6,0,0);
+patient.Life.Tick(2,false,false,true,true,20,0,0);
 Check(patient.Life.Air<.99f,"sealed mask still requires manual breathing");
-patient.Life.Tick(1.6f,true,false,true,true,20,()=>6,0,0,true);
-Check(patient.Life.Air>.99f && patient.Life.SpO2>.98f && patient.Life.Tears==0,"sealed mask supplies oxygen underwater and excludes steam");
+patient.Life.Tick(1.6f,true,false,true,true,20,0,0,true);
+Check(patient.Life.Air>.99f && patient.Life.SpO2>.98f && !patient.Life.EyesClosed,"sealed mask supplies oxygen underwater and excludes steam");
 patient.Life.Irritant=false;
 World.near=false;
 Tick();
@@ -1506,10 +1508,40 @@ var whistle=BreathSound.Regulator(false,true);
 Check(!regulator.AsSpan().SequenceEqual(whistle) && Array.TrueForAll(whistle,x=>Math.Abs(x)<=1) &&
     BreathSound.Regulator(true,false).Length>regulator.Length,"valve whistle and longer expiration are distinct");
 var goggles=new Vitals();
-goggles.Tick(.4f,false,false,false,true,20,()=>6,0,0);
-Check(goggles.Tears>.8f && goggles.Squint>.4f,"immersed eyes squint and tear up");
+goggles.Tick(.4f,false,false,false,true,20,0,0);
+goggles.Irritant=true;
+goggles.Tick(.4f,false,false,false,true,20,0,0);
+Check(!goggles.EyesClosed && goggles.Lid==0,"steam and water stay outside the visor");
+goggles.HeadImpact(35,false,false,false);
+goggles.HeadImpact(19,false,false,true);
+goggles.HeadImpact(24,false,true,false);
+goggles.Tick(.2f,false,false,false,false,20,0,0);
+Check(goggles.Diplopia==0 && goggles.Scuffs==0,"no ghost for non-head hits or light trauma");
+foreach(var hit in new[]{(25,false,false,true),(25,false,true,false),(10,true,false,false)})
+{
+    goggles.HeadImpact(hit.Item1,hit.Item2,hit.Item3,hit.Item4);
+    goggles.Tick(.2f,false,false,false,false,20,0,0);
+    Check(goggles.Diplopia==1,"impact starts a short ghost");
+    goggles.Tick(3,false,false,false,false,20,0,0);
+    Check(goggles.Diplopia is >0 and <1,"ghost fades");
+    goggles.Tick(.81f,false,false,false,false,20,0,0);
+    Check(goggles.Diplopia==0,"ghost expires");
+}
 goggles.WipeGlass();
-Check(goggles.Tears>.8f && goggles.Squint>.4f,"wipe preserves irritation");
+Check(goggles.Scuffs>0,"cracks remain after wipe");
+goggles.Reset();
+goggles.Flash();
+goggles.Tick(.02f,false,false,false,false,20,0,0);
+Check(goggles.EyesClosed,"flash reflex");
+goggles.Tick(7,false,false,false,false,20,0,0);
+Check(!goggles.EyesClosed,"no periodic blink after flash");
+goggles.Debt=.95f;
+goggles.Tick(.02f,false,false,false,false,20,0,0);
+Check(goggles.EyesClosed,"fatigue blink");
+goggles.Reset();
+goggles.Circulation(.48f,0,false);
+goggles.Tick(.02f,false,false,false,false,20,0,0);
+Check(goggles.EyesClosed,"blood loss blink");
 var lampEyes=new EyeAdaptation();
 for(int i=0;i<90;i++) lampEyes.Update(.1f,.01f,true);
 float darkEV=lampEyes.EV;
@@ -1520,7 +1552,7 @@ for(int i=0;i<20;i++)
     lampEyes.Update(.1f,.01f,true,1,true);
     smoothLamp&=Math.Abs(lampEyes.EV-beforeLamp)<=.1601f;
 }
-Check(smoothLamp && darkEV>.9f && lampEyes.EV<.05f,"torch contracts adapted eyes within exposure rate limits");
+Check(smoothLamp && darkEV>.88f && darkEV<=.9f && lampEyes.EV<.05f,"torch contracts adapted eyes within exposure rate limits");
     other.isUnderwater=false;
     patientLink.Publish(patient.State());
     var relief=Give(local,Supply.Relief);
@@ -1626,7 +1658,7 @@ Tick(.3f);
 Check(!plugin.Body.Carrying && !patient.Carried && folded.IsSpawned,"losing the stretcher releases the patient");
 CarryKey();
 patient.Life.Wake();
-patient.Life.Tick(3.1f,false,false,false,false,20,()=>6,0,0);
+patient.Life.Tick(3.1f,false,false,false,false,20,0,0);
 patientLink.Publish(patient.State());
 Time.time+=.3f;
 Tick();

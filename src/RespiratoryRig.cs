@@ -138,6 +138,7 @@ internal sealed class RespiratoryRig
         gas=false;
     }
 
+    internal static bool InSteam=>Time.time<steamUntil;
     static float steamUntil,nextGas;
     static bool gas;
     static readonly Collider[] triggers=new Collider[48];

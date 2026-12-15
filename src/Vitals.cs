@@ -49,15 +49,21 @@ internal sealed partial class Vitals
     }
     internal bool Sealed;
     internal float Strain=>Unit(Math.Max(Adrenaline,Math.Max(Panic,(Pulse-110)/80)));
-    internal float Tears {get;private set;}
-    internal float Squint {get;private set;}
-    float duration=BlinkSeconds;
-    bool irritated;
+    float duration=BlinkSeconds, reflexCooldown, doubleTime;
+    bool flash;
+    internal void Flash()=>flash=true;
+    internal float Diplopia=>Down?0:Unit((4-doubleTime)*6)*Unit(doubleTime/2);
+    internal void HeadImpact(int damage,bool blast,bool fall,bool bluntHead)
+    {
+        if(!(blast && damage>0 || fall && damage>=25 || bluntHead && damage>=20)) return;
+        doubleTime=4;
+        ImpactMark(damage);
+    }
     internal void RepairGlass()=>Scuffs=0;
     internal float Scuffs {get;private set;}
     internal void ImpactMark(int damage)
     {
-        if(damage>=15) Scuffs=Math.Min(1,Scuffs+damage*.009f);
+        if(damage>=20) Scuffs=Math.Min(1,Scuffs+damage*.009f);
     }
     internal string AirGauge
     {
@@ -67,13 +73,12 @@ internal sealed partial class Vitals
             return "["+new string('|',n)+new string('.',8-n)+"]";
         }
     }
-    internal string EyeCue=>NextBlink<1?"NOW":NextBlink<2?"Soon":"Ready";
-    internal string Precision=>$"Air {Air:P0}   SpO2 {SpO2:P0}   Blink {NextBlink:0.0}s   {(int)Math.Round(Pulse)} BPM";
+    internal string EyeCue=>EyesClosed?"Closed":"Ready";
+    internal string Precision=>$"Air {Air:P0}   SpO2 {SpO2:P0}   Eyes {EyeCue}   {(int)Math.Round(Pulse)} BPM";
     public float Air => LungAir;
     public float TimeLeft { get; private set; }
     public Blackout Cause { get; private set; }
     public bool Down => TimeLeft > 0;
-    public float NextBlink { get; private set; } = 6f;
     private float closed, emptySeconds;
     private float recoil,startTilt;
     public float HeadTilt => Math.Max(Hypoxia,startTilt*recoil*recoil*(3f-2f*recoil));
@@ -123,9 +128,9 @@ internal sealed partial class Vitals
     }
     public const float BlinkSeconds = .115f;
 
-    public void Reset(float next = 6f)
+    public void Reset()
     {
-        irritated=Sealed=false; Tears=Squint=0;
+        flash=Sealed=false; reflexCooldown=doubleTime=0;
         drySeconds=exhale=Fog=Scuffs=Pressure=Recovery=Debt=Fear=Adrenaline=Light=0; Pulse=72; Missing=0;
         Circulation(1,0,false);
         ResetRespiration();
@@ -133,7 +138,6 @@ internal sealed partial class Vitals
         GaspStarted=Shallow=false;
         recoil=startTilt=emptySeconds = closed = TimeLeft = 0;
         Cause = Blackout.None;
-        NextBlink = next;
     }
 
     public void KnockOut(Blackout cause, int damage, int fractures, int bleeding)
@@ -167,7 +171,7 @@ internal sealed partial class Vitals
         GaspStarted=Shallow=false;
         recoil=startTilt=emptySeconds = TimeLeft = closed = 0;
         Recovery=Cause==Blackout.None?0:1;
-        NextBlink = Math.Max(2f, NextBlink);
+        reflexCooldown=2;
         LungAir = Math.Max(.7f, Air);
         SpO2=Math.Max(.94f,SpO2); CO2=0;
         InterruptBreath();
@@ -176,7 +180,7 @@ internal sealed partial class Vitals
 
     // Timers use scaled game seconds.
     public bool Tick(float dt, bool inhale, bool blink, bool running, bool submerged,
-        float airSeconds, Func<float> interval, int fractures, int bleeding, bool holding=false)
+        float airSeconds, int fractures, int bleeding, bool holding=false)
     {
         GaspStarted=false;
         Gasp=Math.Max(0,Gasp-dt*3);
@@ -192,17 +196,16 @@ internal sealed partial class Vitals
         }
         recoil=Math.Max(0,recoil-dt/.68f);
         closed = Math.Max(0, closed - dt);
-        bool exposed=(submerged || Irritant) && !Sealed;
-        if(irritated!=exposed) NextBlink=0;
-        irritated=exposed;
-        Tears+=((exposed?1:0)-Tears)*(1-(float)Math.Exp(-dt*(exposed?6:.85f)));
-        Squint+=((exposed?.52f:.14f*Tears)-Squint)*(1-(float)Math.Exp(-12*dt));
-        NextBlink -= dt*(1f+1.6f*Light);
-        if (NextBlink <= 0f || (blink && closed <= 0))
+        doubleTime=Math.Max(0,doubleTime-dt);
+        reflexCooldown=Math.Max(0,reflexCooldown-dt);
+        bool exhausted=Debt>=.9f || ShockFade>=.7f;
+        bool reflex=flash || (exhausted && reflexCooldown<=0);
+        flash=false;
+        if(closed<=0 && (blink || reflex))
         {
-            duration=exposed?.085f:BlinkSeconds+.24f*Unit(Math.Max(Debt-.4f,Panic)+Tears*.65f);
-            closed = duration;
-            NextBlink = exposed?.56f:interval();
+            duration=blink?BlinkSeconds:exhausted?.24f:.14f;
+            closed=duration;
+            reflexCooldown=6;
         }
         return RespiratoryTick(dt,inhale,holding,running,submerged,airSeconds,fractures,bleeding);
     }
@@ -349,6 +352,7 @@ internal sealed class EyeAdaptation
     }
     internal float EV {get;private set;}
     internal float Glare {get;private set;}
+    internal bool Flash {get;private set;}
     float filtered=.35f, dwell, elapsed, cooldown;
     bool dark;
 
@@ -364,6 +368,7 @@ internal sealed class EyeAdaptation
 
     internal void Update(float dt,float light,bool active,float glareScale=1,bool torch=false)
     {
+        Flash=false;
         if(!active)
         {
             EV=Glare=dwell=elapsed=cooldown=0;
@@ -383,6 +388,7 @@ internal sealed class EyeAdaptation
         {
             // Only sustained darkness followed by strong light produces glare.
             Glare=Math.Clamp(glareScale,0,1)*Math.Clamp((elapsed-2)/3,0,1)*Math.Clamp((filtered-.32f)/.3f,0,1);
+            Flash=Glare>=.4f;
             dark=false;dwell=0;cooldown=2.5f;
         }
         float target=0;
@@ -390,7 +396,7 @@ internal sealed class EyeAdaptation
         {
             elapsed+=dt;
             float t=Math.Clamp((elapsed-.45f)/5.5f,0,1);
-            target=-.42f+1.42f*t*t*(3-2*t);
+            target=.9f*t*t*(3-2*t);
         }
         else
         {
@@ -398,7 +404,7 @@ internal sealed class EyeAdaptation
             Glare*= (float)Math.Exp(-dt*1.35f);
         }
         float step=(target-EV)*(1-(float)Math.Exp(-dt*(Glare>.5f?8:3)));
-        EV+=Math.Clamp(step,-dt*1.25f,dt*1.6f);
+        EV=Math.Clamp(EV+Math.Clamp(step,-dt*1.25f,dt*1.6f),-.42f,.9f);
         if(!dark && EV<.0001f && EV>-.0001f && target<.0001f) EV=0;
     }
 }

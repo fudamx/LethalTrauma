@@ -1634,35 +1634,13 @@ internal sealed partial class Rig
             var life=body.Life;
             float lean=p==owner && !body.Terminal && !life.Down?
                 Mathf.Max(life.ShockFade,Mathf.Max(life.HeadTilt,Mathf.Max(life.Panic,life.Gasp))):0;
-            if(p==owner && !body.Life.Down && !body.Terminal && body.Dizziness>0 && p.gameplayCamera!=null)
-            {
-                var cameraTransform=p.gameplayCamera.transform;
-                Save(cameraTransform);
-                float t=Time.time;
-                cameraTransform.localRotation*=Quaternion.Euler(Mathf.Sin(t*1.6f)*body.Dizziness,
-                    Mathf.Sin(t*.9f)*body.Dizziness,Mathf.Sin(t*1.2f)*2.5f*body.Dizziness);
-            }
             if(lean>0 && p.gameplayCamera!=null)
             {
                 var cam=p.gameplayCamera.transform;
                 Save(cam);
-                var before=cam.rotation;
-                float t=Time.time,cold=life.ShockFade,panic=life.Panic;
-                float nod=cold*cold*(17+5*Mathf.Sin(t*1.7f)+Mathf.Max(0,cam.forward.y)*23);
-                float twitch=life.Gasp*Mathf.Sin(21*life.Gasp);
-                cam.localRotation*=Quaternion.Euler(nod+life.HeadTilt*9+panic*Mathf.Sin(t*2.7f)*.24f+4*twitch,
-                    panic*Mathf.Sin(t*2.1f)*.18f+2*twitch,cold*(14+3*Mathf.Sin(t*1.6f))+life.HeadTilt*4);
+                // Keep the aim ray stable even during shock and concussion.
                 float height=Mathf.Max(0,cam.position.y-p.transform.position.y-.32f);
                 cam.position+=Vector3.down*(Mathf.Min(height,1.08f)*Mathf.SmoothStep(0,1,life.Collapse));
-                if(p.localVisor!=null && !p.localVisor.IsChildOf(cam) && !cam.IsChildOf(p.localVisor))
-                {
-                    visor=p.localVisor;
-                    Save(visor);
-                    visorPose=cam.rotation*Quaternion.Inverse(before)*visor.rotation;
-                    visor.rotation=visorPose;
-                    eye=p.gameplayCamera;
-                    UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering+=BeforeCamera;
-                }
                 // Keep the pelvis and feet centred. Only the upper spine slumps.
                 var trunk=p.thisPlayerModel!=null && p.thisPlayerModel.rootBone!=null?
                     p.thisPlayerModel.rootBone.Find("spine.001/spine.002"):null;

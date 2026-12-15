@@ -34,7 +34,7 @@ internal static class HeadMotion
 {
     internal static float Gain=1;
     internal static bool External;
-    static float scan, lastYaw, roll, rollSpeed, fov, zoomSpeed, vertical, bounceSpeed, compression,
+    static float scan, roll, rollSpeed, fov, zoomSpeed, vertical, bounceSpeed, compression,
         lastStep=-10, interval=.45f, side=1, bob, bobSpeed, stride, strideSpeed, fall;
     static bool grounded;
     static int frame=-1;
@@ -49,8 +49,11 @@ internal static class HeadMotion
         Visor.RestoreRim();
         if(camera==null) return;
         camera.transform.localPosition=position;
-        camera.transform.localRotation=rotation;
-        camera.fieldOfView=baseFov;
+        if(!External)
+        {
+            camera.transform.localRotation=rotation;
+            camera.fieldOfView=baseFov;
+        }
         camera=null;
     }
 
@@ -98,28 +101,27 @@ internal static class HeadMotion
             Native.Third || p.inTerminalMenu || p.inSpecialInteractAnimation || body.Terminal || body.Life.Down ||
             p.gameplayCamera==null || frame==Time.frameCount || Time.deltaTime<=0) return;
         if(Time.unscaledTime>=scan) { External=Duplicate(); scan=Time.unscaledTime+2; }
-        if(External || Gain<=0) return;
-        float yaw=p.transform.eulerAngles.y;
-        if(frame!=Time.frameCount-1 || frame<0) { Reset(); lastYaw=yaw; grounded=p.thisController.isGrounded; }
+        if(Gain<=0) return;
+        if(frame!=Time.frameCount-1 || frame<0) { Reset(); grounded=p.thisController.isGrounded; }
         frame=Time.frameCount;
         var velocity=p.transform.InverseTransformDirection(p.thisController.velocity);
-        Advance(Mathf.Min(Time.deltaTime,.06f),velocity,Mathf.DeltaAngle(lastYaw,yaw),p.thisController.isGrounded,
-            p.isSprinting,body.Crawling?.14f:1-.65f*Mathf.Clamp01(MotionRules.Limp(body.State())),body.Life.Strain);
-        lastYaw=yaw;
+        Advance(Mathf.Min(Time.deltaTime,.06f),velocity,p.thisController.isGrounded,
+            p.isSprinting,body.Crawling?.14f:1-.65f*Mathf.Clamp01(MotionRules.Limp(body.State())));
         camera=p.gameplayCamera;
         position=camera.transform.localPosition;
         rotation=camera.transform.localRotation;
         baseFov=camera.fieldOfView;
         camera.transform.localPosition=position+Vector3.up*((bob+vertical)*Gain);
-        camera.transform.localRotation=rotation*Quaternion.Euler(0,0,Mathf.Clamp(roll+stride,-3,3)*Gain);
+        if(External) return;
+        camera.transform.localRotation=rotation*Quaternion.Euler(0,0,Mathf.Clamp(roll+stride,-2.5f,2.5f)*Gain);
         camera.fieldOfView=Mathf.Clamp(baseFov+fov*Gain,1,179);
     }
 
-    internal static void Advance(float dt,Vector3 velocity,float turn,bool contact,bool sprint,float mobility,float strain)
+    internal static void Advance(float dt,Vector3 velocity,bool contact,bool sprint,float mobility)
     {
-        float bank=-2.25f*Mathf.Clamp(velocity.x/3,-1,1)+.72f*Mathf.Clamp(turn/(230*dt),-1,1);
+        float bank=-2.25f*Mathf.Clamp(velocity.x/3,-1,1);
         roll=Mathf.SmoothDamp(roll,contact?bank:0,ref rollSpeed,.115f,35,dt);
-        float zoom=(sprint?7*Mathf.Clamp01(velocity.z/6):0)-3*strain;
+        float zoom=sprint?6*Mathf.Clamp01(velocity.z/4):0;
         fov=Mathf.SmoothDamp(fov,zoom,ref zoomSpeed,.25f,40,dt);
         if(!contact) fall=Mathf.Max(fall,-velocity.y);
         else

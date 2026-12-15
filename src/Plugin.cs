@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.31.1")]
+[BepInPlugin(Id, "Lethal Trauma", "0.32.0")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -80,7 +80,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         BeatGain=LocalVolume("HeartbeatVolume");
         RingGain=LocalVolume("RingingVolume");
         ConfigureMotion();
-        GlareScale=Config.Bind("Comfort","Glare",1f,new ConfigDescription("Light reflex, watery defocus and double vision. Also scales bloom and motion blur before blackout.",new AcceptableValueRange<float>(0,1))).Value;
+        GlareScale=Config.Bind("Comfort","Glare",1f,new ConfigDescription("Light reflex, pre-faint defocus and double vision. Also scales bloom and motion blur before blackout.",new AcceptableValueRange<float>(0,1))).Value;
         SetupStains();
         nativeHud=Config.Bind("Interface","NativePanels",true,"Use the game HUD for inspection and the medical bag. Set false for the overlay.");
         liftKey = Config.Bind("Controls", "Carry", Key.Y, "Lift or put down a casualty or separated part.");
@@ -107,7 +107,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         careKey = Config.Bind("Controls", "Treat", Key.J, "Stand still and hold to treat yourself.");
         otherKey = Config.Bind("Controls", "Help", Key.U, "Aim at a nearby teammate and hold.");
         breatheKey = Config.Bind("Controls", "BreathKey", Key.Q, "Hold to inhale, keep holding at full lungs to hold breath. Release to exhale.");
-        blinkKey = Config.Bind("Controls", "Blink", Key.V, "Blink early.");
+        blinkKey = Config.Bind("Controls", "Blink", Key.V, "Tactical blink.");
         Storage = new Cases(Config.Bind("Medical", "AdditionalNames", "",
             "Additional exact display names, class names or id123 entries for a medkit, separated by semicolons. Use the same settings on the host.").Value);
         menuKey = Config.Bind("Controls", "OpenMedicalCase", Key.M, "Open a held medkit or convert one empty Belt Bag.");
@@ -122,7 +122,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             InstallLatePose();
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.31.1 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.32.0 loaded.");
         }
         catch (Exception ex)
         {
@@ -174,7 +174,6 @@ public sealed partial class Plugin : BaseUnityPlugin
         return p != null && p.isPlayerControlled && !p.isPlayerDead && p.health > 0 ? p : null;
     }
 
-    private float Interval() => 5f + 3f * (float)random.NextDouble();
     private void BindPlayer(PlayerControllerB? player)
     {
         if (ReferenceEquals(owner, player)) return;
@@ -195,7 +194,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         Body.Reset();
         applying=Cases.NoId;
         measuredWith=Cases.NoId; Measurement="";
-        Body.Life.Reset(Interval());
+        Body.Life.Reset();
         effects.Sound(null, false);
         showPanel = showHud = releaseToContinue = false;
         nextDrop = nextHint = noticeUntil = 0;
@@ -282,8 +281,10 @@ public sealed partial class Plugin : BaseUnityPlugin
         if (Body.Terminal) return;
         int loss = previousHp - player.health;
         var impact = Classify(cause, fall);
-        if(impact!=Impact.None) Body.Life.ImpactMark(loss);
         var contact=DamageContext.Current;
+        bool head=contact.Zone==Limb.Head || contact.Location is Site.Head or Site.Eye or Site.Ear;
+        Body.Life.HeadImpact(loss,cause==CauseOfDeath.Blast,impact==Impact.Fall,
+            head && cause is CauseOfDeath.Bludgeoning or CauseOfDeath.Kicking or CauseOfDeath.Inertia or CauseOfDeath.Crushing);
         var lossTarget=InjuryRules.Pick(Body,cause,contact,Body.Consecutive(contact.Source,loss,Time.time),lossDamage.Value,random);
         if(lossTarget is Limb limb)
         {
@@ -499,7 +500,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         life.Aspiration=(Body.Regional&Report.Lung)!=0 && (Body.Bleeding>0 || (Body.Regional&Report.Internal)!=0);
         life.Tick(Time.deltaTime, !busy && KeyDown(keys, breatheKey.Value),
             !busy && KeyDown(keys, blinkKey.Value), p.isSprinting && Body.CanRun, submerged,
-            airSeconds.Value/Body.BreathCost, Interval, Body.Legs + Body.Arms, Body.Bleeding,
+            airSeconds.Value/Body.BreathCost, Body.Legs + Body.Arms, Body.Bleeding,
             !busy && KeyDown(keys,breatheKey.Value,true));
         if (before != Blackout.None && !life.Down)
         {

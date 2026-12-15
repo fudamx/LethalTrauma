@@ -135,7 +135,7 @@ internal static partial class Visor
     static GlassImage? haze,drops,streak;
     static Transform? tracked;
     static Quaternion lastTarget;
-    static Vector3 lag,speed;
+    static Vector3 lag,speed,head,headSpeed;
     static int lastFrame;
     static float lightDue,brightness,desired;
     static readonly System.Collections.Generic.List<Light> lights=new();
@@ -187,7 +187,7 @@ internal static partial class Visor
         float dt=Mathf.Clamp(Time.unscaledDeltaTime,.001f,.05f);
         if(tracked!=target || Time.frameCount!=lastFrame+1)
         {
-            tracked=target;lastTarget=target.rotation;lag=speed=Vector3.zero;
+            tracked=target;lastTarget=target.rotation;head=headSpeed=lag=speed=Vector3.zero;
             lightDue=0;
         }
         lastFrame=Time.frameCount;
@@ -201,9 +201,10 @@ internal static partial class Visor
         }
         var velocity=Vector3.ClampMagnitude(Signed(change)/dt,480);
         var measured=Signed(relative);
-        lag=Vector3.SmoothDamp(lag,velocity*.008f,ref speed,.075f,120,dt);
-        lag=Vector3.ClampMagnitude(lag,3);
-        var shell=lag*(HeadMotion.External?0:HeadMotion.Gain);
+        // The fast spring tracks head motion without modifying the aim ray.
+        head=Vector3.SmoothDamp(head,velocity*.006f,ref headSpeed,.045f,140,dt);
+        lag=Vector3.SmoothDamp(lag,head+velocity*.004f,ref speed,.115f,100,dt);
+        var shell=Vector3.ClampMagnitude(lag,3)*HeadMotion.Gain;
         if(rim!=null && rim!=target && !target.IsChildOf(rim) && !cam.transform.IsChildOf(rim))
         {
             shellRim=rim;

@@ -8,10 +8,11 @@ internal static partial class Visor
 {
     static Transform? shellRim;
     static Quaternion shellBase;
-    static GlassImage rain=null!;
-    static RawImage marks=null!, ghost=null!, upper=null!, lower=null!;
+    static GlassImage rain=null!,steam=null!,marks=null!;
+    static RawImage ghost=null!, upper=null!, lower=null!;
     static Texture2D? beads;
-    static float wet, doubleSight;
+    static float wet, vapor, doubleSight;
+    static bool immersed;
 
     internal static void RestoreRim()
     {
@@ -22,7 +23,8 @@ internal static partial class Visor
     static void ClearOptics()
     {
         RestoreRim();
-        wet=doubleSight=0;
+        immersed=false;
+        vapor=wet=doubleSight=0;
         if(beads!=null) Object.Destroy(beads);
         if(lid!=null) Object.Destroy(lid);
         if(previousFrame!=null) Object.Destroy(previousFrame);
@@ -40,7 +42,8 @@ internal static partial class Visor
             return image;
         }
         rain=ImageLayer("Rain");
-        marks=Layer("Fractures",dome!);
+        steam=ImageLayer("Steam");
+        marks=ImageLayer("Fractures");
         ghost=Layer("Diplopia",root);
         ghost.transform.SetAsFirstSibling();
         upper=Layer("Upper lid",root);
@@ -64,8 +67,8 @@ internal static partial class Visor
     const int W=384,H=216;
     static readonly Color32[] water=new Color32[W*H];
     static float nextDrop,rainStart;
-    internal static bool RainingGlass=>wet>.01f;
-    internal static void ClearRain(){wet=nextDrop=0;rainStart=Time.time;}
+    internal static bool RainingGlass=>wet>.01f || vapor>.01f;
+    internal static void ClearRain(){vapor=wet=nextDrop=0;rainStart=Time.time;}
 
     static void Drips()
     {
@@ -109,7 +112,19 @@ internal static partial class Visor
         bool outside=!p.isInsideFactory && !p.isInHangarShipRoom && !StartOfRound.Instance.inShipPhase;
         bool showers=outside && weather!=null && (weather.currentLevelWeather==LevelWeatherType.Rainy ||
             weather.currentLevelWeather==LevelWeatherType.Stormy);
-        wet=Mathf.MoveTowards(wet,showers || p.isUnderwater?1:0,Time.deltaTime*(showers?1:.32f));
+        if(immersed && !p.isUnderwater) {wet=1;rainStart=Time.time;nextDrop=0;}
+        immersed=p.isUnderwater;
+        wet=immersed?0:Mathf.MoveTowards(wet,showers?1:0,Time.deltaTime*(showers?1:.24f));
+        bool plume=RespiratoryRig.InSteam && !immersed;
+        vapor=Mathf.MoveTowards(vapor,plume?1:0,Time.deltaTime*(plume?1.6f:.13f));
+        steam.enabled=vapor>.01f;
+        if(steam.enabled)
+        {
+            if(mist==null) mist=Condensation();
+            steam.texture=mist;
+            steam.color=new Color(.83f,.91f,1,.62f*vapor);
+            steam.Sweep(Plugin.Instance?.trails.wiping??0,0,wipeLeft);
+        }
         rain.enabled=wet>.01f;
         if(rain.enabled)
         {
@@ -125,7 +140,7 @@ internal static partial class Visor
             marks.texture=scratches;
             marks.color=new Color(1,1,1,life.Scuffs);
         }
-        doubleSight=Mathf.MoveTowards(doubleSight,body.Dizziness*Plugin.GlareScale,Time.deltaTime*1.7f);
+        doubleSight=life.Diplopia*Plugin.GlareScale;
         ghost.enabled=doubleSight>.003f && cam.targetTexture!=null;
         if(ghost.enabled)
         {
@@ -143,7 +158,7 @@ internal static partial class Visor
                 .008f+.004f*doubleSight*Mathf.Sin(t*1.22f+.73f),.984f,.984f);
             ghost.color=new Color(1,1,1,.29f*doubleSight);
         }
-        float close=life.Down?1:Mathf.Max(life.Struggle,Mathf.Max(life.Lid,life.Squint));
+        float close=life.Down?1:Mathf.Max(life.Struggle,life.Lid);
         upper.enabled=lower.enabled=close>.002f;
         if(upper.enabled)
         {
