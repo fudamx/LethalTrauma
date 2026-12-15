@@ -334,6 +334,7 @@ namespace LethalTrauma
         public static bool Visible=>false;
         public static void Hide(){}
         public static void Close(){}
+        public static void HideGlass(){}
         public static void DrawGlass(PlayerControllerB p,TraumaState body){}
         public static void Glass(TraumaState body){}
         public static void Show(TraumaState b,string m,string a,string v){}

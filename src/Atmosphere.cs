@@ -6,8 +6,13 @@ using UnityEngine.Rendering.HighDefinition;
 using Object=UnityEngine.Object;
 
 namespace LethalTrauma;
+public sealed partial class Plugin
+{
+    internal float GlassLight=>atmosphere.GlassLight;
+}
 internal sealed class Atmosphere
 {
+    internal float GlassLight=>Mathf.InverseLerp(.035f,.7f,luminance);
     readonly EyeAdaptation eyes=new();
     Volume? volume;
     VolumeProfile? profile;
@@ -27,7 +32,7 @@ internal sealed class Atmosphere
     float nextDiagnostic;
     internal string Performance=>frames.Summary;
     internal bool Diagnostic;
-    internal string Status="LT 0.28.7 | Waiting for player";
+    internal string Status="LT 0.28.8 | Waiting for player";
     readonly Dictionary<int,AudioClip> sounds=new();
     AudioSource? heartbeat;
     float nextBeat,scan,threat;
@@ -53,7 +58,7 @@ internal sealed class Atmosphere
     void Sample(Camera cam)
     {
         if(pending || Time.unscaledTime<next) return;
-        next=Time.unscaledTime+.18f;
+        next=Time.unscaledTime+.1f;
         if(cam.targetTexture==null || !SystemInfo.supportsAsyncGPUReadback)
         {
             LightProbes.GetInterpolatedProbe(cam.transform.position,null,out var sh);
@@ -236,7 +241,7 @@ internal sealed class Atmosphere
         if(Diagnostic && Time.unscaledTime>=nextDiagnostic)
         {
             nextDiagnostic=Time.unscaledTime+.25f;
-            Status=$"LT 0.28.7 | {Native.BodyStatus}";
+            Status=$"LT 0.28.8 | {Native.BodyStatus}";
         }
         foreach(var p in StartOfRound.Instance.allPlayerScripts)
         {

@@ -73,33 +73,41 @@ for(int bits=0;bits<16;bits++)
                 "alternate on one leg and synchronise with no legs");
     }
 }
-foreach(string bone280 in new[]{"head","spine.004","mixamorig:head","neck","mixamorig:neck","neck.001",
+foreach(string bone280 in new[]{"head","spine.004","mixamorig:head","tank","helmet.rim","backpack",
     "scavmodel_backpack","oxygen_tank.l","airpack","visor_glass","helmet","visorrim"})
-    Check(MotionRules.NeckOrHead(bone280) || MotionRules.Gear(bone280),"exclude first person obstruction "+bone280);
+    Check(MotionRules.EquipmentBone(bone280) || MotionRules.Gear(bone280),"exclude first person obstruction "+bone280);
 foreach(string bone280 in new[]{"spine.002","spine.003","chest","shoulder.l","arm.r_upper","hips",
     "arm.l_lower","arm.r_lower","hand.l","hand.r","mixamorig:leftforearm","scavmodel"})
-    Check(!MotionRules.NeckOrHead(bone280) && !MotionRules.Gear(bone280),"connected first-person body "+bone280);
+    Check(!MotionRules.EquipmentBone(bone280) && !MotionRules.Gear(bone280),"connected first-person body "+bone280);
 {
     Check(MotionRules.Downhill(1,1)==1 && MotionRules.Downhill(-1,.7f)==1 &&
         MotionRules.Downhill(.1f,.7f)==1 && MotionRules.Downhill(1,.4f)==1,"no assist on flat, uphill, transverse or walls");
     Check(MotionRules.Downhill(1,.7f)>MotionRules.Downhill(1,.95f) &&
         MotionRules.Downhill(1,.95f)>MotionRules.Downhill(.5f,.95f) &&
         MotionRules.Downhill(.5f,.95f)>1,"downhill assist scales with grade and alignment");
+    Check(!MotionRules.EquipmentBone("neck") && !MotionRules.EquipmentBone("collar"),"preserve ordinary neck and collar weights");
+    var faces288=MotionRules.SuitFaces(new[]{0,1,2,1,2,3,2,3,4,0,4,1},new[]{.51f,.72f,1,.50f,0});
+    Check(faces288.AsSpan().SequenceEqual(new[]{1,2,3,2,3,4,0,4,1}),"only faces with three equipment weights above half disappear");
+    Check(GlassRules.Dome(0,0)==1 && GlassRules.Dome(1,1)<GlassRules.Dome(1,0),"dome bends edges without changing centre");
+    Check(Math.Abs(GlassRules.Arc(.2f,.4f,true)-GlassRules.Arc(.8f,.4f,false))<.000001f,"wipe arcs mirror by hand");
+    Check(GlassRules.Coverage(.1f,.5f)==0 && GlassRules.Coverage(.9f,.5f)==1,"wipe only clears swept area");
+    Check(GlassRules.Coverage(0,0)==1 && GlassRules.Coverage(1,1)==0,"complete wipe range");
+    Check(GlassRules.Streak(.2f,.3f,0,2)>GlassRules.Streak(.2f,.3f,0,1) && GlassRules.Streak(.2f,.3f,0,0)==0,"wipe streak dries");
     Check(MotionRules.FirstPerson(true,false,true,false),"local body active");
     Check(!MotionRules.FirstPerson(false,false,true,false),"remote suit remains untouched");
     Check(!MotionRules.FirstPerson(true,true,true,false),"F3 restores head and equipment");
     Check(!MotionRules.FirstPerson(true,false,false,false),"no body override on death");
     Check(!MotionRules.FirstPerson(true,false,true,true),"no body override during collapse or transport");
-    Check(MotionRules.BodyLead(false,0,0)==.18f,"standing eye lead");
-    Check(MotionRules.BodyLead(true,0,0)==.25f,"prone eye lead");
+    Check(MotionRules.BodyLead(false,0,0)==.20f,"standing eye lead");
+    Check(MotionRules.BodyLead(true,0,0)==.26f,"prone eye lead");
     foreach(float chest in new[]{-.06f,.03f,.12f,.05f,.14f,.02f})
     {
         float lead=MotionRules.BodyLead(true,chest,.1f);
-        Check(Math.Abs(.1f+lead-chest-.25f)<.00001f,"eye follows the final chest pose "+chest);
+        Check(Math.Abs(.1f+lead-chest-.26f)<.00001f,"eye follows the final chest pose "+chest);
     }
     Check(MotionRules.BodyLead(false,0,.25f)==0,"never pull camera back from an existing forward offset");
     Check(MotionRules.BodyLead(true,10,0)==.75f,"limit invalid chest transforms");
-    Check(!MotionRules.NeckOrHead("spine.003") && !MotionRules.Gear("upper_collar"),"preserve upper chest and collar geometry");
+    Check(!MotionRules.EquipmentBone("spine.003") && !MotionRules.Gear("upper_collar"),"preserve upper chest and collar geometry");
     Check(MotionRules.CrawlPitch(90)==78 && MotionRules.CrawlPitch(-90)==-85 &&
         MotionRules.CrawlPitch(45)==45 && MotionRules.CrawlPitch(0)==0,"limit vertical pitch without altering ordinary view");
 }
@@ -1037,6 +1045,8 @@ int hpBefore = local.health;
 local.ActivateItem_performed();
 Tick();
 Check(Plugin.GridOpen(local) && local.uses==1 && Cursor.visible, "use opens the physical medkit instead of healing");
+// The blink overlay also draws textures. Compare both grids on an open-eye frame.
+if(plugin.Body.Life.EyesClosed) Tick(Vitals.BlinkSeconds+.01f);
 GUI.boxes=0;
 Call("OnGUI");
 Check(GUI.boxes>25,"open medic bag actually paints during repaint");

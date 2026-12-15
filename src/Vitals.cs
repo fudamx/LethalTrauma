@@ -41,6 +41,7 @@ internal sealed class Vitals
     }
     internal float Fog {get;private set;}
     float drySeconds;
+    internal float DrySeconds=>drySeconds;
     internal void WipeGlass()
     {
         Fog=0;

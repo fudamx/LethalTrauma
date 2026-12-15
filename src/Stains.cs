@@ -50,7 +50,6 @@ internal sealed partial class Trails
     ContactBlood contact;
     internal float glass=>contact.Visor;
     internal Vector2 splash;
-    internal float shine=>contact.Fresh;
     float sampleDue;
     bool sampling;
     // Snapshot while updating the projector pools. Indices never reference recycled spots.
@@ -938,6 +937,64 @@ internal sealed partial class Trails
 // once per mesh; subsequent updates only recolour the small CPU-side mask.
 internal sealed class ContactOverlay
 {
+    // A shared transparent surface with no light probes, reflection or decal response.
+    static Material Layer(Shader shader,Texture2D map,int order,string name)
+    {
+        var m=new Material(shader){name=name};
+        void Set(string key,float value)
+        {
+            if(m.HasProperty(key)) m.SetFloat(key,value);
+        }
+        m.SetFloat("_SurfaceType",1f);
+        m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+        m.DisableKeyword("_ALPHATEST_ON");
+        m.renderQueue=3000+order;
+        Set("_AlphaRemapMin",0);
+        Set("_AlphaRemapMax",1);
+        Set("_AlphaToMask",0);
+        Set("_TransparentDepthPrepassEnable",0);
+        Set("_TransparentDepthPostpassEnable",0);
+        Set("_BlendMode",0);
+        Set("_TransparentSortPriority",order);
+        Set("_TransparentZWrite",0);
+        Set("_EnableFogOnTransparent",0);
+        Set("_EnableBlendModePreserveSpecularLighting",0);
+        Set("_ReceivesSSRTransparent",0);
+        Set("_SupportDecals",0);
+        Set("_AlphaCutoffEnable",0);
+        Set("_AlphaCutoff",0);
+        Set("_Smoothness",.30f);
+        Set("_Metallic",0);
+        if(m.HasProperty("_SpecularColor"))
+        {
+            // Suppress reflections even on clear texels of the lit surface.
+            Set("_MaterialID",4); // SpecularColor
+            m.SetColor("_SpecularColor",Color.black);
+        }
+        m.SetTexture(m.HasProperty("_UnlitColorMap")?"_UnlitColorMap":"_BaseColorMap",map);
+        UnityEngine.Rendering.HighDefinition.HDMaterial.ValidateMaterial(m);
+        // HDRP validation rewrites blend factors. Both forward passes default to Add.
+        m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+        m.DisableKeyword("_ALPHATEST_ON");
+        m.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+        m.DisableKeyword("_BLENDMODE_ADD");
+        m.DisableKeyword("_BLENDMODE_PRE_MULTIPLY");
+        m.EnableKeyword("_BLENDMODE_ALPHA");
+        m.renderQueue=3000+order;
+        m.SetInt("_SrcBlend",(int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+        m.SetInt("_DstBlend",(int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        Set("_AlphaSrcBlend",(int)UnityEngine.Rendering.BlendMode.One);
+        Set("_AlphaDstBlend",(int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        Set("_BlendOp",(int)UnityEngine.Rendering.BlendOp.Add);
+        m.SetInt("_ZWrite",0);
+        m.SetShaderPassEnabled("DepthOnly",false);
+        m.SetShaderPassEnabled("DepthForwardOnly",false);
+        m.SetShaderPassEnabled("TransparentDepthPrepass",false);
+        m.SetShaderPassEnabled("TransparentDepthPostpass",false);
+        return m;
+    }
+
+
     const int N=128;
     static readonly float[] pattern=Pattern();
     static float[] Pattern()
@@ -1006,7 +1063,7 @@ internal sealed class ContactOverlay
         }
         finally { Object.Destroy(baked); }
         mask=new Texture2D(N,N,TextureFormat.RGBA32,false){wrapMode=TextureWrapMode.Clamp};
-        surface=Visor.Layer(shader,mask,2,"LT contact stains");
+        surface=Layer(shader,mask,2,"LT contact stains");
         var go=new GameObject("LT suit stain mask");
         overlay=go.AddComponent<SkinnedMeshRenderer>();
         overlay.enabled=false;

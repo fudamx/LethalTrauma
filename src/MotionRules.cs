@@ -26,14 +26,26 @@ internal static class MotionRules
     internal static bool Gear(string key)=>key.Contains("backpack") || key.Contains("tank") ||
         key.Contains("oxygen") || key.Contains("airpack") || key.Contains("helmet") || key.Contains("visor");
 
-    internal static bool NeckOrHead(string key)=>BoneNames.Match(key,Limb.Head) ||
-        key=="neck" || key=="neck.001" || key=="mixamorig:neck";
+    internal static bool EquipmentBone(string key)=>BoneNames.Match(key,Limb.Head) || Gear(key);
+
+    internal static int[] SuitFaces(int[] indices,float[] weight)
+    {
+        int n=0;
+        for(int i=0;i<indices.Length;i+=3)
+        {
+            int a=indices[i],b=indices[i+1],c=indices[i+2];
+            if(weight[a]>.5f && weight[b]>.5f && weight[c]>.5f) continue;
+            indices[n++]=a;indices[n++]=b;indices[n++]=c;
+        }
+        if(n!=indices.Length) Array.Resize(ref indices,n);
+        return indices;
+    }
 
     internal static bool FirstPerson(bool owner,bool third,bool living,bool incapacitated)=>
         owner && !third && living && !incapacitated;
 
     internal static float BodyLead(bool crawl,float chestZ,float eyeZ)=>
-        Math.Clamp(chestZ+(crawl?.25f:.18f)-eyeZ,0,crawl?.75f:.45f);
+        Math.Clamp(chestZ+(crawl?.26f:.20f)-eyeZ,0,crawl?.75f:.45f);
 
     internal static float Downhill(float alignment,float normalY)=>
         alignment<=.1f || normalY<=.55f?1:1+.45f*Math.Clamp(alignment,0,1)*
