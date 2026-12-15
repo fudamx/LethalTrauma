@@ -43,6 +43,11 @@ internal static class TraceRules
         phase=(phase+1)%3;
         return phase==0;
     }
+    internal static float SmearWidth(float age)
+    {
+        float t=Math.Clamp(age/120,0,1);
+        return 1-.60f*t*t*(3-2*t);
+    }
     internal const float Lifetime=294;
     internal static float Depth(int slot,bool spray)=>.0006f+Math.Clamp(slot,0,15)*.0005f+(spray?.00025f:0);
     internal static int Style(int seed,bool smear)=>smear?2+seed%2:seed%2;

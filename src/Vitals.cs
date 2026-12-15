@@ -44,7 +44,7 @@ internal sealed partial class Vitals
     internal float DrySeconds=>drySeconds;
     internal void WipeGlass()
     {
-        Tears=Squint=exhale=Fog=0;
+
         drySeconds=2;
     }
     internal bool Sealed;

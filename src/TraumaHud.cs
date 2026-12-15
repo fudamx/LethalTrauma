@@ -79,7 +79,6 @@ internal sealed class TraumaHud : PanelLayout
 
     internal void Unconscious(Vitals life)
     {
-        Black(1f);
         var old=GUI.color;
         var depth=GUI.depth;
         try

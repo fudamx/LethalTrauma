@@ -94,6 +94,8 @@ internal static partial class Native
         headMeshes.Clear();
     }
     static readonly FirstPersonSuit firstPerson=new();
+    internal static SkinnedMeshRenderer? LocalSuit=>firstPerson.Local;
+    internal static void LocalStain(SkinnedMeshRenderer stain)=>firstPerson.stain=stain;
     internal static string BodyStatus=>third?"F3":firstPerson.Status;
     private static Transform? view;
     private static Vector3 oldPos;
@@ -547,6 +549,8 @@ internal sealed class FirstPersonSuit
     readonly List<Material> slots=new();
     Material[] materials=System.Array.Empty<Material>();
     SkinnedMeshRenderer? bound,active,copy;
+    internal SkinnedMeshRenderer? stain;
+    internal SkinnedMeshRenderer? Local=>active!=null && faces==null?copy:null;
     Mesh? source,filtered;
     Transform? chest,neck,root;
     Camera? eyeCamera;
@@ -559,11 +563,13 @@ internal sealed class FirstPersonSuit
 
     void BeginCamera(ScriptableRenderContext context,Camera camera)
     {
+        if(stain!=null) stain.enabled=Local!=null && camera==eyeCamera && !Native.Third;
         if(copy!=null) copy.enabled=active!=null && faces==null && camera==eyeCamera && !Native.Third;
     }
 
     void EndCamera(ScriptableRenderContext context,Camera camera)
     {
+        if(stain!=null) stain.enabled=false;
         if(copy!=null) copy.enabled=false;
     }
 
@@ -654,10 +660,12 @@ internal sealed class FirstPersonSuit
         if(source.isReadable && source.boneWeights is {Length:>0} skinning)
         {
             filtered=Object.Instantiate(source);
+            var pack=Rig.PackVertices(source);
             weight=new float[skinning.Length];
             float Part(int i,float value)=>(uint)i<(uint)hide.Length && hide[i]?value:0;
             for(int i=0;i<weight.Length;i++)
             {
+                if(pack!=null && pack[i]){weight[i]=1;continue;}
                 var w=skinning[i];
                 weight[i]=Part(w.boneIndex0,w.weight0)+Part(w.boneIndex1,w.weight1)
                     +Part(w.boneIndex2,w.weight2)+Part(w.boneIndex3,w.weight3);
@@ -753,7 +761,7 @@ internal sealed class FirstPersonSuit
         var forward=owner.transform.forward;
         float chestZ=chest==null?0:Vector3.Dot(chest.position-eye.position,forward);
         float neckZ=neck==null?float.NegativeInfinity:Vector3.Dot(neck.position-eye.position,forward);
-        lead=MotionRules.BodyLead(body.Crawling,chestZ,0,-eye.forward.y,neckZ);
+        lead=MotionRules.BodyLead(body.Crawling,chestZ,0,-eye.forward.y,neckZ)+(body.Crawling?.08f:0);
         if(lead<=0) return true;
         if(Physics.SphereCast(eye.position,.065f,forward,out var wall,lead+.02f,
             StartOfRound.Instance.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore))
@@ -778,6 +786,8 @@ internal sealed class FirstPersonSuit
             if(entry.node!=null) entry.node.localPosition=entry.position;
         }
         shifted.Clear();
+        stain=null;
+        if(stain!=null) stain.enabled=false;
         if(copy!=null) copy.enabled=false;
         if(active!=null)
         {

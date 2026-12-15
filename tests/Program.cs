@@ -80,8 +80,15 @@ foreach(string bone280 in new[]{"spine.002","spine.003","chest","shoulder.l","ar
     "arm.l_lower","arm.r_lower","hand.l","hand.r","mixamorig:leftforearm","scavmodel"})
     Check(!MotionRules.EquipmentBone(bone280) && !MotionRules.Gear(bone280),"connected first-person body "+bone280);
 {
-    Check(MotionRules.Downhill(1,1)==1 && MotionRules.Downhill(-1,.7f)==1 &&
-        MotionRules.Downhill(.1f,.7f)==1 && MotionRules.Downhill(1,.4f)==1,"no assist on flat, uphill, transverse or walls");
+    Check(GlassRules.Opening(0,0)==1 && GlassRules.Opening(.8f,.65f)==0 && GlassRules.Opening(0,.89f)==0,"helmet rim mask");
+        var suitBlood=new ContactBlood();
+        suitBlood.Injury(10,0);
+        float firstMark=suitBlood.Torso;
+        suitBlood.Injury(0,Report.LostRightArm);
+        Check(firstMark>0 && suitBlood.Torso>firstMark && suitBlood.Right>0 && suitBlood.Left==0,"damage and limb loss accumulate");
+        Check(TraceRules.SmearWidth(0)==1 && TraceRules.SmearWidth(90)<1 && TraceRules.SmearWidth(240)>.3f,"drying narrows smears");
+        Check(MotionRules.Downhill(1,1)==1 && MotionRules.Downhill(-1,.7f)<MotionRules.Downhill(-1,.95f) && MotionRules.Downhill(-1,.95f)<1 &&
+        MotionRules.Downhill(.1f,.7f)==1 && MotionRules.Downhill(1,.4f)==1,"uphill slows, flat and transverse stay neutral");
     Check(MotionRules.Downhill(1,.7f)>MotionRules.Downhill(1,.95f) &&
         MotionRules.Downhill(1,.95f)>MotionRules.Downhill(.5f,.95f) &&
         MotionRules.Downhill(.5f,.95f)>1,"downhill assist scales with grade and alignment");
@@ -558,10 +565,10 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
     breathGlass.WipeGlass();
     breathGlass.Tick(.9f,true,false,false,false,18,()=>6,0,0);
     breathGlass.Tick(.5f,false,false,false,false,18,()=>6,0,0);
-    Check(breathGlass.Fog==0,"dry delay suppresses breath condensation");
+    Check(breathGlass.Fog>0,"outer wipe preserves breath condensation");
     breathGlass.Pulse=86;
     breathGlass.Tick(1,false,false,false,false,18,()=>6,0,0);
-    Check(breathGlass.Fog==0,"pulse alone cannot deposit moisture");
+    Check(breathGlass.Fog<.5f,"rest allows moisture to fade");
     breathGlass.Tick(.1f,false,false,false,true,18,()=>6,0,0);
     Check(breathGlass.Fog==0,"submerged glass clears");
     var helmet=new Vitals();
@@ -588,10 +595,11 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
         peak=a;
     }
     Check(smooth && peak<.00001f,"condensation fades smoothly to clear glass");
-    helmet.WipeGlass();
-    Check(helmet.Fog==0 && helmet.Scuffs>.5f,"wiping clears moisture but leaves scratches");
+    float beforeWipe=helmet.Fog;
+        helmet.WipeGlass();
+    Check(helmet.Fog==beforeWipe && helmet.Scuffs>.5f,"wiping leaves internal moisture and scratches");
     helmet.Tick(1.9f,false,false,true,false,18,()=>6,0,0);
-    Check(helmet.Fog==0,"wiped glass stays dry briefly during exertion");
+    Check(helmet.Fog>0,"exertion still fogs wiped glass");
     helmet.Tick(.4f,true,false,true,false,18,()=>6,0,0,true);
     helmet.Tick(.6f,false,false,true,false,18,()=>6,0,0);
     Check(helmet.Fog>0,"breathing fogs the glass again");
@@ -1049,7 +1057,7 @@ Check(!local.disableMoveInput && local.disableInteract, "no persistent input cha
 Check(!spring.PlayerHasHorizontalLOS(local) && !spring.Update(local), "unconscious player does not watch");
 GUI.labels = GUI.boxes = 0;
 Call("OnGUI");
-Check(GUI.labels == 4 && GUI.boxes == 2, "blackout covers screen with status and cause");
+Check(GUI.labels == 4 && GUI.boxes == 0, "blackout status and cause leave occlusion to the camera");
 Tick(plugin.Body.Life.TimeLeft + .1f);
 local.Update();
 local.Interact_performed();
@@ -1501,7 +1509,7 @@ var goggles=new Vitals();
 goggles.Tick(.4f,false,false,false,true,20,()=>6,0,0);
 Check(goggles.Tears>.8f && goggles.Squint>.4f,"immersed eyes squint and tear up");
 goggles.WipeGlass();
-Check(goggles.Tears==0 && goggles.Squint==0,"wipe clears irritation");
+Check(goggles.Tears>.8f && goggles.Squint>.4f,"wipe preserves irritation");
 var lampEyes=new EyeAdaptation();
 for(int i=0;i<90;i++) lampEyes.Update(.1f,.01f,true);
 float darkEV=lampEyes.EV;

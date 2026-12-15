@@ -107,7 +107,7 @@ internal sealed partial class Vitals
         // The effort nibble carries the inhalation duration, excluding the hold.
         force=Math.Max(1/15f,Unit(amount));
         exhale=ExhaleSeconds(force);
-        if(drySeconds<=0) Fog=Math.Max(Fog,.32f+.4f*force);
+        Fog=Math.Max(Fog,.32f+.4f*force);
         CO2=Unit(CO2-.6f*force);
         Emit(Breath.Exhale,force);
     }
@@ -151,7 +151,7 @@ internal sealed partial class Vitals
             oxygenSeconds=Math.Max(0,oxygenSeconds-Step);
             reflexDelay=Math.Max(0,reflexDelay-Step);
             exhale=Math.Max(0,exhale-Step);
-            if(drySeconds>0) Fog=0;
+
             if(water)
             {
                 // Vanilla owns the drowning deadline. Never draw air underwater.
@@ -218,7 +218,7 @@ internal sealed partial class Vitals
 
             float outflow=Unit(exhale*5);
             float mist=outflow*Unit(.65f*force+.42f*effort+.43f);
-            if(drySeconds<=0) Fog=Unit(Fog+Step*(mist-Fog)*(mist>Fog?5:.85f));
+            Fog=Unit(Fog+Step*(mist-Fog)*(mist>Fog?5:.85f));
             float lift=Inhaling || reflexInhale>0?force:0;
             float target=.62f*(LungAir-.55f)+lift-.34f*outflow*force;
             if(!Holding) Chest+=(target-Chest)*Step*(lift>0?15:6);

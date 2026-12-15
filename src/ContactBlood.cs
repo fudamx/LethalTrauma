@@ -18,6 +18,13 @@ internal struct ContactBlood
         zone=Math.Min(1,zone+amount*Transfer(fresh));
         Fresh=Math.Max(Fresh,fresh);
     }
+    internal void Injury(int loss,Report missing)
+    {
+        Stain(ref Torso,Math.Clamp(loss*.013f,0,.7f)+(missing!=0?.43f:0),1);
+        if((missing&Report.LostLeftArm)!=0) Stain(ref Left,.6f,1);
+        if((missing&Report.LostRightArm)!=0) Stain(ref Right,.6f,1);
+        if((missing&Report.LostLegs)!=0) Stain(ref Legs,.6f,1);
+    }
     internal void Age(float dt,bool water)
     {
         Fresh=Math.Max(0,Fresh-dt/120);

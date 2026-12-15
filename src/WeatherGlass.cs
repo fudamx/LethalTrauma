@@ -8,7 +8,8 @@ internal static partial class Visor
 {
     static Transform? shellRim;
     static Quaternion shellBase;
-    static RawImage rain=null!, marks=null!, ghost=null!, upper=null!, lower=null!;
+    static GlassImage rain=null!;
+    static RawImage marks=null!, ghost=null!, upper=null!, lower=null!;
     static Texture2D? beads;
     static float wet, doubleSight;
 
@@ -23,6 +24,9 @@ internal static partial class Visor
         RestoreRim();
         wet=doubleSight=0;
         if(beads!=null) Object.Destroy(beads);
+        if(lid!=null) Object.Destroy(lid);
+        if(previousFrame!=null) Object.Destroy(previousFrame);
+        nextDrop=0;
     }
 
     static void BuildOptics(RectTransform root)
@@ -35,37 +39,67 @@ internal static partial class Visor
             image.enabled=false;
             return image;
         }
-        rain=Layer("Rain",dome!);
+        rain=ImageLayer("Rain");
         marks=Layer("Fractures",dome!);
         ghost=Layer("Diplopia",root);
         ghost.transform.SetAsFirstSibling();
         upper=Layer("Upper lid",root);
         lower=Layer("Lower lid",root);
+        lid=new Texture2D(512,192,TextureFormat.RGBA32,false){wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear};
+        var pixels=new Color32[512*192];
+        for(int i=0;i<pixels.Length;i++)
+        {
+            float x=i%512/255.5f-1,y=i/512/191f;
+            float a=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.02f,.24f,y+.24f*x*x));
+            pixels[i]=new Color32(0,0,0,(byte)(255*a));
+        }
+        lid.SetPixels32(pixels);
+        lid.Apply(false,true);
+        upper.texture=lower.texture=lid;
+        lower.uvRect=new Rect(0,1,1,-1);
     }
 
-    static Texture2D RainTexture()
+    static Texture2D? lid;
+    static RenderTexture? previousFrame;
+    const int W=384,H=216;
+    static readonly Color32[] water=new Color32[W*H];
+    static float nextDrop,rainStart;
+    internal static bool RainingGlass=>wet>.01f;
+    internal static void ClearRain(){wet=nextDrop=0;rainStart=Time.time;}
+
+    static void Drips()
     {
-        const int w=768,h=432;
-        var pixels=new Color32[w*h];
-        var random=new System.Random(319);
-        for(int i=0;i<220;i++)
+        if(beads==null) beads=new Texture2D(W,H,TextureFormat.RGBA32,false){wrapMode=TextureWrapMode.Clamp};
+        if(Time.time<nextDrop) return;
+        nextDrop=Time.time+1f/30;
+        System.Array.Clear(water,0,water.Length);
+        for(int i=1;i<=140;i++)
         {
-            int x=random.Next(8,w-8),y=random.Next(14,h-14),r=random.Next(2,7);
-            for(int j=-2*r;j<=2*r;j++)
-            for(int k=-r;k<=r;k++)
+            float clock=(Time.time-rainStart)/(.85f+Mathf.Repeat(i*.743f,2.4f))+i*.618034f;
+            float t=Mathf.Repeat(clock,1),seed=i*73.31f+Mathf.Floor(clock)*13.17f;
+            float fade=Mathf.SmoothStep(0,1,Mathf.Min(t*6,(1-t)*4));
+            float x=Mathf.Repeat(seed*7,W),y=Mathf.Repeat(seed*11,H+40)-t*t*(20+i%97);
+            float radius=.9f+Mathf.Repeat(seed,1.8f);
+            int length=3+(int)(t*(6+i%26));
+            for(int j=-2;j<length;j++)
             {
-                float nx=(float)k/r,ny=(float)j/(r*2);
-                float edge=nx*nx+ny*ny;
-                if(edge>1) continue;
-                float glint=Mathf.Clamp01(1-5*((nx+.37f)*(nx+.37f)+(ny-.46f)*(ny-.46f)));
-                byte value=(byte)Mathf.Lerp(ny>0?60:180,255,glint);
-                pixels[(y+j)*w+x+k]=new Color32(value,value,value,(byte)(22+95*edge+150*glint));
+                int row=(int)y+j;
+                if((uint)row>=H) continue;
+                float z=(float)j/length,center=x+Mathf.Sin(row*.12f+i)*1.4f;
+                for(int k=-3;k<=3;k++)
+                {
+                    int col=(int)center+k;
+                    if((uint)col>=W) continue;
+                    float u=(col-center)/(radius*(1-.65f*z));
+                    float a=fade*(1-Mathf.Abs(z))*Mathf.Clamp01(1-u*u-(j<0?j*j*.23f:0));
+                    if(a<=0) continue;
+                    byte v=(byte)(u<-.18f?240:j<2?178:75);
+                    water[row*W+col]=new Color32(v,v,(byte)(v+12),(byte)(145*a));
+                }
             }
         }
-        var texture=new Texture2D(w,h,TextureFormat.RGBA32,false);
-        texture.SetPixels32(pixels);
-        texture.Apply(false,true);
-        return texture;
+        beads.SetPixels32(water);
+        beads.Apply(false,false);
     }
 
     static void DrawOptics(PlayerControllerB p,TraumaState body,Camera cam)
@@ -79,9 +113,9 @@ internal static partial class Visor
         rain.enabled=wet>.01f;
         if(rain.enabled)
         {
-            if(beads==null) beads=RainTexture();
+            Drips();
             rain.texture=beads;
-            rain.uvRect=new Rect(0,Mathf.Repeat(Time.time*.106f,1),1,1);
+            rain.Sweep(Plugin.Instance?.trails.wiping??0,0,wipeLeft);
             rain.color=new Color(1,1,1,.76f*wet);
         }
         marks.enabled=life.Scuffs>0;
@@ -96,18 +130,25 @@ internal static partial class Visor
         if(ghost.enabled)
         {
             // The game renders to a low-resolution texture before the overlay canvas.
-            ghost.texture=cam.targetTexture;
+            var rt=cam.targetTexture!;
+            if(previousFrame==null || previousFrame.width!=rt.width || previousFrame.height!=rt.height)
+            {
+                if(previousFrame!=null) Object.Destroy(previousFrame);
+                previousFrame=new RenderTexture(rt.width,rt.height,0);
+            }
+            Graphics.Blit(rt,previousFrame);
+            ghost.texture=previousFrame;
             float t=Time.time;
             ghost.uvRect=new Rect(.008f+doubleSight*(.006f+.002f*Mathf.Sin(t*1.55f)),
                 .008f+.004f*doubleSight*Mathf.Sin(t*1.22f+.73f),.984f,.984f);
             ghost.color=new Color(1,1,1,.29f*doubleSight);
         }
-        float close=Mathf.Max(life.Lid,life.Squint);
+        float close=life.Down?1:Mathf.Max(life.Struggle,Mathf.Max(life.Lid,life.Squint));
         upper.enabled=lower.enabled=close>.002f;
         if(upper.enabled)
         {
-            upper.rectTransform.anchorMin=new Vector2(0,1-.64f*close);
-            lower.rectTransform.anchorMax=new Vector2(1,.37f*close);
+            upper.rectTransform.anchorMin=new Vector2(0,1-.84f*close);
+            lower.rectTransform.anchorMax=new Vector2(1,.53f*close);
         }
     }
 }

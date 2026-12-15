@@ -1559,6 +1559,60 @@ internal sealed partial class Rig
         if(measured.Add(p))
             Debug.Log($"[LT ground] samples={heights.Count} floor={floor:F3} torso={low:F3} correction={offset:F3} root={root.name}");
     }
+    readonly Dictionary<SkinnedMeshRenderer,Mesh> originalSuits=new();
+    static readonly Dictionary<Mesh,bool[]> packs=new();
+    internal static bool[]? PackVertices(Mesh mesh)=>packs.TryGetValue(mesh,out var mask)?mask:null;
+
+    void FitPack(SkinnedMeshRenderer? skin)
+    {
+        if(skin==null || originalSuits.ContainsKey(skin)) return;
+        var source=skin.sharedMesh;
+        if(source==null || !source.isReadable || source.vertexCount!=7998) return;
+        originalSuits.Add(skin,source);
+        int spine=System.Array.FindIndex(skin.bones,b=>b!=null && b.name=="spine.003");
+        if(spine<0) return;
+
+        // Weld UV seams for connectivity only. Guard the three measured
+        // ScavengerModel islands so a replacement suit keeps its own weights.
+        var points=source.vertices;
+        var parent=new int[points.Length];
+        var weld=new Dictionary<Vector3,int>();
+        int Root(int n)
+        {
+            while(parent[n]!=n) n=parent[n]=parent[parent[n]];
+            return n;
+        }
+        for(int i=0;i<points.Length;i++)
+        {
+            if(!weld.TryGetValue(points[i],out parent[i])) weld[points[i]]=parent[i]=i;
+        }
+        var indices=source.triangles;
+        for(int i=0;i<indices.Length;i+=3)
+        {
+            int a=Root(indices[i]);
+            parent[Root(indices[i+1])]=a;
+            parent[Root(indices[i+2])]=a;
+        }
+        int tank=Root(503),right=Root(506),left=Root(518);
+        var counts=new int[parent.Length];
+        for(int i=0;i<parent.Length;i++) counts[Root(i)]++;
+        if(counts[tank]!=675 || counts[right]!=262 || counts[left]!=203) return;
+        var mask=new bool[parent.Length];
+        var weights=source.boneWeights;
+        if(weights.Length!=mask.Length) return;
+        for(int i=0;i<mask.Length;i++)
+        {
+            int part=Root(i);
+            if(part!=tank && part!=right && part!=left) continue;
+            mask[i]=true;
+            weights[i]=new BoneWeight{boneIndex0=spine,weight0=1};
+        }
+        var fixedSuit=Object.Instantiate(source);
+        fixedSuit.boneWeights=weights;
+        packs.Add(fixedSuit,mask);
+        skin.sharedMesh=fixedSuit;
+    }
+
     internal void Apply(PlayerControllerB? owner, TraumaState body, FieldSession link)
     {
         var round = StartOfRound.Instance;
@@ -1571,6 +1625,7 @@ internal sealed partial class Rig
         foreach (var p in round.allPlayerScripts)
         {
             if (p == null) continue;
+            if(p.isPlayerControlled) FitPack(p.thisPlayerModel);
             var id = p.actualClientId;
             var flags=p==owner?body.State():link.Missing(id);
             bool prone=((p==owner?flags:link.Read(id))&Report.Prone)!=0;
@@ -1804,6 +1859,11 @@ internal sealed partial class Rig
 
         foreach (var x in skins) x.Value.Restore(x.Key);
         skins.Clear();
+        foreach(var suit in originalSuits)
+            if(suit.Key!=null && suit.Key.sharedMesh!=null && packs.ContainsKey(suit.Key.sharedMesh)) suit.Key.sharedMesh=suit.Value;
+        originalSuits.Clear();
+        foreach(var mesh in packs.Keys) Object.Destroy(mesh);
+        packs.Clear();
         spiral.Clear();
         corpses.Clear();
         reach.Clear();leftHands.Clear();palms.Clear();

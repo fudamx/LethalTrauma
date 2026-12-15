@@ -30,6 +30,7 @@ public sealed partial class Plugin
         trails.scale=Config.Bind("Comfort","BloodIntensity",1f,new ConfigDescription("Local stains and fabric damage. Zero hides them.",new AcceptableValueRange<float>(0,1))).Value;
         trails.scent=Config.Bind("Trauma","BloodScent",true,"Host allows idle Thumpers to investigate fresh blood.").Value;
     }
+    partial void StainDamage(int loss)=>trails.Damage(loss);
     partial void ClearStains()=>trails.Clear();
     partial void ReleaseStainAtlas()=>Trails.ReleaseAtlas();
     partial void UpdateStains(PlayerControllerB? player,FieldSession session)
@@ -48,6 +49,8 @@ internal sealed partial class Trails
 {
     internal float scale=1,wiping;
     ContactBlood contact;
+    internal void Damage(int loss)=>contact.Injury(loss,0);
+    internal float wash;
     internal float glass=>contact.Visor;
     internal Vector2 splash;
     float sampleDue;
@@ -111,7 +114,7 @@ internal sealed partial class Trails
         var head=camera.transform;
         var headPoint=HeadPoint(p,down);
         var belly=Vector3.Lerp(p.transform.position,headPoint,.45f);
-        float floor=Nearby(belly,.35f);
+        float floor=Mathf.Max(Nearby(belly,.35f),Nearby(p.transform.position,.4f));
         contact.Stain(ref contact.Torso,.18f,floor);
         contact.Stain(ref contact.Left,.10f,Nearby(belly-p.transform.right*.21f,.35f));
         contact.Stain(ref contact.Right,.10f,Nearby(belly+p.transform.right*.21f,.35f));
@@ -227,7 +230,7 @@ internal sealed partial class Trails
         foreach(var shape in shapes.Values) Object.Destroy(shape);
         foreach(var w in crew.Values) w.overlay?.Close();
         shapes.Clear();while(MarkCount>0) Recycle(MarkCount-1);warm=0;crew.Clear();gone.Clear();
-        contact=default;splash=default;cells.Clear();sampleDue=wiping=nextScan=nextScent=0;
+        contact=default;wash=0;splash=default;cells.Clear();sampleDue=wiping=nextScan=nextScent=0;
     }
 
     // Suit damage follows the skeleton independently of world decals.
@@ -364,7 +367,7 @@ internal sealed partial class Trails
             s.tile=tile;
         }
         float size=s.size*Mathf.Sqrt(scale);
-        var dimensions=new Vector3((s.style>=2?.124f:.192f)*size,(s.style>=2?.26f:.192f)*size,TraceRules.ProjectionDepth);
+        var dimensions=new Vector3((s.style>=2?.124f*TraceRules.SmearWidth(s.age):.192f)*size,(s.style>=2?.26f:.192f)*size,TraceRules.ProjectionDepth);
         if(d.size!=dimensions) d.size=dimensions;
         float fade=TraceRules.Fade(s.age);
         if(d.fadeFactor!=fade) d.fadeFactor=fade;
@@ -422,7 +425,7 @@ internal sealed partial class Trails
         var spot=paths.Rent();spot.spawnTime=spawned;spot.impact=false;
         spot.packet=p;spot.age=p.Peer*.01f;spot.point=ship?deck.InverseTransformPoint(hit.point):hit.point;
         spot.normal=normal;spot.ship=ship;spot.outdoors=(p.Stock&2)!=0;spot.kind=(Print)p.Data;
-        spot.turn=Quaternion.FromToRotation(Vector3.up,normal)*Quaternion.Euler(0,p.Arg,0);
+        spot.turn=Quaternion.LookRotation(Vector3.ProjectOnPlane(Quaternion.Euler(0,p.Arg,0)*Vector3.forward,normal),normal);
         spot.size=coverage*(spot.kind==Print.Pool?5.8f:spot.kind==Print.Drop?3.95f:1);
         StackSpot(spot);
     }
@@ -471,6 +474,8 @@ internal sealed partial class Trails
             if((state&Report.LostArms)!=0) w.damage.Record(Site.Chest,Lesion.Fracture);
 
         }
+        var missing=state&~w.prior&Report.Loss;
+        if(local && !wet && missing!=0) contact.Injury(0,missing);
         w.prior=state;
         float dt=Time.deltaTime;
         w.soil=TraceRules.Soil(w.soil,dt,wet,bleed,rain);
@@ -486,20 +491,21 @@ internal sealed partial class Trails
             var delta=pos-w.stamp;
             delta.y=0;
             float length=delta.magnitude;
+            float spacing=crawl?.13f:TraceRules.Step;
             if(!w.tracking || aboard!=w.aboard || length>=2)
             {
                 w.tracking=true;w.aboard=aboard;w.stamp=pos;
                 PrintAt(p,link,Print.Drop,Vector3.zero);
                 w.next=Time.time+.45f;
             }
-            else if(length>=TraceRules.Step)
+            else if(length>=spacing)
             {
-                var step=delta.normalized*TraceRules.Step;
-                int samples=TraceRules.Samples(length);
+                var step=(pos-w.stamp)*(spacing/length);
+                int samples=(int)(length/spacing);
                 for(int n=0;n<samples;n++)
                 {
                     w.stamp+=step;
-                    w.stamp.y=pos.y;
+
                     PrintAt(p,link,Print.Drop,aboard?deck.TransformPoint(w.stamp)-p.transform.position:w.stamp-pos,step);
                 }
                 w.next=Time.time+.45f;
@@ -548,7 +554,7 @@ internal sealed partial class Trails
         Warm(owner);
         sampling=Time.time>=sampleDue;
         if(sampling){sampleDue=Time.time+.25f;cells.Clear();used=0;}
-        if(owner==null || owner.isPlayerDead){contact=default;splash=default;}
+        if(owner==null || owner.isPlayerDead){contact=default;wash=0;splash=default;}
         else contact.Age(Time.deltaTime,owner.isUnderwater);
         bool rain=round.currentLevel?.currentWeather is LevelWeatherType.Rainy or LevelWeatherType.Stormy;
         bool render=MarkCount>0 && scale>0 && Film.Shared()!=null;
@@ -593,8 +599,13 @@ internal sealed partial class Trails
             Track(p,w,state,link,p.isUnderwater,rain && outside,self);
             if(self)
             {
-                if(wipe && (glass>0 || body.Life.Fog>.015f || body.Life.Tears>.03f ||
-            (p.isInHangarShipRoom && body.Life.Scuffs>0) || wiping>0))
+                if(rain && outside && glass>0)
+                {
+                    wash=Mathf.Min(.25f,wash+Time.deltaTime*.02f);
+                    contact.Visor=Mathf.Max(0,glass-Time.deltaTime*.06f);
+                }
+                else if(glass<=0) wash=0;
+                if(wipe && (glass>0 || Visor.RainingGlass || wiping>0))
                 {
                     wiping=Mathf.Min(1,wiping+Time.deltaTime*1.35f);
                     if(wiping>=1)
@@ -608,15 +619,15 @@ internal sealed partial class Trails
                         }
                         contact.Visor=wiping=0;splash=default;
                         body.Life.WipeGlass();
-                if(p.isInHangarShipRoom) body.Life.RepairGlass();
+                Visor.ClearRain();wash=0;
                     }
                 }
                 else wiping=0;
                 link.PublishStains(contact.Packed);
             }
             ulong levels=self?contact.Packed:link.Stains(p.actualClientId);
-            if(levels!=0 && scale>0 && (!self || Native.Third) && (state&Report.Head)==0)
-                (w.overlay??=new ContactOverlay()).Show(p,levels,state);
+            if(levels!=0 && scale>0 && (state&Report.Head)==0)
+                (w.overlay??=new ContactOverlay()).Show(p,levels,state,self && !Native.Third);
             else w.overlay?.Hide();
             if(scale<=0 || (state&Report.Head)!=0) continue;
             for(int i=0;i<(int)Site.None;i++) w.damage.Record((Site)i,chart[(Site)i]);
@@ -830,6 +841,12 @@ internal sealed partial class Trails
                 alpha=Mathf.Max(alpha,Mathf.Clamp01((fine+.25f*ripple-.87f)*8)*.72f);
                 alpha*=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.79f,.95f,Mathf.Max(Mathf.Abs(x),Mathf.Abs(y))));
                 alpha*=1-streak*.85f;
+                if(smear)
+                {
+                    float core=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.08f,.75f,Mathf.Abs(u)));
+                    float end=1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(.45f,.97f,Mathf.Abs(y)));
+                    alpha=Mathf.Max(alpha*.68f,core*end*(.45f+.35f*lanes));
+                }
                 float ridge=Mathf.Clamp01(1-Mathf.Abs(radial-.7f)*9);
                 height[i]=alpha*(.17f+ridge*.16f+ripple*.09f+coarse*coarse*.18f+lanes*.06f);
                 float value=Mathf.Clamp01(.81f+.16f*edge+.09f*noise);
@@ -863,10 +880,30 @@ internal sealed partial class Trails
                         float dist;
                         if(style==2)
                         {
-                            dist=D(x*2,(y+.25f)*2);
+                            float px=x+.05f-.08f*y,py=y+.28f;
+                            dist=D(px*1.94f,py*1.92f);
+                            dist=Mathf.Min(dist,D((px+.04f)*2.1f,(py-.26f)*3.95f));
+                            float gap=D((px+.055f+.38f*py)*3.9f,(py-.01f)*6.8f);
+                            dist=Mathf.Max(dist,1.48f-gap+.22f*Mathf.Sin(16*px+6*py));
+                            dist=Mathf.Min(dist,D((px+.13f)*2.95f,(py+.37f)*4.7f));
+                            dist=Mathf.Min(dist,D((px-.27f+.32f*py)*4.4f,(py+.10f)*2.8f));
                             for(int finger=0;finger<4;finger++)
-                                dist=Mathf.Min(dist,D((x-(finger-1.5f)*.23f)*10,(y-.43f)*2.25f));
-                            dist=Mathf.Min(dist,D((x-.53f)*7,y*4));
+                            {
+                                float len=finger==0?.58f:finger==2?.86f:.74f;
+                                float dx=x+.075f-(finger-1.5f)*(.218f+.067f*y);
+                                float baseY=finger==0?.015f:.075f;
+                                for(int joint=0;joint<3;joint++)
+                                {
+                                    float dy=y-baseY-len*(joint+.5f)/3;
+                                    float radius=.115f-joint*.007f-(finger==0?.014f:0);
+                                    float cap=Mathf.Max(0,Mathf.Abs(dy)-len*.076f);
+                                    dist=Mathf.Min(dist,D(dx/radius,cap/(len*.115f)));
+                                }
+                            }
+                            float thumb=x-.51f-.56f*y;
+                            dist=Mathf.Min(dist,D(thumb*6.8f,(y+.14f)*3.25f));
+                            dist=Mathf.Min(dist,D(thumb*8.6f,(y-.16f)*5.45f));
+                            dist+=.18f*(Mathf.PerlinNoise(37*x+42,39*y+43)-.5f);
                         }
                         else
                         {
@@ -1081,9 +1118,9 @@ internal sealed class ContactOverlay
         previous=0;next=0;
     }
     internal void Hide(){if(overlay!=null) overlay.enabled=false;}
-    internal void Show(PlayerControllerB p,ulong packed,Report loss)
+    internal void Show(PlayerControllerB p,ulong packed,Report loss,bool first)
     {
-        var skin=p.thisPlayerModel;
+        var skin=first?Native.LocalSuit:p.thisPlayerModel;
         if(packed==0 || skin==null || skin.sharedMesh==null){Hide();return;}
         if(bound!=skin.sharedMesh || root!=skin.rootBone) Bind(p,skin);
         if(overlay==null || surface==null || mask==null) return;
@@ -1093,7 +1130,8 @@ internal sealed class ContactOverlay
         overlay.gameObject.layer=skin.gameObject.layer;
         loss&=Report.Loss;
         if(loss!=removed && Time.time<next){Hide();return;}
-        overlay.enabled=true;
+        overlay.enabled=!first;
+        if(first) Native.LocalStain(overlay);
         if((previous==packed && removed==loss) || Time.time<next) return;
         bool dirty=(previous<<24)!=(packed<<24) || removed!=loss;
         next=Time.time+.25f;previous=packed;removed=loss;

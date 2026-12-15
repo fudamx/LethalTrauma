@@ -4,6 +4,12 @@ namespace LethalTrauma;
 
 internal static class GlassRules
 {
+    internal static float Opening(float x,float y)
+    {
+        float r=x*x/(.95f*.95f)+y*y/(.86f*.86f);
+        return Math.Clamp((.96f-r)*16,0,1);
+    }
+
     // The texture peaks at 31.4% alpha. Cap visible mist at 3.2% even at peak exertion.
     internal static float FogOpacity(float fog)=>Math.Clamp(fog,0,1)*.18f;
 

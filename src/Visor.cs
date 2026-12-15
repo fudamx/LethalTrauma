@@ -169,7 +169,7 @@ internal static partial class Visor
         var go=new GameObject("LT helmet glass",typeof(RectTransform),typeof(Canvas));
         var root=(RectTransform)go.transform;
         glassCanvas=go.GetComponent<Canvas>();
-        glassCanvas.renderMode=RenderMode.ScreenSpaceOverlay;
+        glassCanvas.renderMode=RenderMode.ScreenSpaceCamera;
         glassCanvas.sortingOrder=-100;
         dome=Stretch("LT dome",root,.09f);
         haze=ImageLayer("Condensation");
@@ -237,7 +237,7 @@ internal static partial class Visor
             desired=Mathf.Max(desired,Plugin.Instance?.GlassLight??0);
         }
         brightness=Mathf.Lerp(brightness,desired,1-Mathf.Exp(-Time.unscaledDeltaTime*7));
-        var tint=Color.Lerp(new Color32(43,3,4,255),new Color32(107,8,11,255),brightness);
+        var tint=Color.Lerp(new Color32(40,3,4,255),new Color32(174,14,20,255),brightness);
         tint.a=opacity;
         return tint;
     }
@@ -258,17 +258,23 @@ internal static partial class Visor
 
         if(glassCanvas==null) BuildGlass();
         glassCanvas!.targetDisplay=cam.targetDisplay;
+        glassCanvas.worldCamera=cam;
+        glassCanvas.planeDistance=cam.nearClipPlane+.015f;
+        var hud=HUDManager.Instance?.chatText?.canvas?.rootCanvas;
+        glassCanvas.sortingLayerID=hud!=null?hud.sortingLayerID:0;
+        glassCanvas.sortingOrder=Mathf.Max(-32768,(hud!=null?hud.sortingOrder:0)-1);
         if(!glassCanvas!.gameObject.activeSelf) glassCanvas.gameObject.SetActive(true);
         Follow(p,cam);
-        DrawOptics(p,body,cam);
+
         if(wipe>0) wipeLeft=(body.State()&Report.LostRightArm)!=0 || p.isHoldingObject;
+        DrawOptics(p,body,cam);
         haze!.enabled=fog>.015f;
         if(haze.enabled)
         {
             if(mist==null) mist=Condensation();
             haze.texture=mist;
             haze.color=new Color(1,1,1,GlassRules.FogOpacity(fog));
-            haze.Sweep(wipe,0,wipeLeft);
+
         }
         drops!.enabled=blood>.01f;
         if(drops.enabled)
@@ -276,7 +282,7 @@ internal static partial class Visor
             if(spatter==null) spatter=Spatter();
             drops.texture=spatter;
             drops.color=BloodColor(p,cam,blood);
-            drops.uvRect=new Rect(Vector2.one*.06f-trail.splash*.32f,Vector2.one*.88f);
+            drops.uvRect=new Rect(Vector2.one*.06f-trail.splash*.32f+Vector2.up*trail.wash,Vector2.one*.88f);
             drops.Sweep(wipe,0,wipeLeft);
         }
         streak!.enabled=wipe>0 || dry>0;
@@ -440,7 +446,7 @@ internal sealed class GlassImage : UnityEngine.UI.RawImage
     protected override void OnPopulateMesh(UnityEngine.UI.VertexHelper vh)
     {
         vh.Clear();
-        const int cols=48,rows=30;
+        const int cols=96,rows=60;
         var rect=rectTransform.rect;
         var uv=uvRect;
         Color32 tint=color;
@@ -453,6 +459,7 @@ internal sealed class GlassImage : UnityEngine.UI.RawImage
             float arc=GlassRules.Arc(u,v,left);
             var col=tint;
             float alpha=trace?GlassRules.Streak(arc,v,progress,dry):GlassRules.Coverage(arc,progress);
+            alpha*=GlassRules.Opening(x*1.18f,y*1.18f);
             col.a=(byte)Mathf.RoundToInt(tint.a*alpha);
             vh.AddVert(new Vector3(rect.x+rect.width*u,rect.y+rect.height*v,0),col,
                 new Vector2(uv.x+uv.width*(.5f+.5f*x*k),uv.y+uv.height*(.5f+.5f*y*k)));

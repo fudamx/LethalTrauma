@@ -52,9 +52,13 @@ internal static class MotionRules
         return Math.Clamp(front+.10f*pitch-eyeZ,0,crawl?1.1f:.65f);
     }
 
-    internal static float Downhill(float alignment,float normalY)=>
-        alignment<=.1f || normalY<=.55f?1:1+.45f*Math.Clamp(alignment,0,1)*
-            (float)Math.Acos(Math.Clamp(normalY,0,1));
+    internal static float Downhill(float alignment,float normalY)
+    {
+        if(normalY<=.55f || Math.Abs(alignment)<=.1f) return 1;
+        float grade=alignment*(float)Math.Sqrt(Math.Max(0,1-normalY*normalY));
+        if(Math.Abs(grade)<=.1f) return 1;
+        return Math.Clamp(1+(grade>0?.27f:.82f)*(grade-Math.Sign(grade)*.1f),.48f,1.18f);
+    }
 
     internal const float ThighCut=.32f;
 

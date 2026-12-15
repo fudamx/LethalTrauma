@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.31.0")]
+[BepInPlugin(Id, "Lethal Trauma", "0.31.1")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -28,6 +28,7 @@ public sealed partial class Plugin : BaseUnityPlugin
     partial void RestoreCargo(FieldSession session);
     partial void UpdateStains(PlayerControllerB? player,FieldSession session);
     partial void ClearStains();
+    partial void StainDamage(int loss);
     partial void ReleaseStainAtlas();
     partial void SetupStains();
     partial void InstallLatePose();
@@ -121,7 +122,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             InstallLatePose();
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.31.0 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.31.1 loaded.");
         }
         catch (Exception ex)
         {
@@ -301,6 +302,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             if((trauma&Report.Internal)!=0) Notify("Internal bleeding / return to ship");
             else if(trauma!=0) Notify(RegionalInjuries.Summary(trauma));
         }
+        StainDamage(loss);
         if (loss >= 40 || (previousHp > 20 && player.health <= 20))
         {
             var reason = cause == CauseOfDeath.Blast ? Blackout.Blast : impact == Impact.Fall ? Blackout.Fall :
@@ -900,7 +902,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             DrawMedicine(field);
             atmosphere.After(owner,Body,field);
             UpdateStains(owner,field);
-            if(owner!=null && showHud && !Body.Terminal && !Body.Life.Down && !showPanel && !grid.Open)
+            if(owner!=null && !Body.Terminal && (Body.Life.Down || showHud && !showPanel && !grid.Open))
                 Visor.DrawGlass(owner,Body);
             else Visor.HideGlass();
             if(owner!=null && showHud && !Body.Terminal && !Body.Life.Down)
@@ -933,6 +935,6 @@ public sealed partial class Plugin : BaseUnityPlugin
         if(showHud && !grid.Open && !showPanel && Body.Treatment!=Care.None)
             panel.Procedure(Body,patientId==Training.Id?"Training":patientId==field?.Id?"Self":
                 World.Player(patientId)?.playerUsername??"Teammate");
-        panel.Black(Math.Max(showHud && !Native.Third && !showPanel && !grid.Open?0:Body.Life.Lid,Body.Life.Struggle),Body.Life.Struggle>0);
+
     }
 }
