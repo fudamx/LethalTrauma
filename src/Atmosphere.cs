@@ -115,7 +115,7 @@ internal sealed class Atmosphere
         life.Load=moving?Mathf.Clamp01((player.carryWeight-1)*.84f+(player.isExhausted?.8f:0)):0;
         life.Stress(Time.deltaTime,Mathf.Max(Mathf.Max(StartOfRound.Instance.fearLevel,pressure),insanity),bright,sprint,effort,injury);
         float gain=Mathf.Max(BreathSound.BeatVolume(life.Pulse,Plugin.BeatGain),
-            (.26f*life.ShockFade+.44f*life.Panic+.3f*life.Tension)*Plugin.BeatGain);
+            (.26f*life.ShockFade+.44f*life.Panic)*Plugin.BeatGain)+.3f*life.Tension*Plugin.BeatGain;
         beat=Mathf.Max(0,beat-Time.deltaTime*life.Pulse/16);
         if(heartbeat!=null && heartbeat.gameObject!=cam.gameObject)
         {

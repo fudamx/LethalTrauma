@@ -74,12 +74,12 @@ internal sealed partial class Vitals
     public Blackout Cause { get; private set; }
     public bool Down => TimeLeft > 0;
     public float NextBlink { get; private set; } = 6f;
-    private float closed, breathCooldown, emptySeconds;
+    private float closed, emptySeconds;
     private float recoil,startTilt;
     public float HeadTilt => Math.Max(Hypoxia,startTilt*recoil*recoil*(3f-2f*recoil));
     public const float GraceSeconds=8f;
     public float Hypoxia => Math.Min(1f,emptySeconds/GraceSeconds);
-    private float bloodDeadline=float.PositiveInfinity, held, gaspCooldown;
+    private float bloodDeadline=float.PositiveInfinity;
     internal float ShockFade { get; private set; }
     internal float Panic=>Math.Max(Math.Max(.32f*Unit(1-Air/.28f),Hypoxia),Unit((.92f-SpO2)*3));
     internal float Distress=>Math.Max(ShockFade,Panic);
@@ -129,9 +129,9 @@ internal sealed partial class Vitals
         drySeconds=exhale=Fog=Scuffs=Pressure=Recovery=Debt=Fear=Adrenaline=Light=0; Pulse=72; Missing=0;
         Circulation(1,0,false);
         ResetRespiration();
-        held=Gasp=Relief=gaspCooldown=0;
+        Gasp=Relief=0;
         GaspStarted=Shallow=false;
-        recoil=startTilt=emptySeconds = closed = TimeLeft = breathCooldown = 0;
+        recoil=startTilt=emptySeconds = closed = TimeLeft = 0;
         Cause = Blackout.None;
         NextBlink = next;
     }
@@ -142,21 +142,18 @@ internal sealed partial class Vitals
         if(cause==Blackout.Bleeding) duration+=5f;
         if(Down && duration<TimeLeft) return;
         TimeLeft=duration;
-        if(Holding) Emit(Breath.Release,0);
-        Holding=pending=false;
+        InterruptBreath();
         Cause = cause;
         closed = 0;
     }
 
     internal void Oxygen(bool mask=false)
     {
-        Gasp=held=CO2=0; Relief=1;
+        Gasp=CO2=0; Relief=1;
         LungAir=1;
         SpO2=Math.Max(SpO2,.94f);
         oxygenSeconds=mask?8:4;
-        if(Holding) Emit(Breath.Release,0);
-        Holding=false;
-        pending=false;
+        InterruptBreath();
         startTilt=HeadTilt;
         recoil=1;
         emptySeconds=0;
@@ -166,20 +163,19 @@ internal sealed partial class Vitals
 
     public void Wake()
     {
-        held=Gasp=Relief=gaspCooldown=0;
+        Gasp=Relief=0;
         GaspStarted=Shallow=false;
         recoil=startTilt=emptySeconds = TimeLeft = closed = 0;
         Recovery=Cause==Blackout.None?0:1;
         NextBlink = Math.Max(2f, NextBlink);
         LungAir = Math.Max(.7f, Air);
         SpO2=Math.Max(.94f,SpO2); CO2=0;
-        if(Holding) Emit(Breath.Release,0);
-        Holding=pending=false;
+        InterruptBreath();
         Cause = Blackout.None;
     }
 
-    // Latch input edges across fixed gas-exchange steps. Timers use scaled game seconds.
-    public bool Tick(float dt, bool inhale, bool blink, bool running, bool submerged, bool automatic,
+    // Timers use scaled game seconds.
+    public bool Tick(float dt, bool inhale, bool blink, bool running, bool submerged,
         float airSeconds, Func<float> interval, int fractures, int bleeding, bool holding=false)
     {
         GaspStarted=false;
@@ -189,6 +185,7 @@ internal sealed partial class Vitals
         Recovery=Math.Max(0,Recovery-dt/3);
         if (Down)
         {
+            RespiratoryTick(Math.Min(dt,TimeLeft),false,false,false,submerged,airSeconds,fractures,bleeding);
             TimeLeft -= dt;
             if (TimeLeft <= 0) Wake();
             return false;
@@ -207,7 +204,7 @@ internal sealed partial class Vitals
             closed = duration;
             NextBlink = exposed?.56f:interval();
         }
-        return RespiratoryTick(dt,inhale,holding,running,submerged,automatic,airSeconds,fractures,bleeding);
+        return RespiratoryTick(dt,inhale,holding,running,submerged,airSeconds,fractures,bleeding);
     }
 }
 

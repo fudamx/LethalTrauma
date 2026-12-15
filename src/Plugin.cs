@@ -36,7 +36,7 @@ public sealed partial class Plugin : BaseUnityPlugin
     private ConfigEntry<Key> statusKey = null!, careKey = null!, otherKey = null!, breatheKey = null!, blinkKey = null!;
     private ConfigEntry<Key> menuKey = null!, slotKey = null!, dropKey = null!, pickupKey = null!;
     private ConfigEntry<bool> nativeHud=null!;
-    private ConfigEntry<bool> testMode = null!, autoBreathe = null!;
+    private ConfigEntry<bool> testMode = null!;
     private PlayerControllerB? owner;
     private bool showPanel, showHud, releaseToContinue;
     private float nextDrop, noticeUntil, nextHint;
@@ -95,7 +95,6 @@ public sealed partial class Plugin : BaseUnityPlugin
                 new AcceptableValueRange<int>(0, 100)));
         airSeconds = Config.Bind("Breathing", "AirSeconds", 18,
             new ConfigDescription("Seconds to empty lungs at rest, before the 8 second grace period.", new AcceptableValueRange<int>(8,90)));
-        autoBreathe = Config.Bind("Breathing", "Automatic", false, "Breathe automatically at low air.");
         statusKey = Config.Bind("Controls", "Status", Key.R, "Hold for the trauma panel.");
         var moved=Config.Bind("Controls","InspectMigrated025",false,"One-time migration of default H to R.");
         if(!moved.Value)
@@ -106,7 +105,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         proneKey=Config.Bind("Controls","Prone",Key.N,"Toggle voluntary crawling.");
         careKey = Config.Bind("Controls", "Treat", Key.J, "Stand still and hold to treat yourself.");
         otherKey = Config.Bind("Controls", "Help", Key.U, "Aim at a nearby teammate and hold.");
-        breatheKey = Config.Bind("Controls", "BreathKey", Key.Q, "Tap for a short inhale. Hold to seal, release after 0.55 s for a deep inhale.");
+        breatheKey = Config.Bind("Controls", "BreathKey", Key.Q, "Hold to inhale, keep holding at full lungs to hold breath. Release to exhale.");
         blinkKey = Config.Bind("Controls", "Blink", Key.V, "Blink early.");
         Storage = new Cases(Config.Bind("Medical", "AdditionalNames", "",
             "Additional exact display names, class names or id123 entries for a medkit, separated by semicolons. Use the same settings on the host.").Value);
@@ -498,7 +497,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         life.Aspiration=(Body.Regional&Report.Lung)!=0 && (Body.Bleeding>0 || (Body.Regional&Report.Internal)!=0);
         life.Tick(Time.deltaTime, !busy && KeyDown(keys, breatheKey.Value),
             !busy && KeyDown(keys, blinkKey.Value), p.isSprinting && Body.CanRun, submerged,
-            autoBreathe.Value || busy, airSeconds.Value/Body.BreathCost, Interval, Body.Legs + Body.Arms, Body.Bleeding,
+            airSeconds.Value/Body.BreathCost, Interval, Body.Legs + Body.Arms, Body.Bleeding,
             !busy && KeyDown(keys,breatheKey.Value,true));
         if (before != Blackout.None && !life.Down)
         {

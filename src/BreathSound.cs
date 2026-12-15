@@ -24,13 +24,14 @@ internal static class BreathSound
         }
         return samples;
     }
-    internal static float[] Airflow(Breath kind)
+    internal static float[] Airflow(Breath kind,float effort=1)
     {
         if(kind==Breath.Gasp) return Make(4);
         if(kind==Breath.Deep) return Make(2);
         bool cough=kind==Breath.Cough || kind==Breath.Choke;
         bool outward=kind==Breath.Exhale;
-        float duration=cough?.55f:outward?.48f:.15f;
+        float duration=cough?.55f:outward?Vitals.ExhaleSeconds(effort):
+            kind==Breath.Inhale?Vitals.FillSeconds:.15f;
         var samples=new float[(int)(Rate*duration)];
         var rng=new Random(416+(int)kind);
         double smooth=0,slow=0,phase=0;
@@ -40,6 +41,8 @@ internal static class BreathSound
             smooth+=(outward?.14:.43)*(noise-smooth);
             slow+=.07*(smooth-slow);
             double voice=0,env=Math.Sin(Math.PI*t);
+            if(kind==Breath.Inhale || outward)
+                env=Math.Min(1,i/(.012*Rate))*Math.Min(1,(1-t)*7)*(outward?1-.6*t:.72+.28*env);
             if(cough)
             {
                 double burst=t<.51?t:t-.51;

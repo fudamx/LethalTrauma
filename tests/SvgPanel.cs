@@ -25,7 +25,7 @@ internal sealed class SvgPanel : PanelLayout
         body.Hit(Impact.Blow,27,false,20,25,15);
         body.Sever(Limb.LeftLeg);
         body.Equip(kit);
-        body.Life.Tick(4.5f,false,false,false,false,false,18,()=>6,1,1);
+        body.Life.Tick(4.5f,false,false,false,false,18,()=>6,1,1);
         Label(45,23,500,17,"[ H ]   СОСТОЯНИЕ СОТРУДНИКА",Muted,true);
         Label(635,23,420,17,"[ M ]   MEDIC BAG",Muted,true);
         svg.AppendLine("<g transform='translate(45,78)'>");

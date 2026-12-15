@@ -22,201 +22,207 @@ internal sealed partial class Vitals
     internal float LungAir {get;private set;}=1;
     internal float SpO2 {get;private set;}=1;
     internal float CO2 {get;private set;}
-    internal bool Holding {get;private set;}
-    internal float Tension=>Holding?Unit(.15f+CO2*.85f):0;
+    internal bool Holding=>Rhythm==Breath.Hold;
+    internal const float FillSeconds=1.6f, RestHoldSeconds=20, SprintHoldSeconds=10;
+    internal bool Inhaling=>Rhythm==Breath.Inhale;
+    internal float Tension=>Holding?.15f+.85f*(float)holdProgress:0;
+    internal static float ExhaleSeconds(float amount)=>.1f+Unit(amount);
     internal float Chest {get;private set;}
-    internal Breath Rhythm {get;private set;}
+    internal Breath Rhythm {get;private set;}=Breath.Release;
     internal Action<int>? RespiratoryEvent;
     internal float Load;
     internal bool Irritant,Aspiration;
     internal bool OxygenActive=>Sealed || oxygenSeconds>0;
-    float oxygenSeconds,phase,force,cadence,irritation,rescue;
-    double remainder;
-    bool pending,ignoreHeld,expired;
-    int sequence;
+    float oxygenSeconds,force,irritation,inhaled,reflexDelay,reflexInhale;
+    double remainder,holdProgress;
+    bool ignoreHeld,expired;
 
     void ResetRespiration()
     {
         LungAir=SpO2=1;
-        CO2=oxygenSeconds=phase=force=cadence=irritation=rescue=Load=Chest=0;
-        remainder=0;
-        sequence=0;
-        Holding=pending=ignoreHeld=expired=Irritant=Aspiration=false;
-        Rhythm=Breath.Inhale;
+        CO2=oxygenSeconds=force=irritation=inhaled=reflexDelay=reflexInhale=Load=Chest=0;
+        remainder=holdProgress=0;
+        ignoreHeld=expired=Irritant=Aspiration=false;
+        Rhythm=Breath.Release;
     }
 
-    void Emit(Breath sound,float effort)=>
+    void Emit(Breath sound,float effort)
+    {
+        Rhythm=sound;
         RespiratoryEvent?.Invoke(BreathEvent.Pack(sound,effort,LungAir));
+    }
+
+    void InterruptBreath()
+    {
+        if(Inhaling || Holding || reflexInhale>0 || exhale>0) Emit(Breath.Release,0);
+        holdProgress=0;
+        inhaled=exhale=reflexDelay=reflexInhale=0;
+    }
 
     void Cough(Breath sound)
     {
         GaspStarted=true;
         Gasp=1;
-        gaspCooldown=1.35f;
-        phase=0;
-        if(sound!=Breath.Choke) breathCooldown=.28f;
+        reflexDelay=1.35f;
         LungAir=Math.Max(0,LungAir-.055f);
         exhale=.52f;
         force=1;
-        Rhythm=sound;
         Emit(sound,1);
     }
 
-    void Inhale(Breath kind,float amount,float effort)
+    void BeginInhale()
     {
         startTilt=HeadTilt;
         recoil=1;
-        Rhythm=kind;
-        Shallow=kind==Breath.Inhale || kind==Breath.Panic || kind==Breath.Pant;
-        LungAir=Unit(LungAir+amount);
-        CO2=Unit(CO2-(Shallow?.26f:.9f));
-        if(kind==Breath.Deep) Pulse=Math.Max(72,Pulse-12);
-        Relief=Shallow?.45f:1;
-        Gasp=kind==Breath.Gasp?1:0;
-        GaspStarted|=kind==Breath.Gasp;
-        if(kind!=Breath.Panic && kind!=Breath.Pant)
-        {
-            emptySeconds=0;
-            expired=false;
-            if(SpO2<.75f) rescue=gaspCooldown=1.35f;
-        }
-        force=effort;
-        phase=Shallow?.14f:.42f;
-        exhale=0;
-        breathCooldown=Shallow?.36f:.78f;
-        Emit(kind,effort);
+        Gasp=inhaled=exhale=reflexInhale=0;
+        Shallow=true;
+        force=.72f;
+        Emit(Breath.Inhale,force);
+        if(LungAir>=1) BeginHold();
     }
 
-    bool RespiratoryTick(float dt,bool press,bool key,bool run,bool water,bool auto,
+    void Fill()
+    {
+        inhaled+=Step;
+        LungAir=Unit(LungAir+Step/FillSeconds);
+        CO2=Unit(CO2-Step);
+        SpO2=Unit(SpO2+Step*.35f);
+        emptySeconds=0;
+        expired=false;
+        if(SpO2<.75f) reflexDelay=1.35f;
+        Shallow=inhaled<.55f;
+        Relief=Shallow?.45f:1;
+        if(LungAir>=.99999f) BeginHold();
+    }
+
+    void BeginHold()
+    {
+        LungAir=1;
+        holdProgress=0;
+        Emit(Breath.Hold,0);
+    }
+
+    void Exhale(float amount)
+    {
+        // The effort nibble carries the inhalation duration, excluding the hold.
+        force=Math.Max(1/15f,Unit(amount));
+        exhale=ExhaleSeconds(force);
+        if(drySeconds<=0) Fog=Math.Max(Fog,.32f+.4f*force);
+        CO2=Unit(CO2-.6f*force);
+        Emit(Breath.Exhale,force);
+    }
+
+    void Reflex(bool unconscious)
+    {
+        force=unconscious?.52f:1;
+        LungAir=Unit(LungAir+(unconscious?.26f:.055f));
+        CO2=Unit(CO2-(unconscious?.38f:.08f));
+        reflexDelay=unconscious?3:1.35f;
+        reflexInhale=unconscious?.42f:.28f;
+        if(!unconscious) { GaspStarted=true; Gasp=1; }
+        Emit(unconscious?Breath.Deep:Breath.Gasp,force);
+    }
+
+    bool RespiratoryTick(float dt,bool press,bool key,bool run,bool water,
         float seconds,int fractures,int bleeding)
     {
-        if(Sealed) water=false;
-        pending|=press;
+        water=water && !Sealed;
+        if(!key) ignoreHeld=false;
+        if(water)
+        {
+            InterruptBreath();
+            Fog=0;
+        }
+        // Handle both edges immediately, even between two gas exchange steps.
+        bool started=press && !Down && !water && !ignoreHeld && !Inhaling && !Holding;
+        if(started) BeginInhale();
+        if(!key && (Inhaling || Holding))
+        {
+            if(Inhaling && inhaled==0) Fill();
+            Exhale(inhaled/FillSeconds);
+        }
+
         remainder+=dt;
-        bool breathed=false;
-        while(remainder>=.0099999 && !Down)
+        // Allow for rounding when a float frame delta ends on a step boundary.
+        while(remainder>=.01-2e-6)
         {
             remainder-=.01;
             drySeconds=Math.Max(0,drySeconds-Step);
             oxygenSeconds=Math.Max(0,oxygenSeconds-Step);
-            breathCooldown=Math.Max(0,breathCooldown-Step);
-            gaspCooldown=Math.Max(0,gaspCooldown-Step);
-            cadence=Math.Max(0,cadence-Step);
-            rescue=Math.Max(0,rescue-Step);
+            reflexDelay=Math.Max(0,reflexDelay-Step);
             exhale=Math.Max(0,exhale-Step);
-            if(water || drySeconds>0) Fog=0;
+            if(drySeconds>0) Fog=0;
             if(water)
             {
                 // Vanilla owns the drowning deadline. Never draw air underwater.
-                if(Holding) Emit(Breath.Release,0);
-                Holding=pending=false;
-                held=exhale=phase=0;
                 SpO2=Unit(SpO2+Step*(OxygenActive?.18f:-.06f*(1-LungAir)));
                 continue;
             }
 
-            bool tap=pending && !key;
-            if(!key) ignoreHeld=false;
-            if(key && pending && !ignoreHeld && !Holding)
-            {
-                Holding=true;
-                phase=exhale=held=0;
-                Emit(Breath.Hold,0);
-            }
-            pending=false;
-            bool release=Holding && !key;
-            bool deep=release && held>=.5499f;
-            if(release) { Holding=false; tap=true; }
-            if(Holding) held+=Step;
-
-            float work=AirMultiplier*(run?1.8f:1)*(1+.12f*bleeding+.48f*ShockFade+.35f*Load);
-            float demand=work/Math.Max(1,seconds);
             float effort=Unit((Pulse-80)/95+.4f*Debt+(run?.28f:0)+.6f*Load);
-            float used=Step*demand*(OxygenActive?.45f:1);
-            if(Sealed && !Holding)
+            if(Inhaling) Fill();
+            else if(Holding)
             {
-                CO2=Unit(CO2-Step*.6f);
-                LungAir=Unit(LungAir+Step*.35f);
-                used=0;
+                // Each second spends a fraction of the same budget, even across sprint changes.
+                double cost=.01/(run?SprintHoldSeconds:RestHoldSeconds);
+                holdProgress+=cost;
+                CO2=Unit(CO2+(float)cost);
+                if(holdProgress>=1-1e-9)
+                {
+                    ignoreHeld=true;
+                    CO2=Unit(CO2-.6f);
+                    Cough(Breath.Cough);
+                }
             }
-            // Sealed lungs retain their volume, but rising CO2 displaces available oxygen.
-            CO2=Unit(CO2+used*(Holding?1.35f:.74f));
-            float available=LungAir*(1-.82f*CO2);
-            float diffusion=OxygenActive?.28f:Math.Min(.23f,available*.54f);
-            SpO2=Unit(SpO2+Step*diffusion-used*.82f);
-            if(!Holding)
+            else
             {
+                float work=AirMultiplier*(run?1.8f:1)*(1+.12f*bleeding+.48f*ShockFade+.35f*Load);
+                float used=Step*work/Math.Max(1,seconds)*(OxygenActive?.45f:1);
+                CO2=Unit(CO2+used*.74f);
+                float available=LungAir*(1-.82f*CO2);
+                float diffusion=OxygenActive?.28f:Math.Min(.23f,available*.54f);
+                SpO2=Unit(SpO2+Step*diffusion-used*.82f);
                 LungAir=Math.Max(0,LungAir-used);
                 if(LungAir<.00002f) LungAir=0;
-            }
 
-            if(Holding && (CO2>=.999f || SpO2<.75f || held>=16))
-            {
-                Holding=false;
-                ignoreHeld=true;
-                Inhale(Breath.Gasp,.52f,1);
-                gaspCooldown=1.35f;
-                breathed=true;
-            }
-            else if(!Holding)
-            {
-                if(phase>0 && (phase-=Step)<=0)
-                {
-                    exhale=.4f+.32f*force;
-                    Emit(Breath.Exhale,force);
-                }
+                if(reflexInhale>0 && (reflexInhale-=Step)<=0) Exhale(force);
                 bool critical=SpO2<.75f;
-                bool panic=Fear>.64f || ShockFade>.64f || fractures>=3;
-                bool pant=Debt>.46f || Load>.62f || (run && effort>.55f);
                 irritation=(!Sealed && Irritant) || Aspiration?irritation+Step:0;
-                if(tap && breathCooldown<=0)
+                if(reflexDelay<=0 && exhale<=0)
                 {
-                    Inhale(deep?Breath.Deep:Breath.Inhale,deep?.79f:.24f,deep?.72f:.34f);
-                    breathed=true;
-                }
-                else if(gaspCooldown<=0 && (tap || critical || irritation>=(Irritant?.4f:2.4f)))
-                {
-                    irritation=0;
-                    Cough(critical || Aspiration?Breath.Choke:Breath.Cough);
-                }
-                else if(tap) Emit(Breath.Release,0);
-                else if(Sealed && cadence<=0 && breathCooldown<=0)
-                {
-                    cadence=run?1.4f:3;
-                    Inhale(Breath.Inhale,.2f,.68f);
-                    breathed=true;
-                }
-                else if(breathCooldown<=0 && auto && LungAir<=.48f)
-                {
-                    Inhale(Breath.Deep,.78f,.55f);
-                    breathed=true;
-                }
-                else if((panic || pant) && cadence<=0 && breathCooldown<=0 && LungAir<.88f)
-                {
-                    // A repeating pair of short and staggered inspirations, independent of frame rate.
-                    cadence=panic?(++sequence%3==0?1.63f:sequence%3==1?.55f:1.04f):1.24f-.46f*effort;
-                    Inhale(panic?Breath.Panic:Breath.Pant,panic?.068f:.12f,Math.Max(.74f,effort));
-                    breathed=true;
+                    if(Down || critical) Reflex(Down);
+                    else if(irritation>=(Irritant?.4f:2.4f))
+                    {
+                        irritation=0;
+                        Cough(Aspiration?Breath.Choke:Breath.Cough);
+                    }
                 }
 
-                if(LungAir>0 && (!critical || rescue>0)) { expired=false; emptySeconds=0; }
-                else if(LungAir==0 || critical)
+                // Reflex gasps alone cannot reset the hypoxia deadline.
+                if(!Down)
                 {
-                    if(expired) emptySeconds+=Step;
-                    expired=true;
-                    if(emptySeconds>=GraceSeconds-.0001f) KnockOut(Blackout.Air,0,fractures,bleeding);
+                    if(LungAir>0 && (!critical || (reflexDelay>0 && !expired))) { expired=false; emptySeconds=0; }
+                    else
+                    {
+                        if(expired) emptySeconds+=Step;
+                        expired=true;
+                        if(emptySeconds>=GraceSeconds-.0001f)
+                        {
+                            KnockOut(Blackout.Air,0,fractures,bleeding);
+                            remainder=0;
+                            break;
+                        }
+                    }
                 }
             }
 
-            float outflow=Holding?0:Unit(exhale*5);
-            // Heat and moisture are deposited only during expiration.
+            float outflow=Unit(exhale*5);
             float mist=outflow*Unit(.65f*force+.42f*effort+.43f);
             if(drySeconds<=0) Fog=Unit(Fog+Step*(mist-Fog)*(mist>Fog?5:.85f));
-            float lift=phase>0?force:0;
+            float lift=Inhaling || reflexInhale>0?force:0;
             float target=.62f*(LungAir-.55f)+lift-.34f*outflow*force;
-            if(!Holding) Chest+=(target-Chest)*Step*(phase>0?15:6);
+            if(!Holding) Chest+=(target-Chest)*Step*(lift>0?15:6);
         }
-        if(Down) remainder=0;
-        return breathed;
+        return started;
     }
 }

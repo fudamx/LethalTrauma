@@ -63,7 +63,7 @@ internal sealed class RespiratoryRig
     Transform? body,arms;
     float last,volume,force,lift;
     Breath kind;
-    bool Sealed=>kind==Breath.Hold && Time.time-last<17;
+    bool Sealed=>kind==Breath.Hold && Time.time-last<Vitals.RestHoldSeconds+1;
     static RespiratoryRig For(PlayerControllerB p)
     {
         if(!rigs.TryGetValue(p,out var rig)) rigs.Add(p,rig=new RespiratoryRig());

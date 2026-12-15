@@ -10,7 +10,7 @@ internal sealed class Effects
     private AudioEchoFilter? echo;
     private AudioLowPassFilter? lowPass;
     readonly Dictionary<PlayerControllerB,AudioSource> mouths=new();
-    readonly Dictionary<Breath,AudioClip> breaths=new();
+    readonly Dictionary<(Breath,int),AudioClip> breaths=new();
     readonly AudioClip?[] valves=new AudioClip?[4];
     static AudioClip? impact;
     internal static void Fall(Vector3 position)
@@ -63,12 +63,15 @@ internal sealed class Effects
             source.rolloffMode=AudioRolloffMode.Linear;
             go.AddComponent<AudioLowPassFilter>().enabled=false;
         }
-        if(!breaths.TryGetValue(kind,out var clip))
+        source.Stop();
+        float effort=BreathEvent.Force(data);
+        var clipKey=(kind,kind==Breath.Exhale?(data>>4)&15:0);
+        if(!breaths.TryGetValue(clipKey,out var clip))
         {
-            var samples=BreathSound.Airflow(kind);
+            var samples=BreathSound.Airflow(kind,effort);
             clip=AudioClip.Create("LT "+kind,samples.Length,1,BreathSound.Rate,false);
             clip.SetData(samples,0);
-            breaths[kind]=clip;
+            breaths[clipKey]=clip;
         }
         var listener=StartOfRound.Instance.audioListener;
         bool blocked=!local && listener!=null && Physics.Linecast(source.transform.position,listener.transform.position,
@@ -76,7 +79,6 @@ internal sealed class Effects
         var filter=source.GetComponent<AudioLowPassFilter>();
         filter.enabled=blocked;
         if(blocked) filter.cutoffFrequency=1100;
-        float effort=BreathEvent.Force(data);
         source.maxDistance=3+6*effort;
         source.volume=Plugin.InhaleGain*(.065f+.24f*effort)*(blocked?.32f:1);
         source.pitch=kind==Breath.Pant?1+.24f*effort:1;
