@@ -67,6 +67,14 @@ internal static partial class World
         return p != null && (Centre(p) - point).sqrMagnitude <= 8.41f && Clear(Centre(p), point);
     }
 
+    // Precise skin intersection only on the initial press, never in the per-frame aim test.
+    internal static Site AimSite(PlayerControllerB player,PlayerControllerB target)
+    {
+        if(player.gameplayCamera==null) return Site.None;
+        var view=player.gameplayCamera.transform;
+        return Contacts.Region("Care",target,view.position,view.forward).Location;
+    }
+
     internal static PlayerControllerB? Aim(PlayerControllerB p, FieldSession link, bool rescue = false)
     {
         if (p.gameplayCamera == null) return null;
@@ -83,6 +91,13 @@ internal static partial class World
             var target = q.transform.position + Vector3.up * ((state & (Report.Down | Report.LostLegs | Report.Prone)) != 0 ? .27f : q.isCrouching ? .75f : 1.18f);
             var toward = target - view.position;
             float dot = Vector3.Dot(view.forward, toward.normalized);
+            // The feet can fall outside the chest cone at arm's length.
+            if((state&(Report.Down|Report.LostLegs|Report.Prone))==0)
+            {
+                var low=q.transform.position+Vector3.up*.39f;
+                float lower=Vector3.Dot(view.forward,(low-view.position).normalized);
+                if(lower>dot) {dot=lower; target=low;}
+            }
             if (dot <= best || !Clear(view.position, target)) continue;
             result = q;
             best = dot;
@@ -141,7 +156,32 @@ internal static partial class World
             EquipGeometry(model,geometry);
             return;
         }
-        if(kind==Supply.Oxygen)
+        if(kind==Supply.Tank)
+        {
+            Part(model,PrimitiveType.Cylinder,Vector3.zero,new Vector3(.135f,.16f,.135f),0x358D99);
+            Part(model,PrimitiveType.Sphere,Vector3.up*.16f,new Vector3(.135f,.09f,.135f),0xDEEAE6);
+            Part(model,PrimitiveType.Cylinder,Vector3.up*.21f,new Vector3(.04f,.025f,.04f),0xB49149);
+            Part(model,PrimitiveType.Cube,Vector3.up*.235f,new Vector3(.09f,.012f,.02f),0x303C40);
+            Part(model,PrimitiveType.Cylinder,Vector3.zero,new Vector3(.138f,.035f,.138f),0xF5F5E9);
+        }
+        else if(kind==Supply.BloodBag)
+        {
+            Part(model,PrimitiveType.Cube,Vector3.zero,new Vector3(.15f,.23f,.038f),0xCBD9D7);
+            Part(model,PrimitiveType.Cube,Vector3.zero,new Vector3(.132f,.18f,.049f),0x82202C);
+            Part(model,PrimitiveType.Cube,Vector3.up*.015f,new Vector3(.085f,.06f,.051f),0xEAE6D3);
+            foreach(float side in new[]{-.034f,.034f})
+                Part(model,PrimitiveType.Cylinder,new Vector3(side,-.125f,0),new Vector3(.019f,.017f,.019f),0xF3EBD7);
+        }
+        else if(kind==Supply.Stretcher)
+        {
+            Part(model,PrimitiveType.Cube,Vector3.zero,new Vector3(.19f,.065f,.43f),0xDB812D);
+            foreach(float side in new[]{-1f,1f})
+            {
+                Part(model,PrimitiveType.Cube,Vector3.right*(.105f*side),new Vector3(.027f,.033f,.56f),0xB5C4C9);
+                Part(model,PrimitiveType.Cube,Vector3.forward*(.13f*side),new Vector3(.245f,.074f,.05f),0x293339);
+            }
+        }
+        else if(kind==Supply.Oxygen)
         {
             // Respirator seal, valve housing and ribbed hose coupling.
             Part(model,PrimitiveType.Sphere,Vector3.back*.012f,new Vector3(.174f,.203f,.092f),0x212D31);
@@ -173,9 +213,9 @@ internal static partial class World
             Part(model,PrimitiveType.Cube,Vector3.forward*.039f,new Vector3(.044f,.013f,.004f),0xB22D21);
             Part(model,PrimitiveType.Cube,Vector3.forward*.039f,new Vector3(.013f,.044f,.004f),0xB22D21);
         }
-        else if(kind==Supply.Monitor)
+        else if(kind==Supply.Monitor || kind==Supply.Scanner)
         {
-            Part(model,PrimitiveType.Cube,Vector3.zero,new Vector3(.18f,.15f,.065f),0xDEB642);
+            Part(model,PrimitiveType.Cube,Vector3.zero,new Vector3(.18f,.15f,.065f),kind==Supply.Scanner?0x438AA0:0xDEB642);
             foreach(float side in new[]{-1f,1f})
             {
                 Part(model,PrimitiveType.Cube,Vector3.right*(.089f*side),new Vector3(.017f,.157f,.079f),0x22292F);
@@ -184,12 +224,13 @@ internal static partial class World
                 Part(model,PrimitiveType.Sphere,new Vector3(side*.054f,-.048f,0),new Vector3(.018f,.018f,.078f),side<0?0x56DB79:0x22292F);
             }
             Part(model,PrimitiveType.Cube,Vector3.up*.016f,new Vector3(.151f,.087f,.072f),0x112225);
-            for(int i=-6;i<=6;i++)
-            {
-                float y=i==0?.021f:i==1?-.012f:0;
-                Part(model,PrimitiveType.Cube,new Vector3(i*.01f,.016f+y,0),new Vector3(.01f,.005f+Mathf.Abs(y),.074f),0x56DB79);
-            }
             Part(model,PrimitiveType.Cube,Vector3.down*.048f,new Vector3(.041f,.02f,.075f),0xB43125);
+        }
+        else if(kind==Supply.Pressure)
+        {
+            Part(model,PrimitiveType.Cube,Vector3.zero,new Vector3(.21f,.113f,.126f),0xB7B59B);
+            Part(model,PrimitiveType.Cube,Vector3.zero,new Vector3(.086f,.121f,.132f),0x6B2837);
+            Part(model,PrimitiveType.Cube,Vector3.up*.07f,new Vector3(.12f,.023f,.067f),0x333B36);
         }
         else if (kind == Supply.Bandage)
         {

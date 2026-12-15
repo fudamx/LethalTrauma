@@ -363,7 +363,7 @@ internal static class NoNestedCase
 internal static class CaseRelease
 {
     private static bool Prefix(PlayerControllerB __instance) =>
-        Plugin.Instance == null || !Plugin.Instance.Storage.IsCase(Cases.Held(__instance));
+        Plugin.Instance == null || (!Plugin.Instance.ReleaseSupply(__instance) && !Plugin.Instance.Storage.IsCase(Cases.Held(__instance)));
 }
 
 [HarmonyPatch(typeof(PlayerControllerB), "OpenMenu_performed")]

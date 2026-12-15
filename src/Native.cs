@@ -437,6 +437,9 @@ internal static partial class Native
             if(!e.flying)
             {
                 Refresh(e);
+                if(!e.part && e.packet.Data==(int)Supply.Stretcher && e.prop.playerHeldBy!=null &&
+                    field.Mode(e.prop.playerHeldBy.actualClientId)==Rescue.Litter)
+                    foreach(var renderer in e.visuals) if(renderer!=null) renderer.enabled=false;
                 continue;
             }
             if(!e.prop.IsServer)

@@ -14,7 +14,8 @@ namespace LethalTrauma;
 internal static class MedicalShop
 {
     static readonly Dictionary<Item,Supply> products=new();
-    static readonly string[] words={"medicbag","bandage","splint","oxygen","painrelief","pulse"};
+    static readonly string[] words={"medicbag","bandage","splint","oxygen","painrelief","pulse",
+        "pressure","airtank","medscanner","bloodbag","stretcher"};
     [HarmonyPriority(Priority.Last)]
     static void Postfix(Terminal __instance)=>Install(__instance);
 

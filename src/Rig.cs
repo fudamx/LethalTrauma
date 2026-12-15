@@ -1010,11 +1010,18 @@ internal sealed partial class Rig
     readonly List<float> heights=new();
     readonly HashSet<PlayerControllerB> measured=new();
     readonly Dictionary<SkinnedMeshRenderer,Transform> leftHands=new();
-    void Tend(PlayerControllerB p,bool first,Report report)
+    void Tend(PlayerControllerB p,bool first,Report report,ulong pose,float progress)
     {
         // Only move render bones. Save restores the animation pose on the next frame.
         if((report&(Report.Treating|Report.Down|Report.Head))!=Report.Treating) return;
+        bool self=Medicine.Self(pose);
+        var care=Medicine.Gesture(pose);
+        bool face=care==Care.Relief || care==Care.Oxygen;
+        bool low=care==Care.LeftLeg || care==Care.RightLeg ||
+            (self && (int)Medicine.Wound(pose)<6);
         float wave=Mathf.Sin(Time.time*7f);
+        float reachWeight=progress<0?1:Mathf.SmoothStep(0,1,Mathf.Clamp01(progress*5))*
+            Mathf.SmoothStep(0,1,Mathf.Clamp01((1-progress)*6));
         if(first)
         {
             var arms=p.thisPlayerModelArms;
@@ -1023,8 +1030,11 @@ internal sealed partial class Rig
             var cam=p.gameplayCamera.transform;
             if(cam.IsChildOf(frame)) return;
             Save(frame);
-            frame.position+=cam.up*(.035f+.018f*wave);
-            frame.rotation=Quaternion.AngleAxis(5*wave,cam.forward)*frame.rotation;
+            float inward=(report&Report.LostRightArm)!=0?1:-1;
+            var shift=self?cam.right*(inward*.112f)+cam.up*(face?.155f:low?-.093f:.02f)-cam.forward*(face?.12f:.045f)
+                :cam.forward*.105f+cam.up*.036f;
+            frame.position+=(shift+cam.up*(.017f*wave))*reachWeight;
+            frame.rotation=Quaternion.AngleAxis((5*wave+(self?inward*12:0))*reachWeight,cam.forward)*frame.rotation;
             return;
         }
         var animator=p.playerBodyAnimator;
@@ -1037,7 +1047,13 @@ internal sealed partial class Rig
             if(arm==null || fore==null || hand==null) continue;
             var side=p.transform.right*(i==0?-1:1);
             var grip=arm.position+p.transform.forward*(.36f+.045f*wave)-side*.11f-Vector3.up*.14f;
-            Reach(arm,fore,hand,grip,side-Vector3.up);
+            if(self)
+            {
+                float vertical=face?.115f:low?-.49f:-.23f;
+                grip=arm.position-side*.17f+p.transform.forward*(face?.24f:.195f)+
+                    p.transform.up*(vertical+.023f*wave);
+            }
+            Reach(arm,fore,hand,Vector3.Lerp(hand.position,grip,reachWeight),side-Vector3.up);
         }
     }
 
@@ -1688,13 +1704,13 @@ internal sealed partial class Rig
                                 Reach(chain[0]!,chain[1]!,chain[2]!,axis.position+Vector3.up*1.48f-axis.forward*.1f,-axis.forward);
                         }
                     }
-                    else if(rescue==Rescue.Drag || rescue==Rescue.Stretcher)
+                    else if(rescue==Rescue.Drag || rescue==Rescue.Stretcher || rescue==Rescue.Litter)
                     {
                         bool pair=rescue==Rescue.Stretcher && helper!=null;
                         var direction=pair?axis.position-helper!.transform.position:axis.forward;
                         var orientation=direction.sqrMagnitude>.04f?Quaternion.LookRotation(direction,Vector3.up):axis.rotation;
-                        var bed=(pair?TraumaWorld.Position(axis,rescue,helper):p.transform.position)+Vector3.up*(pair?.86f:0);
-                        if(pair) TraumaWorld.DrawStretcher(id,bed,orientation,direction.magnitude);
+                        var bed=(pair?TraumaWorld.Position(axis,rescue,helper):p.transform.position)+Vector3.up*(pair?.86f:rescue==Rescue.Litter?.48f:0);
+                        if(pair || rescue==Rescue.Litter) TraumaWorld.DrawStretcher(id,bed,orientation,pair?direction.magnitude:2.1f);
                         var turn=orientation*Quaternion.Euler(-90,0,180)*Quaternion.Inverse(p.transform.rotation);
                         bone.SetPositionAndRotation(bed+Vector3.up*.21f+turn*(bone.position-pivot),turn*bone.rotation);
                     }
@@ -1747,6 +1763,7 @@ internal sealed partial class Rig
             }
             else if (carrier != null)
                 camera.position=rescue==Rescue.Drag?p.transform.position+Vector3.up*.38f:
+                    rescue==Rescue.Litter?p.transform.position+Vector3.up*.88f:
                     rescue==Rescue.Stretcher?p.transform.position+Vector3.up*1.26f:
                     rescue==Rescue.Support?p.transform.position+Vector3.up*1.48f:
                     carrier.transform.position+Vector3.up*1.56f-carrier.transform.forward*.45f;
@@ -1761,7 +1778,8 @@ internal sealed partial class Rig
         {
             if(p==null || !p.isPlayerControlled || p.isPlayerDead) continue;
             var loss=p==owner?body.State():link.Read(p.actualClientId);
-            Tend(p,p==owner && !Native.Third && !body.Crawling,loss);
+            Tend(p,p==owner && !Native.Third && !body.Crawling,loss,
+                p==owner?Medicine.Pose(body):link.Pose(p.actualClientId),p==owner?body.Progress:-1);
             if(!p.isHoldingObject) continue;
             if(p!=owner) loss=link.Missing(p.actualClientId)|(loss&Report.Prone);
             if((loss&Report.Head)==0) HeldPose(p,p==owner,loss);

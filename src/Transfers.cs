@@ -5,7 +5,7 @@ namespace LethalTrauma;
 
 // The host owns the floor position and the single carrier of every part or passenger.
 // CarryState.Arg is zero for a survivor, positive for a part, and -1 for release.
-internal enum Rescue { None, Support, Drag, Stretcher, Carry }
+internal enum Rescue { None, Support, Drag, Stretcher, Carry, Litter }
 
 internal sealed partial class FieldSession
 {
@@ -127,13 +127,19 @@ internal sealed partial class FieldSession
         if (body.Carried || body.Occupied) body.Cancel();
     }
 
-    private bool ValidCarrier(ulong carrier, bool patient)
+    private bool ValidCarrier(ulong carrier, bool patient,int stretcher=0)
     {
         var p = World.Player(carrier);
         if (p == null || !members.TryGetValue(carrier, out var member) || Time.time-member.Seen>3.5f || p.fallValue < -8f) return false;
+        if(stretcher>0)
+        {
+            if(!drops.TryGetValue(stretcher,out var gear) || gear.Data!=(int)Supply.Stretcher ||
+               Cases.Id(Cases.Held(p))!=gear.Peer) return false;
+        }
+        else if(p.isHoldingObject) return false;
         var state = member.State;
         if ((state & (Report.Active | Report.Down | Report.Head)) != Report.Active ||
-            (state & Report.LostArms) == Report.LostArms || p.isHoldingObject || p.isGrabbingObjectAnimation ||
+            (state & Report.LostArms) == Report.LostArms || p.isGrabbingObjectAnimation ||
             p.isClimbingLadder || p.inSpecialInteractAnimation || p.inVehicleAnimation) return false;
         return !patient || (state & (Report.Loss | Report.Leg | Report.Arm | Report.Pelvis)) == 0;
     }
@@ -144,12 +150,14 @@ internal sealed partial class FieldSession
 
     private void TryLift(ulong sender, Packet request)
     {
-        if (StartOfRound.Instance.shipIsLeaving || BusyWithCarry(sender) || !ValidCarrier(sender, request.Arg == 0))
+        int stretcher=request.Arg==0 && supplies.TryGetValue(Cases.Id(Cases.Held(World.Player(sender))),out var itemHeld) &&
+            itemHeld.Data==(int)Supply.Stretcher?itemHeld.Arg:0;
+        if (StartOfRound.Instance.shipIsLeaving || BusyWithCarry(sender) || !ValidCarrier(sender,request.Arg==0,stretcher))
         { Reject(sender); return; }
         if (request.Arg == 0)
         {
-            if(sender!=request.Peer && riders.TryGetValue(request.Peer,out var lead) &&
-                loads.TryGetValue(lead,out var group) && group.Data!=(int)Rescue.Stretcher &&
+            if(stretcher==0 && sender!=request.Peer && riders.TryGetValue(request.Peer,out var lead) &&
+                loads.TryGetValue(lead,out var group) && group.Data!=(int)Rescue.Stretcher && group.Data!=(int)Rescue.Litter &&
                 ValidPatient(request.Peer) && ValidCarrier(lead,true) && World.WithinReach(sender,request.Peer) &&
                 TraumaWorld.Together(sender,lead))
             {
@@ -169,7 +177,7 @@ internal sealed partial class FieldSession
                 if (held.Arg == request.Arg) { Reject(sender); return; }
         }
         Announce(new Packet { Op=Op.CarryState, Actor=sender, Peer=request.Arg==0 ? request.Peer : Cases.NoId, Arg=request.Arg,
-            Data=request.Arg==0?(int)Select(members[request.Peer].State,World.Player(sender)!.isCrouching):0, CaseId=Cases.NoId });
+            Stock=stretcher, Data=stretcher>0?(int)Rescue.Litter:request.Arg==0?(int)Select(members[request.Peer].State,World.Player(sender)!.isCrouching):0, CaseId=Cases.NoId });
     }
 
     private void Release(ulong sender)
@@ -193,7 +201,7 @@ internal sealed partial class FieldSession
         foreach (var x in loads)
         {
             var load = x.Value;
-            if (!ValidCarrier(load.Actor,load.Arg==0) || (load.Arg == 0 &&
+            if (!ValidCarrier(load.Actor,load.Arg==0,load.Stock) || (load.Arg == 0 &&
                 (!ValidPatient(load.Peer) || !TraumaWorld.Together(load.Actor,load.Peer) ||
                  (load.Data==(int)Rescue.Support && (members[load.Peer].State&Report.Down)!=0) ||
                  (load.Data==(int)Rescue.Stretcher && (!ValidCarrier(load.CaseId,true) ||

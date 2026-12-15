@@ -311,6 +311,8 @@ namespace LethalTrauma
         internal static bool WithinReach(ulong a, ulong b) => near;
         internal static bool WithinReach(ulong a, Vector3 b) => near;
         internal static PlayerControllerB? lookingAt;
+        internal static Site aimedSite=Site.None;
+        internal static Site AimSite(PlayerControllerB player,PlayerControllerB target)=>aimedSite;
         internal static PlayerControllerB? Aim(PlayerControllerB p, FieldSession link, bool rescue=false) => lookingAt;
         internal static bool Floor(PlayerControllerB p, out Vector3 v) { v = default; return true; }
         internal static bool onTarget = true;

@@ -65,7 +65,7 @@ internal static class TraumaWorld
     {
         if(mode==Rescue.Stretcher && other!=null) return (lead.position+other.transform.position)*.5f;
         if(mode==Rescue.Support) return lead.position+lead.right*.64f;
-        return lead.position-lead.forward*(mode==Rescue.Drag?1.18f:.83f);
+        return lead.position-lead.forward*(mode==Rescue.Litter?1.33f:mode==Rescue.Drag?1.18f:.83f);
     }
 
     internal static bool Follow(PlayerControllerB rider, ulong carrier,Rescue mode,ulong second)

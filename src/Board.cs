@@ -200,6 +200,16 @@ internal static class SupplyImages
             }
             else if(kind==Supply.Relief && x<14 && Mathf.Abs(y)<24)
                 rgb=y>15?0xEEEECC:Mathf.Abs(y)<11?(x<2 || Mathf.Abs(y)<2?0xB22D21:0xE6DFCA):0xDC7832;
+            else if(kind==Supply.Tank && ((x<12 && Mathf.Abs(y)<23) || (x<5 && y>=23 && y<28)))
+                rgb=y>20?0xB49149:Mathf.Abs(y)<5?0xF5F5E9:0x358D99;
+            else if(kind==Supply.Pressure && x<22 && Mathf.Abs(y)<15)
+                rgb=x<8?0x6B2837:Mathf.Abs(y)>11?0x5D6140:0xB7B59B;
+            else if(kind==Supply.BloodBag && x<15 && Mathf.Abs(y)<22)
+                rgb=Mathf.Abs(y)>18 || x>=12?0xCBD9D7:Mathf.Abs(y)<6 && x<8?0xEAE6D3:0x922D39;
+            else if(kind==Supply.Stretcher && ((x<13 && Mathf.Abs(y)<21)||(x>=13 && x<17 && Mathf.Abs(y)<29)))
+                rgb=x>=13?0xB5C4C9:Mathf.Abs(Mathf.Abs(y)-11)<3?0x333333:0xDB812D;
+            else if(kind==Supply.Scanner && x<25 && Mathf.Abs(y)<22)
+                rgb=x>20 || Mathf.Abs(y)>17?0x438AA0:x<3 || Mathf.Abs(y)<3?0xF4EEE0:0x12202B;
             else if(kind==Supply.Monitor && x<26 && Mathf.Abs(y)<20)
                 rgb=x<22 && Mathf.Abs(y-3)<13?(Mathf.Abs(y-3-(x<3?7:0))<2?0x56DB79:0x112225):0xDEB642;
             tex.SetPixel(i,j,new Color32((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb,(byte)(rgb==0?0:255)));

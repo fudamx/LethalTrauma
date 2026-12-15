@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.28.9")]
+[BepInPlugin(Id, "Lethal Trauma", "0.29.0")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -120,7 +120,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             InstallLatePose();
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.28.9 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.29.0 loaded.");
         }
         catch (Exception ex)
         {
@@ -144,6 +144,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         slotHud.Clear();
         Native.Restore();
         rig.Close();
+        ClearMedicine();
         Crawl(null);
         Native.Clear();
         Visor.Close();
@@ -184,8 +185,10 @@ public sealed partial class Plugin : BaseUnityPlugin
         slotHud.Clear();
         Native.Restore();
         rig.Close();
+        ClearMedicine();
         Body.Reset();
         applying=Cases.NoId;
+        measuredWith=Cases.NoId; Measurement="";
         Body.Life.Reset(Interval());
         effects.Sound(null, false);
         showPanel = showHud = releaseToContinue = false;
@@ -284,6 +287,8 @@ public sealed partial class Plugin : BaseUnityPlugin
         else
         {
             Apply(contact.Location==Site.None?impact:impact&Impact.Wound,loss);
+            if((impact&Impact.Wound)!=0 && loss>=woundDamage.Value && Body.Bleeding>0)
+                Body.Wound=contact.Location;
             Body.Localize(cause,loss,contact.Location);
             var trauma=contact.Location==Site.None?RegionalInjuries.FromDamage(cause,fall,contact.Zone,loss):
                 contact.Location==Site.Chest && loss>=30?Report.Lung:0;
@@ -454,6 +459,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         if(Training.Active && (!testMode.Value || round.connectedPlayersAmount!=0)) Training.Clear();
         if (!busy && keys != null) SoloTest(keys);
         if (Body.Terminal) return;
+        if(measuredWith!=Cases.Id(Cases.Held(p))) {measuredWith=Cases.NoId; Measurement="";}
         SlotLoss.Update(p,Body);
 
         if(Body.Carried || Body.Occupied || p.isClimbingLadder || p.inVehicleAnimation || p.inSpecialInteractAnimation)
@@ -474,6 +480,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             round.drowningTimer = Math.Min(round.drowningTimer, life.Air);
             life.SyncWater(round.drowningTimer);
         }
+        if(Body.UseReserve() && submerged) round.drowningTimer=life.Air;
         bool breath = life.Tick(Time.deltaTime, !busy && KeyDown(keys, breatheKey.Value),
             !busy && KeyDown(keys, blinkKey.Value), p.isSprinting && Body.CanRun, submerged,
             autoBreathe.Value || busy, airSeconds.Value/Body.BreathCost, Interval, Body.Legs + Body.Arms, Body.Bleeding,
@@ -494,7 +501,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         if(Body.Blood<=0 && !Body.Terminal) p.KillPlayer(Vector3.zero,true,CauseOfDeath.Unknown);
         if (p.isPlayerDead) { BindPlayer(null); field.Publish(Report.None); return; }
         effects.Sound(p, life.Down);
-        field.Publish(Body.State(p.isInHangarShipRoom && !p.isInsideFactory));
+        field.Publish(Body.State(p.isInHangarShipRoom && !p.isInsideFactory),open:grid.Open && !busy);
         if(Body.Carrying && p.fallValue < -8f) field.PutDown();
         if (Body.Carried && field.Passenger(field.Id,out var carrier) && !TraumaWorld.Follow(p,carrier,field.Mode(field.Id),field.Partner(carrier)))
             field.PutDown();
@@ -540,33 +547,63 @@ public sealed partial class Plugin : BaseUnityPlugin
     internal void Delivery(ulong id,Supply kind,Vector3 at)=>field?.Deliver(id,kind,at);
     private ulong applying=Cases.NoId;
     private Care procedure;
+    private Site aimedSite;
+    internal string Measurement {get;private set;}="";
+    private ulong measuredWith=Cases.NoId;
     private void StartSupply(PlayerControllerB p,FieldSession link,Supply kind)
     {
         link.EquipHeld();
         if(link.Pending || Body.Treatment!=Care.None || Body.LostArms==2 || p.isGrabbingObjectAnimation) return;
+        if(kind==Supply.Stretcher)
+        {
+            var casualty=World.Aim(p,link,true);
+            if(casualty!=null) link.Lift(casualty.actualClientId);
+            else Notify("Aim at a casualty");
+            return;
+        }
         var target=World.Aim(p,link);
         bool practice=Training.Aim(p);
         var id=practice?Training.Id:target==null?link.Id:target.actualClientId;
         var state=practice?Training.Patient.State():target==null?Body.State():link.Read(id);
         if((state&Report.Head)!=0) return;
-        if(kind==Supply.Monitor)
+        int reading=practice?Training.Patient.Monitor:target==null?Body.Monitor:link.Reading(id);
+        if(kind==Supply.Monitor || kind==Supply.Scanner)
         {
-            int m=practice?Training.Patient.Monitor:target==null?Body.Monitor:link.Reading(id);
-            Notify(m==0?"No signal":$"{m&255} BPM / Air {(m>>22)&127}% / Blood {(m>>8)&127}%");
+            var chart=practice?Training.Patient.Details:target==null?Body.Details:link.Details(id);
+            measuredWith=Cases.Id(Cases.Held(p));
+            Measurement=Medicine.Readout(kind,reading,state,chart);
             return;
         }
+        aimedSite=target!=null && !practice && (kind==Supply.Bandage || kind==Supply.Pressure || kind==Supply.Splint)
+            ?World.AimSite(p,target):Site.None;
         var c=kind switch
         {
+            Supply.Pressure=>Care.Pressure, Supply.Tank=>Care.Tank, Supply.BloodBag=>Care.Transfusion,
             Supply.Bandage=>Care.Bandage, Supply.Oxygen=>Care.Oxygen, Supply.Relief=>Care.Relief,
-            Supply.Splint=>TraumaState.Exact((state&Report.Leg)!=0?Care.Leg:Care.Arm,state),
+            Supply.Splint=>Medicine.Splint(state,aimedSite),
             _=>Care.None
         };
-        if(c==Care.None || (state&TraumaState.Need(c))==0){Notify("Not needed");return;}
+        var wound=practice?Training.Patient.Wound:target==null?Body.Wound:Medicine.Wound(link.Pose(id));
+        if(!Medicine.Targets(c,aimedSite,wound)) {Notify("Aim at the injured area");return;}
+        if(!TraumaState.Indicated(c,state,reading)){Notify("Not needed");return;}
         patientId=id;
         applying=Cases.Id(Cases.Held(p));
         procedure=c;
         Body.Advance(c,0,id!=link.Id);
-        link.Aid(false,id,c,-1);
+        link.Aid(false,id,c,-1,aimedSite);
+    }
+
+    internal bool ReleaseSupply(PlayerControllerB p)
+    {
+        if(!ReferenceEquals(owner,p)) return false;
+        if(applying!=Cases.NoId)
+        {
+            applying=Cases.NoId;
+            Body.Cancel();
+            field?.CancelAid();
+            return true;
+        }
+        return field!=null && field.Held(Cases.Held(p))!=Supply.Empty;
     }
 
     internal bool TryActivate(PlayerControllerB p)
@@ -574,6 +611,20 @@ public sealed partial class Plugin : BaseUnityPlugin
         if (!ReferenceEquals(GameNetworkManager.Instance?.localPlayerController, p)) return false;
         if (Body.Immobile || Body.Occupied || grid.Open) return true;
         var item = Cases.Held(p);
+        if(item==null && field!=null && !Busy(p) && !field.Pending && !p.isGrabbingObjectAnimation)
+        {
+            var teammate=World.Aim(p,field);
+            var kit=Storage.Get(Cases.Held(teammate));
+            if(teammate!=null && kit!=null)
+            {
+                int slot=field.OfferedSlot(teammate.actualClientId,kit);
+                if(slot>=0 && kit[slot]!=Supply.Empty)
+                {
+                    field.Take(teammate.actualClientId,kit,slot);
+                    return true;
+                }
+            }
+        }
         if(Native.Part(item)) return true;
         if(field!=null && field.Held(item)!=Supply.Empty)
         {
@@ -699,7 +750,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         if (!hold) releaseToContinue = false;
         if (!showHud && hold) releaseToContinue = true;
         prompt = "";
-        if (!showHud || link.Pending) { Body.Cancel(); return; }
+        if (!showHud || link.Pending) { ReleaseSupply(p); Body.Cancel(); return; }
         var kit = Body.Kit;
         var target = World.Aim(p, link);
         bool practice=Training.Aim(p);
@@ -718,24 +769,25 @@ public sealed partial class Plugin : BaseUnityPlugin
             var velocity=p.thisController?.velocity??Vector3.zero;
             if(Body.Treatment!=procedure || applying!=Cases.Id(Cases.Held(p)) ||
                 other && (practice?patientId!=Training.Id:target==null || patientId!=target.actualClientId) ||
-                ((other?report:Body.State())&TraumaState.Need(procedure))==0 ||
+                !TraumaState.Indicated(procedure,other?report:Body.State(),
+                    !other?Body.Monitor:practice?Training.Patient.Monitor:link.Reading(patientId)) ||
                 velocity.x*velocity.x+velocity.z*velocity.z>=.09f || p.isClimbingLadder ||
                 p.inSpecialInteractAnimation || p.thisController==null || !p.thisController.isGrounded)
             {
-                Body.Cancel(); applying=Cases.NoId;
+                ReleaseSupply(p);
                 return;
             }
             if(Body.Advance(procedure,Time.deltaTime,other))
             {
                 applying=Cases.NoId;
-                link.Aid(true,patientId,procedure,-1);
+                link.Aid(true,patientId,procedure,-1,aimedSite);
             }
             return;
         }
         var heldKind=link.Held(Cases.Held(p));
         if(heldKind!=Supply.Empty)
         {
-            prompt="[LMB] "+MedicalKit.Name(heldKind)+" / "+(practice?"Training":target==null?"Self":target.playerUsername);
+            prompt=(MedicalKit.Instant(heldKind)?"[LMB] ":"[Hold LMB] ")+MedicalKit.Name(heldKind)+" / "+(practice?"Training":target==null?"Self":target.playerUsername);
             return;
         }
         if(practice) prompt=offer==Care.Wake?"["+otherKey.Value+"] Wake / Training":"["+statusKey.Value+"] Inspect / Training";
@@ -746,7 +798,11 @@ public sealed partial class Plugin : BaseUnityPlugin
         else if (Cases.Convertible(Cases.Held(p))) prompt = "["+ menuKey.Value +"] Convert to medic bag";
         if (!p.isHoldingObject && Body.Capacity > 0)
         {
-            if (TraumaWorld.AimedPart(p) > 0) prompt = "[E] Grab limb";
+            var offered=Storage.Get(Cases.Held(target));
+            int slot=target==null?-1:link.OfferedSlot(target.actualClientId,offered);
+            if(slot>=0 && offered!=null && offered[slot]!=Supply.Empty)
+                prompt="[LMB] Take "+MedicalKit.Name(offered[slot])+" / "+target!.playerUsername;
+            else if (TraumaWorld.AimedPart(p) > 0) prompt = "[E] Grab limb";
             else if (target != null && (report & (Report.Loss | Report.Down | Report.Leg | Report.Pelvis)) != 0 && (report & Report.Head) == 0)
                 prompt = "["+liftKey.Value+"] "+(link.Passenger(target.actualClientId,out _)?"Join stretcher":FieldSession.Select(report,p.isCrouching).ToString())+" / " + target.playerUsername + (offer != Care.None ? "   ["+otherKey.Value+"] Treat" : "");
         }
@@ -799,6 +855,9 @@ public sealed partial class Plugin : BaseUnityPlugin
         link.Aid(true, patientId, action, useSlot);
     }
 
+    partial void DrawMedicine(FieldSession session);
+    partial void ClearMedicine();
+
     internal void RenderFrame()
     {
         if(nativeHud.Value && field!=null && owner!=null && showHud && !Body.Terminal && !Body.Life.Down && (grid.Open || showPanel))
@@ -812,6 +871,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             TraumaWorld.Animate(owner, Body);
             rig.Apply(owner, Body, field);
             Native.Tick(owner, Body, field);
+            DrawMedicine(field);
             atmosphere.After(owner,Body,field);
             UpdateStains(owner,field);
             if(owner!=null && showHud && !Body.Terminal && !Body.Life.Down && !showPanel && !grid.Open)

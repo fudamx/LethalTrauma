@@ -139,9 +139,6 @@ internal static class StockCode
     internal static bool Valid(int code)
     {
         if(code>=256 && code<=260) return true;
-        if(code<4096) return code>0 && code<=(int)Supply.Monitor;
-        if(code>8191) return false;
-        for(int i=0;i<4;i++) if(((code>>(3*i))&7)>(int)Supply.Monitor) return false;
-        return true;
+        return code<4096?MedicalKit.Accepts((Supply)code):MedicalKit.ValidPack(code-4096);
     }
 }

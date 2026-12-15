@@ -4,6 +4,9 @@ namespace LethalTrauma;
 
 internal static class GlassRules
 {
+    // The texture peaks at 31.4% alpha. Cap visible mist at 3.2% even at peak exertion.
+    internal static float FogOpacity(float fog)=>Math.Clamp(fog,0,1)*.10f;
+
     // Inverse mapping stays inside the texture even at the four corners.
     internal static float Dome(float x,float y)=>1-.065f*(x*x+y*y);
     internal static float Arc(float u,float v,bool left)

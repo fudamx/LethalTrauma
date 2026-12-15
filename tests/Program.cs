@@ -283,6 +283,20 @@ foreach(bool cry271 in new[]{true,false})
     Check(Array.TrueForAll(clip271,x=>Math.Abs(x)<=1) && Array.Exists(clip271,x=>Math.Abs(x)>.01f),"audible bounded sever clip "+cry271);
 }
 {
+    int[] costs={60,8,14,20,12,30,16,35,120,50,75};
+    for(int i=1;i<costs.Length;i++)
+    {
+        var item=(Supply)i;
+        Check(MedicalKit.Accepts(item) && MedicalKit.Price(item)==costs[i] && MedicalKit.BasePounds(item)>0,
+            "0.29 shop / "+MedicalKit.Name(item));
+    }
+    var expanded=new MedicalKit(88);
+    var copy29=new MedicalKit(89);
+    for(int i=0;i<4;i++) expanded.Replace(i,Supply.Empty,(Supply)(7+i));
+    var code29=StockCode.Encode(expanded,Supply.Empty);
+    copy29.Load(code29-4096);
+    Check(StockCode.Valid(code29) && copy29[3]==Supply.Stretcher && copy29.Pack()==expanded.Pack() &&
+        !StockCode.Valid(4096+65536+15),"extended case slots round trip and reject invalid IDs");
     Check(StockCode.Encode(null,Supply.Empty)==0 && !StockCode.Valid(0),"vanilla cargo unchanged");
     Check(StockCode.Valid(256) && StockCode.Valid(260) && !StockCode.Valid(261),"saved part range");
     Check(!StockCode.Valid(4096+7) && !StockCode.Valid(8192),"reject malformed cargo");
@@ -455,7 +469,7 @@ Check(TraumaState.Roll(Report.LostLeftLeg)==-10 && TraumaState.Roll(Report.LostR
  TraumaState.Roll(Report.LostRightLeg|Report.LostRightArm)==18 && TraumaState.Roll(Report.LostLegs)==0,"support roll");
 body.Reset();
 body.Equip(Stocked(1));
-Hit(Impact.Blow | Impact.Wound);
+Hit(Impact.Blow | Impact.Wound,25);
 Hit(Impact.Fall);
 Check(Treat(2, true, false) == Care.Bandage && body.Bleeding == 0 && body.Kit.Count(Supply.Bandage) == 1, "bandage has priority");
 Check(body.NextCare(false) == Care.Leg && body.Kit.Count(Supply.Splint) == 2, "legs before arms");
@@ -557,6 +571,9 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
     helmet.Tick(3,false,false,true,false,false,18,()=>6,0,0);
     Check(helmet.Fog>.5f && helmet.AirGauge.Length==10,"effort fogs visor and gauge responds");
     float peak=TraceRules.Condensation(.5f,.12f,1);
+    Check(GlassRules.FogOpacity(0)==0 && GlassRules.FogOpacity(.5f)>0 &&
+        GlassRules.FogOpacity(2)==GlassRules.FogOpacity(1) && peak*GlassRules.FogOpacity(1)<.032f,
+        "barely visible breath even at maximum pulse");
     Check(peak<=.35f && peak>=.15f && peak-TraceRules.Condensation(.5f,.12f,0)<.01f,"condensation has low opacity and fine grain");
     bool smooth=true;
     for(int i=1;i<=560;i++)
@@ -679,7 +696,7 @@ Check(life.Pulse<75 && life.AirMultiplier==1,"pulse recovers at rest");
 life.Reset();
 var bag = Stocked(2);
 Check(bag.Pounds == 6 && MedicalKit.BasePounds(Supply.Bandage)==2 && MedicalKit.BasePounds(Supply.Splint)==4, "initial 12 lb reduce to 6 lb");
-Check(!bag.Replace(0,Supply.Bandage,(Supply)7), "unrecognized supply rejected");
+Check(!bag.Replace(0,Supply.Bandage,(Supply)11), "unrecognized supply rejected");
 var originalStock = bag.Pack();
 bag.Load(255);
 Check(bag.Pack()==originalStock, "bad encoded stock rejected");
@@ -835,7 +852,19 @@ local.ActivateItem_performed();
 Tick(2);
 Check(heldBandage.IsSpawned && plugin.Body.Progress>.75f && plugin.Body.Progress<1,"injured arm delays physical dressing");
 Tick(.65f);
-Check(!heldBandage.IsSpawned && plugin.Body.Bleeding==0,"LMB consumes held bandage");
+Check(!heldBandage.IsSpawned && plugin.Body.Bleeding==1,"sterile dressing slows heavy bleeding");
+Tick();
+var secondDressing=Give(local,Supply.Bandage);
+local.ActivateItem_performed();
+Tick(.4f);
+local.ActivateItem_canceled();
+Tick(2.6f);
+Check(plugin.Body.Treatment==Care.None && secondDressing.IsSpawned && plugin.Body.Bleeding==1,
+    "releasing LMB cancels without spending a dressing");
+local.ActivateItem_performed();
+Tick(2.7f);
+Check(!secondDressing.IsSpawned && plugin.Body.Bleeding==0,"second dressing finishes treatment");
+keys[Key.Q].wasPressedThisFrame=true; Tick(); keys[Key.Q].wasPressedThisFrame=false;
 Hold(local,originalKit);
 Tick();
 local.isInHangarShipRoom = true;
@@ -957,10 +986,21 @@ Tick(2.2f);
 Check(patient.Bleeding>0,"U cannot consume a stored bandage");
 keys[Key.U].isPressed=false;
 var sharedDressing=Give(local,Supply.Bandage);
+patient.Wound=Site.RightForearm;
+patientLink.Publish(patient.State());
+World.aimedSite=Site.LeftForearm;
+local.ActivateItem_performed();
+Check(plugin.Body.Treatment==Care.None && sharedDressing.IsSpawned,"wrong arm cannot receive the bandage");
+World.aimedSite=Site.RightForearm;
 patientLink.Publish(patient.State());
 local.ActivateItem_performed();
 Tick(2.2f);
 Check(patient.Bleeding==0 && !sharedDressing.IsSpawned,"multiplayer physical bandage");
+World.aimedSite=Site.None;
+patientLink.Publish(patient.State());
+Check(Medicine.Dressings(stainHost.Pose(15))==1<<(int)Site.RightForearm,"dressed site replicated to teammate");
+Check(Medicine.Splint(Report.BrokenLL|Report.BrokenRA,Site.RightHand)==Care.RightArm,
+    "aimed fracture takes priority over default leg");
 World.lookingAt=null;
 Hold(local,secondKit);
 Tick();
@@ -983,6 +1023,34 @@ patientLink.Aid(true,0,Care.Leg,-1);
 Check(!stick.IsSpawned && plugin.Body.Speed==.7f,"client spends one held splint");
 Hold(other,patientKit);
 patientLink.EquipHeld();
+{
+    Hold(local,null); Tick();
+    World.lookingAt=other;
+    patient.Kit.Select(2);
+    patientLink.Publish(patient.State(),open:true);
+    Check(stainHost.OfferedSlot(15,plugin.Storage.Get(patientKit))==2,"open kit shares only its selected slot");
+    var sameBag=plugin.Storage.Get(patientKit)!;
+    stainHost.Take(15,sameBag,0);
+    Check(sameBag[0]==Supply.Bandage && World.last==0,"cannot take another slot");
+    World.near=false;
+    stainHost.Take(15,sameBag,2);
+    World.near=true;
+    Check(sameBag[2]==Supply.Bandage && World.last==0,"cannot reach a distant teammate bag");
+    patientLink.Publish(patient.State());
+    stainHost.Take(15,sameBag,2);
+    Check(sameBag[2]==Supply.Bandage && World.last==0,"closed kit refuses transfer");
+    patientLink.Publish(patient.State(),open:true);
+    local.ActivateItem_performed();
+    int taken=World.last;
+    Check(taken!=0 && patient.Kit[2]==Supply.Empty && sameBag[2]==Supply.Empty,"empty hand takes offered physical item");
+    stainHost.Take(15,sameBag,2);
+    Check(World.last==taken,"duplicate transfer cannot spawn two items");
+    patientLink.Pickup(taken,2);
+    patientLink.Publish(patient.State());
+    Check(sameBag[2]==Supply.Bandage && World.last==0,"teammate may pack the item again");
+    World.lookingAt=null;
+    Hold(local,secondKit); Tick();
+}
 // Free one slot per bag for the handover and transfer tests.
 plugin.Storage.Get(patientKit)!.Replace(1,Supply.Splint,Supply.Empty);
 patient.Kit.Replace(1,Supply.Splint,Supply.Empty);
@@ -1249,7 +1317,13 @@ Tick();
     Check(!relief.IsSpawned && patient.ReliefSeconds==45,"physical relief dose");
     var probe=Give(local,Supply.Monitor);
     local.ActivateItem_performed();
-    Check(probe.IsSpawned && plugin.Body.Treatment==Care.None,"monitor reusable");
+    Check(probe.IsSpawned && plugin.Body.Treatment==Care.None && plugin.Measurement.Contains("BPM") &&
+        !plugin.Measurement.Contains("BLOOD"),"pulse oximeter screen has a reusable basic reading");
+    var scanner=Give(local,Supply.Scanner);
+    local.ActivateItem_performed();
+    Check(scanner.IsSpawned && plugin.Measurement.Contains("BLOOD") && plugin.Measurement.Contains("RL FX"),
+        "scanner displays patient readings and fracture side");
+    Check(Medicine.Readout(Supply.Scanner,0,Report.None,default)=="NO SIGNAL","unavailable reading is not shown as healthy");
     keys[Key.R].isPressed=false;World.lookingAt=null;
     Hold(local,null);Hold(other,null);Tick();
     var single=new TraumaState();
@@ -1260,6 +1334,36 @@ Tick();
 }
 
 Check(plugin.Storage.Native(Example(607,"Medic Bag")), "Medic Bag from BepInEx log is recognized by display name");
+{
+    var t=new TraumaState();
+    Check(Medicine.Unpack(0)==0 && Medicine.Unpack(.125f)==.5f && Medicine.Unpack(.25f)==1 &&
+        Medicine.Unpack(1)==1,"seal peels off in first quarter of procedure");
+    t.Advance(Care.Oxygen,.3f);
+    Check(Medicine.Self(Medicine.Pose(t)) && Medicine.Gesture(Medicine.Pose(t))==Care.Oxygen,
+        "self treatment gesture replicates");
+    t.Advance(Care.Oxygen,.3f,true);
+    Check(!Medicine.Self(Medicine.Pose(t)),"teammate treatment reaches forward");
+    t.Cancel();
+    Check(Medicine.Gesture(Medicine.Pose(t))==Care.None,"cancel resets treatment animation");
+    Check(!TraumaState.Indicated(Care.Transfusion,t.State(),t.Monitor),"no transfusion with full blood");
+    t.Hit(Impact.Wound,45,true,20,25,15);
+    t.Circulate(50,false);
+    float start=t.Blood;
+    t.ApplyCare(Care.Transfusion);
+    Check(Math.Abs(t.Blood-start-.35f)<.001f && t.Bleeding==2,"transfusion restores blood without stopping a wound");
+    t.Wound=Site.LeftThigh;
+    t.ApplyCare(Care.Pressure);
+    Check(Medicine.Pressure(Medicine.Pose(t))==1 && Medicine.Wound(Medicine.Pose(t))==Site.None,
+        "pressure wrap persists on the treated thigh");
+    t.ApplyCare(Care.Ship);
+    Check(Medicine.Dressings(Medicine.Pose(t))==0 && t.Compression==0,"ship removes medical wraps");
+    t.ApplyCare(Care.Transfusion);
+    Check(t.Blood==1 && t.Bleeding==0,"pressure dressing stops heavy bleeding and transfusion clamps");
+    t.ApplyCare(Care.Tank);
+    Check(!t.UseReserve() && !TraumaState.Indicated(Care.Tank,t.State(),t.Monitor),"reserve waits and cannot stack");
+    t.Life.SyncWater(.15f);
+    Check(t.UseReserve() && t.Life.Air==1 && !t.Reserve && !t.UseReserve(),"tank delivers a single emergency refill");
+}
 var wounded = new TraumaState();
 Check(wounded.Sever(Limb.LeftLeg) && wounded.Crawling && !wounded.CanRun && wounded.Speed == .18f, "loss of one leg leaves crawl only");
 Check(!wounded.Sever(Limb.LeftLeg) && wounded.LostLegs == 1, "same leg cannot be lost twice");
@@ -1302,6 +1406,12 @@ CarryKey();
 Check(plugin.Body.Carrying && patient.Carried,"carry unconscious teammate without missing limbs");
 CarryKey();
 Check(!plugin.Body.Carrying && !patient.Carried && patient.Life.Down,"lower unconscious teammate without waking");
+var folded=Give(local,Supply.Stretcher);
+local.ActivateItem_performed();
+Check(plugin.Body.Carrying && patient.Transport==Rescue.Litter && folded.IsSpawned,"carried stretcher deploys for a single rescuer");
+Hold(local,null);
+Tick(.3f);
+Check(!plugin.Body.Carrying && !patient.Carried && folded.IsSpawned,"losing the stretcher releases the patient");
 CarryKey();
 patient.Life.Wake();
 patient.Life.Tick(3.1f,false,false,false,false,false,20,()=>6,0,0);
@@ -1623,7 +1733,7 @@ Check(Native.third,"third person test toggles in orbit");
     keys[Key.R].isPressed=false;
     var dressing24=Give(local,Supply.Bandage);
     local.ActivateItem_performed(); Tick(1f); Check(plugin.Body.Progress>.45f && plugin.Body.Progress<.55f,"training bar half filled"); Tick(1.3f);
-    Check(!dressing24.IsSpawned && Training.Patient.Bleeding==0,"practice uses actual held bandage");
+    Check(!dressing24.IsSpawned && Training.Patient.Bleeding==1,"practice uses actual held bandage on heavy wound");
     Hold(local,null);
     keys.f5Key.wasPressedThisFrame=true;Tick();keys.f5Key.wasPressedThisFrame=false;
     Check(Training.Patient.Life.Down && !plugin.Body.Life.Down,"practice unconscious patient");
@@ -1686,7 +1796,7 @@ Check(Plugin.Instance == null, "unload");
     trauma.Injure(RegionalInjuries.FromDamage(CauseOfDeath.Crushing,false,null,42));
     Check((trauma.State()&Report.Internal)!=0 && trauma.BreathCost>1,"crush injury affects ribs and blood");
     trauma.Hit(Impact.Wound,20,true,10,10,10);
-    trauma.ApplyCare(Care.Bandage);
+    trauma.ApplyCare(Care.Pressure);
     trauma.Circulate(10,false);
     Check(trauma.Bleeding==0 && Math.Abs(trauma.Blood-.97f)<.001f,"dressing stops only external bleeding");
     trauma.Injure(Report.Pelvis|Report.Lung|Report.Concussion);

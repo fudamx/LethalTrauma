@@ -67,7 +67,7 @@ internal static class Contacts
     private static void Finalizer(DamageContext __state)=>DamageContext.Current=__state;
 
     // Intersect the actual animated suit. A closer torso triangle occludes a limb behind it.
-    static DamageContext Region(string source,PlayerControllerB p,Vector3 origin,Vector3 direction)
+    internal static DamageContext Region(string source,PlayerControllerB p,Vector3 origin,Vector3 direction)
     {
         var skin=p.thisPlayerModel;
         if(skin==null || skin.sharedMesh==null || direction.sqrMagnitude<.00001f) return new DamageContext(source);

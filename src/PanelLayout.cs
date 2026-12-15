@@ -43,7 +43,8 @@ internal abstract class PanelLayout
     internal static string Completed(Care care) => care switch
     {
         Care.Oxygen=>"Air restored", Care.Relief=>"Pain relief / 45 s",
-        Care.Bandage => "Bleeding stopped", Care.Ship => "Wounds and fractures treated",
+        Care.Pressure=>"Bleeding stopped", Care.Tank=>"Oxygen reserve ready", Care.Transfusion=>"Blood restored",
+        Care.Bandage => "Dressing applied", Care.Ship => "Wounds and fractures treated",
         Care.Wake => "Conscious again", _ => "Splint applied"
     };
 
@@ -59,6 +60,7 @@ internal abstract class PanelLayout
         Care.LeftArm=>"Splint left arm", Care.RightArm=>"Splint right arm",
         Care.LeftLeg=>"Splint left leg", Care.RightLeg=>"Splint right leg",
         Care.Oxygen=>"Oxygen", Care.Relief=>"Pain relief",
+        Care.Pressure=>"Pressure dressing", Care.Tank=>"Connect tank", Care.Transfusion=>"Transfusion",
         Care.Bandage => "Bandage", Care.Leg => "Splint leg", Care.Arm => "Splint arm",
         Care.Wake => "Revive", Care.Ship => "Ship treatment", _ => ""
     };
@@ -155,6 +157,7 @@ internal abstract class PanelLayout
     internal static string Priority(Report state,bool remote,string wake)
     {
         if((state&Report.Head)!=0) return "No vital signs";
+        if((state&Report.Heavy)!=0) return "[LMB] Pressure Bandage";
         if((state&Report.Blood)!=0) return "[LMB] Bandage";
         if((state&Report.LowAir)!=0) return "[LMB] Oxygen";
         if((state&Report.Down)!=0) return remote?"["+wake+"] Revive":"";

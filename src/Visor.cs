@@ -244,7 +244,7 @@ internal static partial class Visor
         {
             if(mist==null) mist=Condensation();
             haze.texture=mist;
-            haze.color=new Color(1,1,1,fog);
+            haze.color=new Color(1,1,1,GlassRules.FogOpacity(fog));
             haze.Sweep(wipe,0,wipeLeft);
         }
         drops!.enabled=blood>.01f;

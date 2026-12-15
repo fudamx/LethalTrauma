@@ -234,7 +234,7 @@ internal sealed class Vitals
     }
 }
 
-internal enum Supply { Empty, Bandage, Splint, Oxygen, Relief, Monitor }
+internal enum Supply { Empty, Bandage, Splint, Oxygen, Relief, Monitor, Pressure, Tank, Scanner, BloodBag, Stretcher }
 
 internal sealed class MedicalKit
 {
@@ -249,19 +249,24 @@ internal sealed class MedicalKit
     {
         Id = id;
     }
-    public static bool Accepts(Supply value)=>value>=Supply.Bandage && value<=Supply.Monitor;
+    internal static bool Instant(Supply item)=>item==Supply.Monitor || item==Supply.Scanner || item==Supply.Stretcher;
+    public static bool Accepts(Supply value)=>value>=Supply.Bandage && value<=Supply.Stretcher;
     public static string Name(Supply value)=>value switch
     {
-        Supply.Oxygen=>"Oxygen mask", Supply.Relief=>"Pain relief", Supply.Monitor=>"Pulse monitor",
+        Supply.Bandage=>"Sterile Bandage", Supply.Pressure=>"Pressure Bandage",
+        Supply.Oxygen=>"Oxygen Mask", Supply.Relief=>"Painkillers", Supply.Monitor=>"Pulse Oximeter",
+        Supply.Tank=>"Oxygen Tank", Supply.Scanner=>"Medical Scanner", Supply.BloodBag=>"Blood Bag",
         _=>value.ToString()
     };
     public static int Price(Supply value)=>value switch
     {
-        Supply.Bandage=>8, Supply.Splint=>14, Supply.Oxygen=>22, Supply.Relief=>12, Supply.Monitor=>30, _=>60
+        Supply.Bandage=>8, Supply.Splint=>14, Supply.Oxygen=>20, Supply.Relief=>12, Supply.Monitor=>30,
+        Supply.Pressure=>16, Supply.Tank=>35, Supply.Scanner=>120, Supply.BloodBag=>50, Supply.Stretcher=>75, _=>60
     };
     public static int BasePounds(Supply value)=>value switch
     {
-        Supply.Bandage=>2, Supply.Splint=>4, Supply.Oxygen=>6, Supply.Relief=>1, Supply.Monitor=>2, _=>0
+        Supply.Bandage=>2, Supply.Splint=>4, Supply.Oxygen=>6, Supply.Relief=>1, Supply.Monitor=>2,
+        Supply.Pressure=>3, Supply.Tank=>15, Supply.Scanner=>6, Supply.BloodBag=>3, Supply.Stretcher=>18, _=>0
     };
     public float Pounds
     {
@@ -306,21 +311,37 @@ internal sealed class MedicalKit
         return true;
     }
 
+    // Preserve all v0.28 cargo codes. Only kits containing a new item use four-bit cells.
+    const int Extended=1<<16;
     public int Pack()
     {
-        int packed=0;
-        for(int i=0;i<Size;i++) packed|=(int)slots[i]<<(3*i);
+        int bits=3;
+        foreach(var item in slots) if(item>Supply.Monitor) bits=4;
+        int packed=bits==4?Extended:0;
+        for(int i=0;i<Size;i++) packed|=(int)slots[i]<<(bits*i);
         return packed;
     }
+
+    internal static bool ValidPack(int packed)
+    {
+        bool extended=(packed&Extended)!=0;
+        int bits=extended?4:3;
+        if(packed<0 || packed>=(extended?Extended*2:4096)) return false;
+        int limit=(int)(extended?Supply.Stretcher:Supply.Monitor);
+        for(int i=0;i<Size;i++) if(((packed>>(bits*i))&((1<<bits)-1))>limit) return false;
+        return true;
+    }
+
     public void Load(int packed)
     {
-        if(!Available || packed<0 || packed>4095) return;
-        for(int i=0;i<Size;i++) if(((packed>>(3*i))&7)>(int)Supply.Monitor) return;
-        for(int i=0;i<Size;i++) slots[i]=(Supply)((packed>>(3*i))&7);
+        if(!Available || !ValidPack(packed)) return;
+        int bits=(packed&Extended)!=0?4:3;
+        for(int i=0;i<Size;i++) slots[i]=(Supply)((packed>>(bits*i))&((1<<bits)-1));
     }
 
     public static Supply Required(Care care) => care switch
     {
+        Care.Pressure=>Supply.Pressure, Care.Tank=>Supply.Tank, Care.Transfusion=>Supply.BloodBag,
         Care.Oxygen=>Supply.Oxygen, Care.Relief=>Supply.Relief, Care.Bandage => Supply.Bandage, Care.Leg or Care.Arm or Care.LeftLeg or Care.RightLeg or Care.LeftArm or Care.RightArm => Supply.Splint, _ => Supply.Empty
     };
 
@@ -328,6 +349,8 @@ internal sealed class MedicalKit
     {
         if ((patient & (Report.Active | Report.Head)) != Report.Active) return Care.None;
         if (!other && onShip && (patient & Report.Injured) != 0) return Care.Ship;
+        if((patient&Report.Blood)!=0 && Find(Supply.Pressure)>=0 &&
+            ((patient&Report.Heavy)!=0 || Find(Supply.Bandage)<0)) return Care.Pressure;
         bool bandage = (patient & Report.Blood) != 0 && Find(Supply.Bandage) >= 0;
         if (other && (patient & Report.Down) != 0) return bandage ? Care.Bandage : Care.Wake;
         bool canSplint = Find(Supply.Splint) >= 0;
