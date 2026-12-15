@@ -65,7 +65,7 @@ internal sealed class Atmosphere
     float nextDiagnostic;
     internal string Performance=>frames.Summary;
     internal bool Diagnostic;
-    internal string Status="LT 0.33.0 | Waiting for player";
+    internal string Status="LT 0.34.0 | Waiting for player";
     readonly Dictionary<int,AudioClip> sounds=new();
     AudioSource? heartbeat;
     readonly HashSet<PlayerControllerB> visible=new(), mourned=new();
@@ -198,10 +198,11 @@ internal sealed class Atmosphere
                 heartbeat=cam.gameObject.AddComponent<AudioSource>();
                 heartbeat.playOnAwake=false;
                 heartbeat.spatialBlend=0;
+                heartbeat.bypassListenerEffects=true;
                 heartbeat.dopplerLevel=0;
                 heartbeat.reverbZoneMix=0;
             }
-            if(gain>0) heartbeat.PlayOneShot(Sound(-1),gain);
+            if(gain>0) heartbeat.PlayOneShot(Sound(-1),Mathf.Min(1,1.28f*gain));
         }
         eyes.Update(life.EyesClosed && !life.Down?0:Time.deltaTime,luminance,!life.Down && !body.Terminal,Plugin.GlareScale,Torch(player));
         if(eyes.Flash) life.Flash();
@@ -327,7 +328,7 @@ internal sealed class Atmosphere
         if(Diagnostic && Time.unscaledTime>=nextDiagnostic)
         {
             nextDiagnostic=Time.unscaledTime+.25f;
-            Status=$"LT 0.33.0 | {Native.BodyStatus} | stress {body.Life.StressLevel:F0}% {body.Life.Stage} | glass {Visor.GlassStatus} | fog {body.Life.Fog:P0} | blood {Plugin.Instance?.trails.glass:P0}";
+            Status=$"LT 0.34.0 | {Native.BodyStatus} | stress {body.Life.StressLevel:F0}% {body.Life.Stage} | glass {Visor.GlassStatus} | fog {body.Life.Fog:P0} | blood {Plugin.Instance?.trails.glass:P0}";
         }
         foreach(var p in StartOfRound.Instance.allPlayerScripts)
         {

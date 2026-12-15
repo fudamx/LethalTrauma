@@ -436,6 +436,39 @@ foreach(var kind in new[]{Supply.Monitor,Supply.Oxygen,Supply.Relief,Supply.Spli
     Check(stress.Surroundings(8,0,0,false,0)<.03f,"regroup lowers fear");
     Check(BreathSound.BeatVolume(100,1)==0 && BreathSound.BeatVolume(200,0)==0,"pulse silent at rest or muted");
     Check(BreathSound.BeatVolume(180,1)==.24f && BreathSound.BeatVolume(175,.5f)==.12f,"bounded heartbeat volume");
+    foreach(Breath kind in Enum.GetValues(typeof(Breath)))
+    {
+        int packed=BreathEvent.Pack(kind,1,.6f);
+        bool severe=kind is Breath.Cough or Breath.Gasp or Breath.Choke;
+        Check(Acoustics.Audible(packed,false)==(severe || kind==Breath.Pant) &&
+            Acoustics.Audible(packed,true)==severe,"monster routing "+kind);
+    }
+    Check(!Acoustics.Audible(BreathEvent.Pack(Breath.Pant,.7f,1),false),"moderate exertion quiet");
+    foreach(SuitCue cue in Enum.GetValues(typeof(SuitCue)))
+    {
+        var signal=Acoustics.Suit(cue);
+        Check(Array.TrueForAll(signal,x=>Math.Abs(x)<=1) && Array.Exists(signal,x=>x>.04f),"bounded "+cue);
+    }
+    byte weakVoice=Acoustics.Status(StressStage.Nervous,1,.749f);
+    Check(Acoustics.Stage(weakVoice)==StressStage.Nervous && Acoustics.Voice(Report.Active,weakVoice)==.65f,"low oxygen preserves stage");
+    Check(Acoustics.Voice(Report.Active,Acoustics.Status(StressStage.Calm,1,.75f))==0,"oxygen boundary");
+    Check(Acoustics.Voice(Report.Active,Acoustics.Status(StressStage.Calm,.6f,1))==.65f,"blood loss voice");
+    Check(Acoustics.Voice(Report.None,weakVoice)==0,"stale voice restored");
+    var dsp=new VoiceFilter {Severity=.65f};
+    var stereo=new float[4096];
+    for(int i=0;i<stereo.Length;i+=2) stereo[i]=.6f;
+    dsp.Process(stereo,2);
+    Check(stereo[^2]>.1f && stereo[^2]<.3f && stereo[^1]==0,"weak voice independent channels");
+    dsp.Severity=1;
+    dsp.Process(stereo,2);
+    Check(Array.TrueForAll(stereo,x=>x==0),"unconscious radio silent");
+    dsp.Severity=0;
+    Array.Fill(stereo,.5f);
+    dsp.Process(stereo,2);
+    Check(stereo[^1]==.5f,"voice bypass after wake");
+    float damp=Acoustics.Hearing(0,1,.1f);
+    Check(damp>0 && damp<1 && Acoustics.Hearing(damp,1,1)==1,"hearing fades");
+    Check(Acoustics.Hearing(1,0,1)>.6f && Acoustics.Hearing(1,0,4)==0,"slow hearing recovery");
     var metal=BreathSound.Foley(2);
     var cloth=BreathSound.Foley(0);
     Check(metal.Length==cloth.Length && Math.Abs(metal[400]-cloth[400])>.0001f,"different fabric on metal and snow");
@@ -1079,7 +1112,7 @@ keys[Key.Q].wasPressedThisFrame = true;
 Tick();
 keys[Key.Q].wasPressedThisFrame = false;
 Check(plugin.Body.Life.Air > air, "manual breath");
-Check(Effects.whispers>beforeNoise,"manual inhale reaches game noise listener");
+Check(Effects.whispers==beforeNoise,"manual inhale stays private");
 local.health = 100;
 local.DamagePlayer(46, cause: CauseOfDeath.Blast);
 Tick();
@@ -1141,21 +1174,23 @@ patientLink.Publish(patient.State());
 var stainHost=(FieldSession)typeof(Plugin).GetField("field",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(plugin)!;
 patient.Life.Pressure=.92f;
 patientLink.Publish(patient.State());
-Check(stainHost.Stage(15)==StressStage.Panic,"stage change bypasses status heartbeat");
+Check(stainHost.Voice(15)==.65f && stainHost.Stage(15)==StressStage.Panic,"stage change bypasses status heartbeat");
 patient.Life.Pressure=0;
 patientLink.Publish(patient.State());
-Check(stainHost.Stage(15)==StressStage.Calm,"remote recovery");
+Check(stainHost.Voice(15)==0 && stainHost.Stage(15)==StressStage.Calm,"remote recovery");
 int heard=Effects.whispers;
 patientLink.Breathe(BreathEvent.Pack(Breath.Hold,0,.7f));
 Check(Effects.whispers==heard,"silent hold reaches host");
 patientLink.Breathe(BreathEvent.Pack(Breath.Inhale,.3f,.9f));
-Check(Effects.whispers>heard && host.CustomMessagingManager.LastLength==11,"same-frame release reaches peer in 11 bytes");
+Check(Effects.whispers==heard && host.CustomMessagingManager.LastLength==11,"same-frame release reaches peer in 11 bytes");
+patientLink.Breathe(BreathEvent.Pack(Breath.Cough,1,.3f));
+Check(Effects.whispers>heard,"cough reaches AI");
 heard=Effects.whispers;
 patientLink.Breathe(15);
 Check(Effects.whispers==heard,"malformed sound ignored by host");
 patient.Life.KnockOut(Blackout.Fall, 45, 1, 0);
 patientLink.Publish(patient.State());
-Check(!spring.Update(other) && spring.Update(local), "remote blackout relayed without hiding host");
+Check(stainHost.Voice(15)==1 && !spring.Update(other) && spring.Update(local), "remote blackout relayed without hiding host");
 patientLink.PublishStains(0xFFEE76312901UL);
 Check(stainHost.Stains(15)==0xFFEE76312901UL && patientLink.Stains(15)==stainHost.Stains(15),"compact mask relayed to owner and host");
 patientLink.PublishStains(0);

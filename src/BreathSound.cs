@@ -29,7 +29,7 @@ internal static class BreathSound
         if(kind==Breath.Gasp) return Make(4);
         if(kind==Breath.Deep) return Make(2);
         bool cough=kind==Breath.Cough || kind==Breath.Choke;
-        bool outward=kind==Breath.Exhale;
+        bool outward=kind==Breath.Exhale || kind==Breath.Pant;
         float duration=cough?.55f:outward?Vitals.ExhaleSeconds(effort):
             kind==Breath.Inhale?Vitals.FillSeconds:.15f;
         var samples=new float[(int)(Rate*duration)];

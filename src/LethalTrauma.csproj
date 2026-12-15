@@ -3,7 +3,7 @@
     <TargetFramework>netstandard2.1</TargetFramework>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
-    <Version>0.33.0</Version>
+    <Version>0.34.0</Version>
     <NuGetLockFilePath Condition="'$(ManagedDir)' != ''">$(MSBuildProjectDirectory)/obj/local.packages.lock.json</NuGetLockFilePath>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>

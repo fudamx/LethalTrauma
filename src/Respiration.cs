@@ -115,14 +115,14 @@ internal sealed partial class Vitals
         Emit(Breath.Hold,0);
     }
 
-    void Exhale(float amount)
+    void Exhale(float amount,bool exerted=false)
     {
         // The effort nibble carries the inhalation duration, excluding the hold.
         force=Math.Max(1/15f,Unit(amount));
         exhale=ExhaleSeconds(force);
         Fog=Math.Max(Fog,(Stage>=StressStage.Afraid?.45f:.32f)+.4f*force);
         CO2=Unit(CO2-.6f*force);
-        Emit(Breath.Exhale,force);
+        Emit(exerted && force>=.8f?Breath.Pant:Breath.Exhale,force);
     }
 
     void Reflex(bool unconscious)
@@ -158,7 +158,7 @@ internal sealed partial class Vitals
                 Pressure=Unit(Pressure-.14f);
             previousBreath=paced;
             cycle=0;
-            Exhale(inhaled/fillTime);
+            Exhale(inhaled/fillTime,run && Pulse>=140 && !Sealed);
         }
 
         remainder+=dt;

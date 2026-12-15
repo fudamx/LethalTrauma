@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.33.0")]
+[BepInPlugin(Id, "Lethal Trauma", "0.34.0")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -122,7 +122,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             InstallLatePose();
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.33.0 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.34.0 loaded.");
         }
         catch (Exception ex)
         {
@@ -516,6 +516,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         if(Body.Blood<=0 && !Body.Terminal) p.KillPlayer(Vector3.zero,true,CauseOfDeath.Unknown);
         if (p.isPlayerDead) { BindPlayer(null); field.Publish(Report.None); return; }
         effects.Sound(p, life.Down);
+        UpdateAcoustics(p,field);
         field.Publish(Body.State(p.isInHangarShipRoom && !p.isInsideFactory),open:grid.Open && !busy);
         if(Body.Carrying && p.fallValue < -8f) field.PutDown();
         if (Body.Carried && field.Passenger(field.Id,out var carrier) && !TraumaWorld.Follow(p,carrier,field.Mode(field.Id),field.Partner(carrier)))
@@ -564,6 +565,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         field?.Breathe(data);
     }
     internal void NearbyBreath(PlayerControllerB p,int data)=>effects.Respire(p,data,false,field?.SupplyPressure(p.actualClientId)??-1);
+    partial void UpdateAcoustics(PlayerControllerB player,FieldSession link);
     partial void RestoreChest();
     partial void ClearChest();
     internal void DeliverCase(GrabbableObject bag)=>field?.DeliverCase(bag);

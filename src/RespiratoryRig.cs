@@ -84,7 +84,7 @@ internal sealed class RespiratoryRig
     {
         if(Sealed) return lift;
         float age=Time.time-last;
-        bool outflow=kind==Breath.Exhale || kind==Breath.Cough || kind==Breath.Choke;
+        bool outflow=kind==Breath.Exhale || kind==Breath.Pant || kind==Breath.Cough || kind==Breath.Choke;
         float target=.62f*(Mathf.Max(0,volume-age/18)-.55f)
             +force*(outflow?-.34f:1)*Mathf.Clamp01(1.7f-age*2.5f);
         if(age>18) target=0;

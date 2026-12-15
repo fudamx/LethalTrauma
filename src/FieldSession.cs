@@ -34,7 +34,7 @@ internal sealed partial class FieldSession
     }
 
     private readonly Dictionary<ulong, Member> members = new();
-    private readonly Dictionary<ulong, (Report status, float seen, StressStage stage)> reports = new();
+    private readonly Dictionary<ulong, (Report status, float seen, byte statusByte)> reports = new();
     private Anatomy previous;
     private readonly Dictionary<ulong,Anatomy> detail=new();
     internal Anatomy Details(ulong id)=> (Read(id)&Report.Active)!=0 && detail.TryGetValue(id,out var value)?value:default;
@@ -63,7 +63,7 @@ internal sealed partial class FieldSession
     private int nextDrop;
     private byte lastStress;
     internal StressStage Stage(ulong peer)=>reports.TryGetValue(peer,out var entry) &&
-        Time.time-entry.seen<=3 && (entry.status&Report.Active)!=0?entry.stage:StressStage.Calm;
+        Time.time-entry.seen<=3 && (entry.status&Report.Active)!=0?Acoustics.Stage(entry.statusByte):StressStage.Calm;
     private Report last;
     private int lastReserve;
     private ulong lastPose;
@@ -106,6 +106,8 @@ internal sealed partial class FieldSession
         members.Clear();
     }
 
+    internal float Voice(ulong peer)=>reports.TryGetValue(peer,out var entry)?Acoustics.Voice(Read(peer),entry.statusByte):0;
+
     public Report Read(ulong peer)
     {
         if (!reports.TryGetValue(peer, out var item)) return Report.None;
@@ -129,7 +131,7 @@ internal sealed partial class FieldSession
         var anatomy=report==0?default:body.Details;
         ulong pose=open && body.Kit.Available && body.Kit.Id==held?(ulong)(body.Kit.Selected+1):0;
         if(report!=0) pose|=Medicine.Pose(body);
-        byte stress=(byte)body.Life.Stage;
+        byte stress=Acoustics.Status(body.Life.Stage,body.Blood,body.Life.SpO2);
         if (stress==lastStress && report == last && lastPose==pose && lastReserve==(body.Monitor&TraumaState.ReserveBit) && previous.Low==anatomy.Low && previous.High==anatomy.High && Time.time < heartbeat && lastHeld == held) return;
         previous=anatomy; lastPose=pose;
         lastReserve=body.Monitor&TraumaState.ReserveBit;
@@ -265,7 +267,7 @@ internal sealed partial class FieldSession
         var held = Cases.Held(player);
         if (p.Op == Op.Status)
         {
-            if(p.Stress>(byte)StressStage.Panic) return;
+            if(Acoustics.Stage(p.Stress)>StressStage.Panic) return;
             bool fresh = !members.TryGetValue(sender, out var entry);
             if (entry == null) members[sender] = entry = new Member();
             // A status can precede its PlayerController. Consume loss flags only after spawning.
@@ -489,7 +491,7 @@ internal sealed partial class FieldSession
             var source=World.Player(p.Actor);
             if(source!=null)
             {
-                if(BreathEvent.Kind(p.Data)<Breath.Hold) Effects.Whisper(source,p.Data);
+                if(Acoustics.Audible(p.Data,SupplyPressure(p.Actor)>0)) Effects.Whisper(source,p.Data);
                 if(p.Actor!=Id) Plugin.Instance?.NearbyBreath(source,p.Data);
             }
             return;
@@ -499,7 +501,7 @@ internal sealed partial class FieldSession
         bool mine = p.Actor == Id;
         if (p.Op == Op.Status)
         {
-            if(p.Stress>(byte)StressStage.Panic) return;
+            if(Acoustics.Stage(p.Stress)>StressStage.Panic) return;
             if(((Report)p.Data&Report.Active)==0)
             {
                 stains.Remove(p.Actor);
@@ -508,7 +510,7 @@ internal sealed partial class FieldSession
             appearance[p.Actor]=(p.CaseId,p.Peer);
             readings[p.Actor]=p.Arg;
             detail[p.Actor]=p.Detail;
-            reports[p.Actor] = ((Report)p.Data, Time.time,(StressStage)p.Stress);
+            reports[p.Actor] = ((Report)p.Data, Time.time,p.Stress);
             if (((Report)p.Data & Report.Active) != 0) losses[p.Actor] = (Report)p.Data & (Report.Loss | Report.Head | Report.Spring);
             return;
         }
