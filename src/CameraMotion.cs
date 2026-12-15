@@ -1,0 +1,138 @@
+using System;
+using BepInEx.Bootstrap;
+using BepInEx.Configuration;
+using GameNetcodeStuff;
+using HarmonyLib;
+using UnityEngine;
+
+namespace LethalTrauma;
+
+public sealed partial class Plugin
+{
+    partial void ConfigureMotion()
+    {
+        HeadMotion.Gain=Config.Bind("Comfort","CameraMotion",1f,new ConfigDescription(
+            "Movement, landing, dynamic field of view and helmet inertia. Zero disables them.",
+            new AcceptableValueRange<float>(0,1))).Value;
+    }
+
+    partial void ClearMotion()=>HeadMotion.Reset();
+
+    // Remove offsets in reverse render order, before vanilla integrates FOV and look input.
+    partial void RestoreMotion()=>HeadMotion.Restore();
+    internal void BeforeLook()
+    {
+        if(!HeadMotion.Applied) return;
+        Native.Restore();
+        rig.Restore();
+        RestoreMotion();
+    }
+}
+
+[HarmonyPatch(typeof(PlayerControllerB))]
+internal static class HeadMotion
+{
+    internal static float Gain=1;
+    internal static bool External;
+    static float scan, lastYaw, roll, rollSpeed, fov, zoomSpeed, vertical, bounceSpeed, compression,
+        lastStep=-10, interval=.45f, side=1, bob, bobSpeed, stride, strideSpeed, fall;
+    static bool grounded;
+    static int frame=-1;
+    static Camera? camera;
+    static Vector3 position;
+    static Quaternion rotation;
+    static float baseFov;
+    internal static bool Applied=>camera!=null;
+
+    internal static void Restore()
+    {
+        Visor.RestoreRim();
+        if(camera==null) return;
+        camera.transform.localPosition=position;
+        camera.transform.localRotation=rotation;
+        camera.fieldOfView=baseFov;
+        camera=null;
+    }
+
+    internal static void Reset()
+    {
+        Restore();
+        frame=-1;
+        lastStep=-10;
+        scan=fall=roll=rollSpeed=fov=zoomSpeed=vertical=bounceSpeed=compression=bob=bobSpeed=stride=strideSpeed=0;
+    }
+
+    [HarmonyPrefix,HarmonyPatch("Update")]
+    static void Before(PlayerControllerB __instance)
+    {
+        if(Plugin.StateFor(__instance) is not TraumaState state) return;
+        Plugin.Instance!.BeforeLook();
+        if(state.Life.Sealed && __instance.isUnderwater) StartOfRound.Instance.drowningTimer=1;
+    }
+
+    [HarmonyPostfix,HarmonyPatch("PlayFootstepSound")]
+    static void Step(PlayerControllerB __instance)
+    {
+        if(Plugin.StateFor(__instance)==null || Time.time-lastStep<.14f) return;
+        float elapsed=Time.time-lastStep;
+        interval=elapsed<.85f?Mathf.Clamp(elapsed,.22f,.72f):__instance.isSprinting?.29f:.46f;
+        side=-side;
+        lastStep=Time.time;
+    }
+
+    static bool Duplicate()
+    {
+        foreach(var entry in Chainloader.PluginInfos.Values)
+        {
+            string key=(entry.Metadata.GUID+entry.Metadata.Name).Replace(" ","").Replace("-","").Replace("_","").Replace(".","");
+            if(key.IndexOf("cameraoverhaul",StringComparison.OrdinalIgnoreCase)>=0) return true;
+        }
+        return false;
+    }
+
+    [HarmonyPostfix,HarmonyPatch("LateUpdate")]
+    static void After(PlayerControllerB __instance)
+    {
+        var p=__instance;
+        if(Plugin.StateFor(p) is not TraumaState body || !p.IsOwner || !p.isPlayerControlled ||
+            Native.Third || p.inTerminalMenu || p.inSpecialInteractAnimation || body.Terminal || body.Life.Down ||
+            p.gameplayCamera==null || frame==Time.frameCount || Time.deltaTime<=0) return;
+        if(Time.unscaledTime>=scan) { External=Duplicate(); scan=Time.unscaledTime+2; }
+        if(External || Gain<=0) return;
+        float yaw=p.transform.eulerAngles.y;
+        if(frame!=Time.frameCount-1 || frame<0) { Reset(); lastYaw=yaw; grounded=p.thisController.isGrounded; }
+        frame=Time.frameCount;
+        var velocity=p.transform.InverseTransformDirection(p.thisController.velocity);
+        Advance(Mathf.Min(Time.deltaTime,.06f),velocity,Mathf.DeltaAngle(lastYaw,yaw),p.thisController.isGrounded,
+            p.isSprinting,body.Crawling?.14f:1-.65f*Mathf.Clamp01(MotionRules.Limp(body.State())),body.Life.Strain);
+        lastYaw=yaw;
+        camera=p.gameplayCamera;
+        position=camera.transform.localPosition;
+        rotation=camera.transform.localRotation;
+        baseFov=camera.fieldOfView;
+        camera.transform.localPosition=position+Vector3.up*((bob+vertical)*Gain);
+        camera.transform.localRotation=rotation*Quaternion.Euler(0,0,Mathf.Clamp(roll+stride,-3,3)*Gain);
+        camera.fieldOfView=Mathf.Clamp(baseFov+fov*Gain,1,179);
+    }
+
+    internal static void Advance(float dt,Vector3 velocity,float turn,bool contact,bool sprint,float mobility,float strain)
+    {
+        float bank=-2.25f*Mathf.Clamp(velocity.x/3,-1,1)+.72f*Mathf.Clamp(turn/(230*dt),-1,1);
+        roll=Mathf.SmoothDamp(roll,contact?bank:0,ref rollSpeed,.115f,35,dt);
+        float zoom=(sprint?7*Mathf.Clamp01(velocity.z/6):0)-3*strain;
+        fov=Mathf.SmoothDamp(fov,zoom,ref zoomSpeed,.25f,40,dt);
+        if(!contact) fall=Mathf.Max(fall,-velocity.y);
+        else
+        {
+            if(!grounded) compression=-Mathf.InverseLerp(1.5f,14,fall)*.083f;
+            fall=0;
+        }
+        grounded=contact;
+        vertical=Mathf.SmoothDamp(vertical,compression,ref bounceSpeed,.079f,3,dt);
+        compression*=Mathf.Exp(-11*dt);
+        float phase=Mathf.Clamp01((Time.time-lastStep)/interval)*Mathf.PI;
+        float wave=contact?Mathf.Sin(phase)*mobility*(sprint?1:.66f):0;
+        bob=Mathf.SmoothDamp(bob,.022f*wave*wave,ref bobSpeed,.055f,1,dt);
+        stride=Mathf.SmoothDamp(stride,.48f*wave*side,ref strideSpeed,.065f,12,dt);
+    }
+}

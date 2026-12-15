@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.30.0")]
+[BepInPlugin(Id, "Lethal Trauma", "0.31.0")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -78,7 +78,8 @@ public sealed partial class Plugin : BaseUnityPlugin
         InhaleGain=LocalVolume("BreathVolume");
         BeatGain=LocalVolume("HeartbeatVolume");
         RingGain=LocalVolume("RingingVolume");
-        GlareScale=Config.Bind("Comfort","Glare",1f,new ConfigDescription("Brightness surge when leaving darkness. Also scales bloom and motion blur before blackout.",new AcceptableValueRange<float>(0,1))).Value;
+        ConfigureMotion();
+        GlareScale=Config.Bind("Comfort","Glare",1f,new ConfigDescription("Light reflex, watery defocus and double vision. Also scales bloom and motion blur before blackout.",new AcceptableValueRange<float>(0,1))).Value;
         SetupStains();
         nativeHud=Config.Bind("Interface","NativePanels",true,"Use the game HUD for inspection and the medical bag. Set false for the overlay.");
         liftKey = Config.Bind("Controls", "Carry", Key.Y, "Lift or put down a casualty or separated part.");
@@ -121,7 +122,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             InstallLatePose();
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.30.0 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.31.0 loaded.");
         }
         catch (Exception ex)
         {
@@ -145,6 +146,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         slotHud.Clear();
         Native.Restore();
         rig.Close();
+        ClearMotion();
         ClearChest();
         ClearMedicine();
         Crawl(null);
@@ -187,6 +189,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         slotHud.Clear();
         Native.Restore();
         rig.Close();
+        ClearMotion();
         ClearChest();
         ClearMedicine();
         Body.Reset();
@@ -407,11 +410,16 @@ public sealed partial class Plugin : BaseUnityPlugin
     private static bool KeyDown(Keyboard? keys, Key key, bool held = false) =>
         keys != null && key != Key.None && keys[key] != null && (held ? keys[key].isPressed : keys[key].wasPressedThisFrame);
 
+    partial void ConfigureMotion();
+    partial void RestoreMotion();
+    partial void ClearMotion();
+
     private void Update()
     {
         Visor.Hide();
         Native.Restore();
         rig.Restore();
+        RestoreMotion();
         RestoreChest();
 
         var round = StartOfRound.Instance;
@@ -456,6 +464,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         // A dead host still has to arbitrate first aid for the rest of the crew.
         field ??= new FieldSession(Body, new Wire(), text => Notify(text), Storage);
         RestoreCargo(field);
+        field.TickGas(Time.deltaTime);
         if (p == null) { field.Publish(Report.None); return; }
 
         var keys = Keyboard.current;
@@ -479,7 +488,8 @@ public sealed partial class Plugin : BaseUnityPlugin
         atmosphere.Update(p,Body);
         var before = life.Cause;
         bool submerged = Visor.Submerged(p);
-        if (submerged)
+        if (submerged && life.Sealed) round.drowningTimer=1;
+        else if (submerged)
         {
             round.drowningTimer = Math.Min(round.drowningTimer, life.Air);
             life.SyncWater(round.drowningTimer);
@@ -548,10 +558,10 @@ public sealed partial class Plugin : BaseUnityPlugin
     void OnBreath(int data)
     {
         if(owner==null) return;
-        effects.Respire(owner,data,true);
+        effects.Respire(owner,data,true,field?.SupplyPressure(owner.actualClientId)??-1);
         field?.Breathe(data);
     }
-    internal void NearbyBreath(PlayerControllerB p,int data)=>effects.Respire(p,data,false);
+    internal void NearbyBreath(PlayerControllerB p,int data)=>effects.Respire(p,data,false,field?.SupplyPressure(p.actualClientId)??-1);
     partial void RestoreChest();
     partial void ClearChest();
     internal void DeliverCase(GrabbableObject bag)=>field?.DeliverCase(bag);
@@ -575,6 +585,11 @@ public sealed partial class Plugin : BaseUnityPlugin
         var target=World.Aim(p,link);
         bool practice=Training.Aim(p);
         var id=practice?Training.Id:target==null?link.Id:target.actualClientId;
+        if(!practice && (kind==Supply.Oxygen || kind==Supply.Tank))
+        {
+            link.Connect(id);
+            return;
+        }
         var state=practice?Training.Patient.State():target==null?Body.State():link.Read(id);
         if((state&Report.Head)!=0) return;
         int reading=practice?Training.Patient.Monitor:target==null?Body.Monitor:link.Reading(id);
@@ -798,7 +813,8 @@ public sealed partial class Plugin : BaseUnityPlugin
         var heldKind=link.Held(Cases.Held(p));
         if(heldKind!=Supply.Empty)
         {
-            prompt=(MedicalKit.Instant(heldKind)?"[LMB] ":"[Hold LMB] ")+MedicalKit.Name(heldKind)+" / "+(practice?"Training":target==null?"Self":target.playerUsername);
+            prompt=(!practice && (heldKind==Supply.Tank || heldKind==Supply.Oxygen)?"[LMB] Connect / disconnect ":
+                MedicalKit.Instant(heldKind)?"[LMB] ":"[Hold LMB] ")+MedicalKit.Name(heldKind)+" / "+(practice?"Training":target==null?"Self":target.playerUsername);
             return;
         }
         if(practice) prompt=offer==Care.Wake?"["+otherKey.Value+"] Wake / Training":"["+statusKey.Value+"] Inspect / Training";
@@ -914,10 +930,10 @@ public sealed partial class Plugin : BaseUnityPlugin
                 careKey.Value.ToString(), breatheKey.Value.ToString(), blinkKey.Value.ToString(), slotKey.Value.ToString(),
                 grid, pickupKey.Value.ToString(), dropKey.Value.ToString(), menuKey.Value.ToString(), inOrbit);
         }
-        if(showHud && !Native.Third && !showPanel && !grid.Open) Visor.Glass(Body);
+
         if(showHud && !grid.Open && !showPanel && Body.Treatment!=Care.None)
             panel.Procedure(Body,patientId==Training.Id?"Training":patientId==field?.Id?"Self":
                 World.Player(patientId)?.playerUsername??"Teammate");
-        panel.Black(Math.Max(Body.Life.Lid,Body.Life.Struggle),Body.Life.Struggle>0);
+        panel.Black(Math.Max(showHud && !Native.Third && !showPanel && !grid.Open?0:Body.Life.Lid,Body.Life.Struggle),Body.Life.Struggle>0);
     }
 }

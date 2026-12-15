@@ -11,6 +11,7 @@ internal sealed class Effects
     private AudioLowPassFilter? lowPass;
     readonly Dictionary<PlayerControllerB,AudioSource> mouths=new();
     readonly Dictionary<Breath,AudioClip> breaths=new();
+    readonly AudioClip?[] valves=new AudioClip?[4];
     static AudioClip? impact;
     internal static void Fall(Vector3 position)
     {
@@ -37,7 +38,7 @@ internal sealed class Effects
             player.isInHangarShipRoom && StartOfRound.Instance.hangarDoorsClosed,0);
     }
 
-    internal void Respire(PlayerControllerB p,int data,bool local)
+    internal void Respire(PlayerControllerB p,int data,bool local,float pressure=-1)
     {
         var kind=BreathEvent.Kind(data);
         if(!local) RespiratoryRig.Receive(p,data);
@@ -81,12 +82,29 @@ internal sealed class Effects
         source.pitch=kind==Breath.Pant?1+.24f*effort:1;
         source.clip=clip;
         source.Play();
+        if(pressure<=0 || kind==Breath.Cough || kind==Breath.Choke) return;
+        bool outward=kind==Breath.Exhale,low=pressure<.15f;
+        int index=(outward?1:0)+(low?2:0);
+        var valve=valves[index];
+        if(valve==null)
+        {
+            var signal=BreathSound.Regulator(outward,low);
+            valve=AudioClip.Create(low?"LT low pressure":"LT regulator",signal.Length,1,BreathSound.Rate,false);
+            valve.SetData(signal,0);
+            valves[index]=valve;
+        }
+        source.PlayOneShot(valve);
     }
 
     internal void ClearBreaths()
     {
         foreach(var source in mouths.Values) if(source!=null) Object.Destroy(source.gameObject);
         mouths.Clear();
+        for(int i=0;i<valves.Length;i++)
+        {
+            if(valves[i]!=null) Object.Destroy(valves[i]);
+            valves[i]=null;
+        }
     }
 
     AudioSource? tinnitus;

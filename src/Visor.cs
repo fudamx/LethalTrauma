@@ -114,6 +114,20 @@ internal static partial class Visor
                 pixels[(y-1)*w+x]=new Color32(24,18,16,63);
             }
         }
+        void Fracture(int x,int y,int endX,int endY)
+        {
+            int length=System.Math.Max(System.Math.Abs(endX-x),System.Math.Abs(endY-y));
+            for(int j=0;j<length;j++)
+            {
+                int at=(y+(endY-y)*j/length)*w+x+(endX-x)*j/length;
+                pixels[at]=new Color32(220,242,252,238);
+                pixels[at-w]=new Color32(24,28,30,155);
+            }
+        }
+        Fracture(639,284,596,271); Fracture(596,271,572,278);
+        Fracture(572,278,520,246); Fracture(572,278,557,312);
+        Fracture(557,312,561,331); Fracture(596,271,582,243);
+        Fracture(582,243,585,228); Fracture(585,228,555,200);
         tex.SetPixels32(pixels);tex.Apply(false,true);return tex;
     }
     static Canvas? glassCanvas;
@@ -163,6 +177,7 @@ internal static partial class Visor
         streak=ImageLayer("Wipe trace");
         streak.trace=true;
         streak.texture=Texture2D.whiteTexture;
+        BuildOptics(root);
     }
 
     static void Follow(PlayerControllerB player,Camera cam)
@@ -187,13 +202,21 @@ internal static partial class Visor
         var velocity=Vector3.ClampMagnitude(Signed(change)/dt,480);
         var measured=Signed(relative);
         lag=Vector3.SmoothDamp(lag,velocity*.008f,ref speed,.075f,120,dt);
-        var angle=measured+lag;
+        lag=Vector3.ClampMagnitude(lag,3);
+        var shell=lag*(HeadMotion.External?0:HeadMotion.Gain);
+        if(rim!=null && rim!=target && !target.IsChildOf(rim) && !cam.transform.IsChildOf(rim))
+        {
+            shellRim=rim;
+            shellBase=rim.localRotation;
+            rim.localRotation*=Quaternion.Euler(shell);
+        }
+        var angle=measured+shell;
         var size=((RectTransform)glassCanvas!.transform).rect.size;
         float x=Mathf.Clamp(angle.y*.007f,-.044f,.044f);
         float y=Mathf.Clamp(-angle.x*.009f,-.042f,.042f);
         dome!.anchoredPosition=new Vector2(x*size.x,y*size.y);
         float limit=Mathf.Min(1.7f,3.8f*size.y/Mathf.Max(1,size.x));
-        dome.localRotation=Quaternion.Euler(0,0,Mathf.Clamp(angle.z-lag.y*.28f,-limit,limit));
+        dome.localRotation=Quaternion.Euler(0,0,Mathf.Clamp(angle.z-shell.y*.28f,-limit,limit));
     }
 
     static Color BloodColor(PlayerControllerB player,Camera cam,float opacity)
@@ -229,15 +252,15 @@ internal static partial class Visor
     {
         var trail=Plugin.Instance?.trails;
         var cam=p.gameplayCamera;
-        if(!p.IsOwner || p.isPlayerDead || Native.Third || cam==null || trail==null ||
-            body.Life.EyesClosed) {HideGlass();return;}
+        if(!p.IsOwner || p.isPlayerDead || Native.Third || cam==null || trail==null) {HideGlass();return;}
         float blood=Mathf.Sqrt(Mathf.Clamp01(trail.glass*trail.scale)),fog=body.Life.Fog;
         float wipe=trail.wiping,dry=body.Life.DrySeconds;
-        if(blood<=.01f && fog<=.015f && dry<=0 && wipe<=0) {HideGlass();return;}
+
         if(glassCanvas==null) BuildGlass();
         glassCanvas!.targetDisplay=cam.targetDisplay;
         if(!glassCanvas!.gameObject.activeSelf) glassCanvas.gameObject.SetActive(true);
         Follow(p,cam);
+        DrawOptics(p,body,cam);
         if(wipe>0) wipeLeft=(body.State()&Report.LostRightArm)!=0 || p.isHoldingObject;
         haze!.enabled=fog>.015f;
         if(haze.enabled)
@@ -262,22 +285,6 @@ internal static partial class Visor
             streak.color=new Color32(174,184,184,255);
             streak.Sweep(wipe,dry,wipeLeft);
         }
-    }
-
-    internal static void Glass(TraumaState b)
-    {
-        var old=GUI.color;
-        var rect=new Rect(0,0,Screen.width,Screen.height);
-        try
-        {
-            if(b.Life.Scuffs>0)
-            {
-                if(scratches==null) scratches=Scratches();
-                GUI.color=new Color(1,1,1,b.Life.Scuffs);
-                GUI.DrawTexture(rect,scratches);
-            }
-        }
-        finally {GUI.color=old;}
     }
 
     // Project the compact readout onto the visible wrist. Inspection remains independent of either arm.
@@ -329,6 +336,7 @@ internal static partial class Visor
     {
         Hide();
         EndMenu();
+        ClearOptics();
         if(glassCanvas!=null) Object.Destroy(glassCanvas.gameObject);
         glassCanvas=null;dome=null;haze=drops=streak=null;tracked=null;
         lights.Clear();brightness=desired=lightDue=0;

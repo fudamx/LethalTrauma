@@ -15,4 +15,11 @@ panel.svg
 /BepInEx/
 /MonoBleedingEdge/
 /ExportedProject/
+/Assets/
+*.assets
+*.assets.resS
+*.resource
+*.sharedAssets
+*.bundle
+*.unity3d
 /.tools/

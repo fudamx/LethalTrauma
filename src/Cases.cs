@@ -138,6 +138,7 @@ internal static class StockCode
         MedicalKit.Accepts(kind)?(int)kind:0;
     internal static bool Valid(int code)
     {
+        if(code<0) return code>=-10001;
         if(code>=256 && code<=260) return true;
         return code<4096?MedicalKit.Accepts((Supply)code):MedicalKit.ValidPack(code-4096);
     }

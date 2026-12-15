@@ -44,9 +44,16 @@ internal sealed partial class Vitals
     internal float DrySeconds=>drySeconds;
     internal void WipeGlass()
     {
-        exhale=Fog=0;
+        Tears=Squint=exhale=Fog=0;
         drySeconds=2;
     }
+    internal bool Sealed;
+    internal float Strain=>Unit(Math.Max(Adrenaline,Math.Max(Panic,(Pulse-110)/80)));
+    internal float Tears {get;private set;}
+    internal float Squint {get;private set;}
+    float duration=BlinkSeconds;
+    bool irritated;
+    internal void RepairGlass()=>Scuffs=0;
     internal float Scuffs {get;private set;}
     internal void ImpactMark(int damage)
     {
@@ -110,7 +117,7 @@ internal sealed partial class Vitals
         get
         {
             if(Down) return 1;
-            float t=Math.Clamp(Math.Min(closed/.039f,(BlinkSeconds-closed)/.023f),0,1);
+            float t=Math.Clamp(Math.Min(closed/(duration*.34f),(duration-closed)/(duration*.2f)),0,1);
             return t*t*(3-2*t);
         }
     }
@@ -118,6 +125,7 @@ internal sealed partial class Vitals
 
     public void Reset(float next = 6f)
     {
+        irritated=Sealed=false; Tears=Squint=0;
         drySeconds=exhale=Fog=Scuffs=Pressure=Recovery=Debt=Fear=Adrenaline=Light=0; Pulse=72; Missing=0;
         Circulation(1,0,false);
         ResetRespiration();
@@ -187,11 +195,17 @@ internal sealed partial class Vitals
         }
         recoil=Math.Max(0,recoil-dt/.68f);
         closed = Math.Max(0, closed - dt);
+        bool exposed=(submerged || Irritant) && !Sealed;
+        if(irritated!=exposed) NextBlink=0;
+        irritated=exposed;
+        Tears+=((exposed?1:0)-Tears)*(1-(float)Math.Exp(-dt*(exposed?6:.85f)));
+        Squint+=((exposed?.52f:.14f*Tears)-Squint)*(1-(float)Math.Exp(-12*dt));
         NextBlink -= dt*(1f+1.6f*Light);
         if (NextBlink <= 0f || (blink && closed <= 0))
         {
-            closed = BlinkSeconds;
-            NextBlink = interval();
+            duration=exposed?.085f:BlinkSeconds+.24f*Unit(Math.Max(Debt-.4f,Panic)+Tears*.65f);
+            closed = duration;
+            NextBlink = exposed?.56f:interval();
         }
         return RespiratoryTick(dt,inhale,holding,running,submerged,automatic,airSeconds,fractures,bleeding);
     }
@@ -351,7 +365,7 @@ internal sealed class EyeAdaptation
         return sum/32;
     }
 
-    internal void Update(float dt,float light,bool active,float glareScale=1)
+    internal void Update(float dt,float light,bool active,float glareScale=1,bool torch=false)
     {
         if(!active)
         {
@@ -360,7 +374,7 @@ internal sealed class EyeAdaptation
         }
         if(float.IsNaN(light) || float.IsInfinity(light)) return;
         dt=Math.Clamp(dt,0,.1f);
-        filtered+=(Math.Clamp(light,0,1)-filtered)*(1-(float)Math.Exp(-dt*4));
+        filtered+=((torch?Math.Max(.64f,light):Math.Clamp(light,0,1))-filtered)*(1-(float)Math.Exp(-dt*4));
         cooldown=Math.Max(0,cooldown-dt);
         bool changing=dark?filtered>.26f:filtered<.075f && cooldown<=0;
         dwell=changing?dwell+dt:0;
@@ -383,7 +397,7 @@ internal sealed class EyeAdaptation
         }
         else
         {
-            target=1.48f*Glare;
+            target=-.42f*Glare;
             Glare*= (float)Math.Exp(-dt*1.35f);
         }
         float step=(target-EV)*(1-(float)Math.Exp(-dt*(Glare>.5f?8:3)));

@@ -20,6 +20,11 @@ internal sealed class Atmosphere
     Vignette? tunnel;
     Bloom? bloom;
     MotionBlur? blur;
+    DepthOfField? focus;
+    float narrow,defocus;
+    internal static bool Torch(PlayerControllerB player)=>
+        (player.currentlyHeldObjectServer is FlashlightItem held && held.isBeingUsed) ||
+        (player.pocketedFlashlight is FlashlightItem pocket && pocket.isBeingUsed);
     float beat;
     RenderTexture? probe;
     readonly float[] samples=new float[48];
@@ -32,7 +37,7 @@ internal sealed class Atmosphere
     float nextDiagnostic;
     internal string Performance=>frames.Summary;
     internal bool Diagnostic;
-    internal string Status="LT 0.30.0 | Waiting for player";
+    internal string Status="LT 0.31.0 | Waiting for player";
     readonly Dictionary<int,AudioClip> sounds=new();
     AudioSource? heartbeat;
     float nextBeat,scan,threat;
@@ -136,11 +141,14 @@ internal sealed class Atmosphere
             }
             if(gain>0) heartbeat.PlayOneShot(Sound(-1),gain);
         }
-        eyes.Update(life.EyesClosed && !life.Down?0:Time.deltaTime,luminance,!player.isUnderwater && !life.Down && !body.Terminal,Plugin.GlareScale);
+        eyes.Update(life.EyesClosed && !life.Down?0:Time.deltaTime,luminance,!life.Down && !body.Terminal,Plugin.GlareScale,Torch(player));
         adapt=eyes.EV;
         float fade=life.Down?0:life.Distress;
-        float narrow=life.Down?0:life.Tunnel(beat);
-        if(volume==null && (Mathf.Abs(adapt)>.001f || body.Sight>0 || narrow>0 || fade>0))
+        float smooth=1-Mathf.Exp(-6*Time.deltaTime);
+        narrow+=((life.Down?0:Mathf.Max(life.Tunnel(beat),.58f*life.Strain))*Plugin.GlareScale-narrow)*smooth;
+        defocus+=(Mathf.Max(.47f*life.Tears,Mathf.Max(life.Hypoxia,life.ShockFade))*Plugin.GlareScale-defocus)*smooth;
+        if(narrow<.001f) narrow=0;
+        if(volume==null && (Mathf.Abs(adapt)>.001f || body.Sight>0 || narrow>0 || fade>0 || defocus>.002f))
         {
             var obj=new GameObject("LT outdoor adaptation");
             var hd=cam.GetComponent<HDAdditionalCameraData>();
@@ -157,6 +165,10 @@ internal sealed class Atmosphere
             tunnel=profile.Add<Vignette>(false);
             bloom=profile.Add<Bloom>(false);
             blur=profile.Add<MotionBlur>(false);
+            focus=profile.Add<DepthOfField>(false);
+            focus.focusMode.Override(DepthOfFieldMode.Manual);
+            focus.nearFocusStart.Override(0);
+            focus.nearFocusEnd.Override(.1f);
             volume.sharedProfile=profile;
         }
         if(volume!=null && color!=null)
@@ -165,13 +177,19 @@ internal sealed class Atmosphere
             color.postExposure.Override(adapt<0?-.42f:1.48f);
             float normal=Mathf.Clamp01(adapt/(adapt<0?-.42f:1.48f));
             float visual=life.Down?0:body.Sight;
-            volume.weight=Mathf.Max(Mathf.Max(normal,visual),Mathf.Max(fade,narrow));
+            volume.weight=Mathf.Max(Mathf.Max(normal,visual),Mathf.Max(defocus,Mathf.Max(fade,narrow)));
             float weight=Mathf.Max(.001f,volume.weight);
             float strength=fade/weight;
             color.saturation.Override(-90*strength);
             color.contrast.Override(-32*strength);
             color.colorFilter.Override(Color.Lerp(Color.white,new Color(.68f,.83f,1),life.ShockFade/weight));
             color.saturation.overrideState=color.contrast.overrideState=color.colorFilter.overrideState=fade>0;
+            if(focus!=null)
+            {
+                focus.active=defocus>.005f;
+                focus.farFocusStart.Override(Mathf.Lerp(14,.24f,Mathf.Sqrt(defocus)));
+                focus.farFocusEnd.Override(Mathf.Lerp(42,1.3f,Mathf.Sqrt(defocus)));
+            }
             if(tunnel!=null)
             {
                 tunnel.active=narrow>0;
@@ -234,7 +252,7 @@ internal sealed class Atmosphere
         if(Diagnostic && Time.unscaledTime>=nextDiagnostic)
         {
             nextDiagnostic=Time.unscaledTime+.25f;
-            Status=$"LT 0.30.0 | {Native.BodyStatus} | glass {Visor.GlassStatus} | fog {body.Life.Fog:P0} | blood {Plugin.Instance?.trails.glass:P0}";
+            Status=$"LT 0.31.0 | {Native.BodyStatus} | glass {Visor.GlassStatus} | fog {body.Life.Fog:P0} | blood {Plugin.Instance?.trails.glass:P0}";
         }
         foreach(var p in StartOfRound.Instance.allPlayerScripts)
         {
@@ -254,6 +272,8 @@ internal sealed class Atmosphere
         if(tunnel!=null) Object.Destroy(tunnel);
         if(bloom!=null) Object.Destroy(bloom);
         if(blur!=null) Object.Destroy(blur);
+        if(focus!=null) Object.Destroy(focus);
+        narrow=defocus=0;
         if(color!=null) Object.Destroy(color);
         if(profile!=null) Object.Destroy(profile);
         if(probe!=null) Object.Destroy(probe);

@@ -6,7 +6,7 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../src/*.cs" Exclude="../src/RespiratoryRig.cs;../src/MedicineView.cs;../src/ThighCaps.cs;../src/Separation.cs;../src/JointMotion.cs;../src/Cargo.cs;../src/Stains.cs;../src/MedicalShop.cs;../src/Atmosphere.cs;../src/Contacts.cs;../src/Effects.cs;../src/World.cs;../src/TraumaWorld.cs;../src/Rig.cs;../src/Native.cs;../src/Visor.cs;../src/Board.cs;../src/Spiral.cs" Link="Mod/%(Filename)%(Extension)" />
+    <Compile Include="../src/*.cs" Exclude="../src/CameraMotion.cs;../src/WeatherGlass.cs;../src/Gauge.cs;../src/RespiratoryRig.cs;../src/MedicineView.cs;../src/ThighCaps.cs;../src/Separation.cs;../src/JointMotion.cs;../src/Cargo.cs;../src/Stains.cs;../src/MedicalShop.cs;../src/Atmosphere.cs;../src/Contacts.cs;../src/Effects.cs;../src/World.cs;../src/TraumaWorld.cs;../src/Rig.cs;../src/Native.cs;../src/Visor.cs;../src/Board.cs;../src/Spiral.cs" Link="Mod/%(Filename)%(Extension)" />
     <!-- Run the patch methods against a small stand-in on CoreCLR. Shipped plugin uses BepInEx's HarmonyX. -->
     <PackageReference Include="HarmonyX" Version="2.16.1" />
   </ItemGroup>

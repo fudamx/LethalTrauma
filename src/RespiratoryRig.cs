@@ -166,7 +166,7 @@ internal sealed class RespiratoryRig
                 triggers[i]=null!;
                 if(!c.isTrigger) continue;
                 string name=c.name.ToLowerInvariant();
-                gas|=name.Contains("toxic") || name.Contains("poison") || name.Contains("gascloud") || name.Contains("gas cloud");
+                gas|=name.Contains("toxic") || name.Contains("poison") || name.Contains("gascloud") || name.Contains("gas cloud") || name.Contains("dust") || name.Contains("sandstorm") || name.Contains("steam");
             }
         }
         return gas || Time.time<steamUntil;

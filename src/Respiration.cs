@@ -29,7 +29,7 @@ internal sealed partial class Vitals
     internal Action<int>? RespiratoryEvent;
     internal float Load;
     internal bool Irritant,Aspiration;
-    internal bool OxygenActive=>oxygenSeconds>0;
+    internal bool OxygenActive=>Sealed || oxygenSeconds>0;
     float oxygenSeconds,phase,force,cadence,irritation,rescue;
     double remainder;
     bool pending,ignoreHeld,expired;
@@ -90,6 +90,7 @@ internal sealed partial class Vitals
     bool RespiratoryTick(float dt,bool press,bool key,bool run,bool water,bool auto,
         float seconds,int fractures,int bleeding)
     {
+        if(Sealed) water=false;
         pending|=press;
         remainder+=dt;
         bool breathed=false;
@@ -132,6 +133,12 @@ internal sealed partial class Vitals
             float demand=work/Math.Max(1,seconds);
             float effort=Unit((Pulse-80)/95+.4f*Debt+(run?.28f:0)+.6f*Load);
             float used=Step*demand*(OxygenActive?.45f:1);
+            if(Sealed && !Holding)
+            {
+                CO2=Unit(CO2-Step*.6f);
+                LungAir=Unit(LungAir+Step*.35f);
+                used=0;
+            }
             // Sealed lungs retain their volume, but rising CO2 displaces available oxygen.
             CO2=Unit(CO2+used*(Holding?1.35f:.74f));
             float available=LungAir*(1-.82f*CO2);
@@ -161,7 +168,7 @@ internal sealed partial class Vitals
                 bool critical=SpO2<.75f;
                 bool panic=Fear>.64f || ShockFade>.64f || fractures>=3;
                 bool pant=Debt>.46f || Load>.62f || (run && effort>.55f);
-                irritation=Irritant || Aspiration?irritation+Step:0;
+                irritation=(!Sealed && Irritant) || Aspiration?irritation+Step:0;
                 if(tap && breathCooldown<=0)
                 {
                     Inhale(deep?Breath.Deep:Breath.Inhale,deep?.79f:.24f,deep?.72f:.34f);
@@ -173,6 +180,12 @@ internal sealed partial class Vitals
                     Cough(critical || Aspiration?Breath.Choke:Breath.Cough);
                 }
                 else if(tap) Emit(Breath.Release,0);
+                else if(Sealed && cadence<=0 && breathCooldown<=0)
+                {
+                    cadence=run?1.4f:3;
+                    Inhale(Breath.Inhale,.2f,.68f);
+                    breathed=true;
+                }
                 else if(breathCooldown<=0 && auto && LungAir<=.48f)
                 {
                     Inhale(Breath.Deep,.78f,.55f);

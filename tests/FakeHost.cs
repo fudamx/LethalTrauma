@@ -409,7 +409,7 @@ namespace LethalTrauma
         internal static bool echo;
         public static int whispers;
         public static void Whisper(PlayerControllerB p,int data)=>whispers++;
-        public void Respire(PlayerControllerB p,int data,bool local) {}
+        public void Respire(PlayerControllerB p,int data,bool local,float pressure=-1) {}
         public void Sound(PlayerControllerB? p, bool down) => echo = down;
         public void BeforeUpdate() {}
         public void AfterAnimation(PlayerControllerB? owner, TraumaState body, FieldSession link) {}

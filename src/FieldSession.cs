@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace LethalTrauma;
 
-internal enum Op { Status, Begin, Complete, Drop, Pickup, Inventory, Treated, Spawn, Taken, Rejected, Convert, Move, Part, Lift, Release, CarryState, Motion, Inhale, Trace, MaskedCut, Stain, CancelAid, Take }
+internal enum Op { Status, Begin, Complete, Drop, Pickup, Inventory, Treated, Spawn, Taken, Rejected, Convert, Move, Part, Lift, Release, CarryState, Motion, Inhale, Trace, MaskedCut, Stain, CancelAid, Take, Connect, Circuit }
 internal struct Packet
 {
     internal Anatomy Detail;
@@ -95,7 +95,7 @@ internal sealed partial class FieldSession
         Native.Clear();
         ClearTransfers();
         World.ClearDrops();
-        drops.Clear(); supplies.Clear();
+        drops.Clear(); supplies.Clear(); tanks.Clear(); body.Life.Sealed=false;
         stains.Clear();lastStain=0;stainDue=0;
         appearance.Clear(); reports.Clear(); readings.Clear(); detail.Clear();
         members.Clear();
@@ -165,7 +165,7 @@ internal sealed partial class FieldSession
 
     private void Request(Packet msg)
     {
-        if (msg.Op != Op.Status && msg.Op != Op.Begin && msg.Op != Op.Lift && msg.Op != Op.Release) pendingUntil = Time.time + 3f;
+        if (msg.Op != Op.Status && msg.Op != Op.Begin && msg.Op != Op.Lift && msg.Op != Op.Release && msg.Op != Op.Connect) pendingUntil = Time.time + 3f;
         if (wire.Server) Host(Id, msg);
         else wire.ToHost(msg);
     }
@@ -232,6 +232,7 @@ internal sealed partial class FieldSession
     {
         p.Actor = sender;
         var player = World.Player(sender);
+        if(p.Op==Op.Circuit) { ReadPressure(p); return; }
         if(p.Op==Op.Stain)
         {
             if(player!=null && members.TryGetValue(sender,out var stainMember) &&
@@ -281,6 +282,7 @@ internal sealed partial class FieldSession
                         Reply(sender,new Packet{Op=Op.Stain,Actor=pair.Key,Peer=pair.Value});
                 }
                 SendTransfers(sender);
+                foreach(var pair in tanks) Reply(sender,pair.Value.State(pair.Key));
                 foreach (var kit in CasesByItem.Live()) Reply(sender, Snapshot(kit));
                 foreach (var existing in drops.Values)
                     Reply(sender, new Packet { Op = Op.Spawn, Actor = ulong.MaxValue, CaseId = Cases.NoId,
@@ -314,6 +316,7 @@ internal sealed partial class FieldSession
             Reject(sender);
             return;
         }
+        if(p.Op==Op.Connect) { ConnectGear(sender,p,held); return; }
         var active = CasesByItem.Get(held);
         if(p.Op==Op.Take)
         {
@@ -336,6 +339,8 @@ internal sealed partial class FieldSession
         bool free = (p.Op == Op.Begin || p.Op == Op.Complete) &&
             (p.Data == (int)Care.Wake || p.Data == (int)Care.Ship);
         bool treating=p.Op==Op.Begin || p.Op==Op.Complete;
+        if(treating && p.Peer!=Training.Id && ((Care)p.Data==Care.Tank || (Care)p.Data==Care.Oxygen))
+        { Reject(sender); return; }
         if(treating && !free && (!drops.TryGetValue(p.Arg,out var supply) ||
             supply.Peer!=Cases.Id(held) || p.CaseId!=supply.Peer ||
             MedicalKit.Required((Care)p.Data)!=(Supply)supply.Data))
@@ -433,7 +438,7 @@ internal sealed partial class FieldSession
                 Announce(spawn);
                 return;
             case Op.Pickup:
-                if (!drops.TryGetValue(p.Data, out var drop) || !Native.Reachable(sender,drop.Peer,drop.Point) ||
+                if (!drops.TryGetValue(p.Data, out var drop) || !CanPack(drop.Peer) || !Native.Reachable(sender,drop.Peer,drop.Point) ||
                     !active!.Replace(p.Arg, Supply.Empty, (Supply)drop.Data)) break;
                 Native.Remove(drop.Peer);
                 drops.Remove(p.Data);
@@ -450,7 +455,7 @@ internal sealed partial class FieldSession
     private void Forget(int number)
     {
         foreach(var pair in supplies)
-            if(pair.Value.Arg==number){supplies.Remove(pair.Key);break;}
+            if(pair.Value.Arg==number){supplies.Remove(pair.Key);tanks.Remove(pair.Key);break;}
         World.Remove(number);
     }
 
@@ -462,6 +467,7 @@ internal sealed partial class FieldSession
 
     private void Client(Packet p)
     {
+        if(p.Op==Op.Circuit) { ReadPressure(p); return; }
         if(p.Op==Op.Stain)
         {
             if(p.Peer==0) stains.Remove(p.Actor);
@@ -531,8 +537,10 @@ internal sealed partial class FieldSession
                 break;
             case Op.Spawn:
                 supplies[p.Peer]=p;
+                if((Supply)p.Data==Supply.Tank && !tanks.ContainsKey(p.Peer)) tanks.Add(p.Peer,new Cylinder());
                 World.Spawn(p.Arg, (Supply)p.Data, p.Point);
                 Native.Register(p,false);
+                if((Supply)p.Data==Supply.Tank) MountGauge(p);
                 if (mine) note("Supply dropped");
                 break;
             case Op.Taken:

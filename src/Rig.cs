@@ -1587,13 +1587,6 @@ internal sealed partial class Rig
                 cameraTransform.localRotation*=Quaternion.Euler(Mathf.Sin(t*1.6f)*body.Dizziness,
                     Mathf.Sin(t*.9f)*body.Dizziness,Mathf.Sin(t*1.2f)*2.5f*body.Dizziness);
             }
-            if(p==owner && !body.Life.Down && !body.Terminal && body.Life.Pulse>125 && p.gameplayCamera!=null)
-            {
-                var view=p.gameplayCamera.transform;
-                Save(view);
-                float amount=Mathf.InverseLerp(125,190,body.Life.Pulse)*.27f;
-                view.localRotation*=Quaternion.Euler(Mathf.Sin(Time.time*26)*amount,Mathf.Sin(Time.time*34)*amount,0);
-            }
             if(lean>0 && p.gameplayCamera!=null)
             {
                 var cam=p.gameplayCamera.transform;
@@ -1602,8 +1595,8 @@ internal sealed partial class Rig
                 float t=Time.time,cold=life.ShockFade,panic=life.Panic;
                 float nod=cold*cold*(17+5*Mathf.Sin(t*1.7f)+Mathf.Max(0,cam.forward.y)*23);
                 float twitch=life.Gasp*Mathf.Sin(21*life.Gasp);
-                cam.localRotation*=Quaternion.Euler(nod+life.HeadTilt*9+panic*Mathf.Sin(t*39)*.42f+4*twitch,
-                    panic*Mathf.Sin(t*31)*.37f+2*twitch,cold*(14+3*Mathf.Sin(t*1.6f))+life.HeadTilt*4);
+                cam.localRotation*=Quaternion.Euler(nod+life.HeadTilt*9+panic*Mathf.Sin(t*2.7f)*.24f+4*twitch,
+                    panic*Mathf.Sin(t*2.1f)*.18f+2*twitch,cold*(14+3*Mathf.Sin(t*1.6f))+life.HeadTilt*4);
                 float height=Mathf.Max(0,cam.position.y-p.transform.position.y-.32f);
                 cam.position+=Vector3.down*(Mathf.Min(height,1.08f)*Mathf.SmoothStep(0,1,life.Collapse));
                 if(p.localVisor!=null && !p.localVisor.IsChildOf(cam) && !cam.IsChildOf(p.localVisor))

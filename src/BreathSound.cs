@@ -6,6 +6,24 @@ internal static class BreathSound
     internal static float BeatVolume(float pulse,float gain)=>
         .24f*Math.Clamp((pulse-105)/70,0,1)*Math.Clamp(gain,0,1);
     internal const int Rate=24000;
+    internal static float[] Regulator(bool outward,bool low)
+    {
+        var samples=new float[(int)(Rate*(outward?.47:.36))];
+        var rng=new Random(outward?522:528);
+        double mid=0,bass=0,phase=0;
+        for(int i=0;i<samples.Length;i++)
+        {
+            double t=i/(double)samples.Length,x=rng.NextDouble()*2-1;
+            mid+=(x-mid)*(outward?.38:.73);
+            bass+=(mid-bass)*.19;
+            double air=(mid-bass)*(.54+.46*Math.Exp(-16*t));
+            phase+=2*Math.PI*(outward?1150:1570)*(1-.05*t)/Rate;
+            if(low) air+=.39*Math.Sin(phase);
+            double env=Math.Min(1,t*48)*Math.Min(1,(1-t)*5);
+            samples[i]=(float)Math.Clamp(air*env,-1,1);
+        }
+        return samples;
+    }
     internal static float[] Airflow(Breath kind)
     {
         if(kind==Breath.Gasp) return Make(4);

@@ -593,7 +593,8 @@ internal sealed partial class Trails
             Track(p,w,state,link,p.isUnderwater,rain && outside,self);
             if(self)
             {
-                if(wipe && (glass>0 || body.Life.Fog>.015f || wiping>0))
+                if(wipe && (glass>0 || body.Life.Fog>.015f || body.Life.Tears>.03f ||
+            (p.isInHangarShipRoom && body.Life.Scuffs>0) || wiping>0))
                 {
                     wiping=Mathf.Min(1,wiping+Time.deltaTime*1.35f);
                     if(wiping>=1)
@@ -607,6 +608,7 @@ internal sealed partial class Trails
                         }
                         contact.Visor=wiping=0;splash=default;
                         body.Life.WipeGlass();
+                if(p.isInHangarShipRoom) body.Life.RepairGlass();
                     }
                 }
                 else wiping=0;

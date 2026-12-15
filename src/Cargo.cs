@@ -25,7 +25,12 @@ public sealed partial class Plugin
             if(g!=null && !g.IsSpawned) continue;
             Cargo.pending.RemoveAt(i);
             if(g==null) continue;
-            if(code>=4096)
+            if(code<0)
+            {
+                session.Deliver(g.NetworkObjectId,Supply.Tank,g.transform.position);
+                session.SetPressure(g.NetworkObjectId,-1-code);
+            }
+            else if(code>=4096)
             {
                 Storage.Mount(g).Load(code-4096);
                 session.DeliverCase(g);
@@ -34,7 +39,9 @@ public sealed partial class Plugin
             else session.Deliver(g.NetworkObjectId,(Supply)code,g.transform.position);
         }
     }
-    internal int CargoCode(GrabbableObject g)=>StockCode.Encode(Storage.Get(g),field?.Held(g)??Supply.Empty);
+    internal int CargoCode(GrabbableObject g)=>field!=null && field.Held(g)==Supply.Tank
+        ? -1-(int)Math.Round(field.Pressure(Cases.Id(g))*10000)
+        : StockCode.Encode(Storage.Get(g),field?.Held(g)??Supply.Empty);
 }
 
 // Keep vanilla item IDs and the game's own item data intact. Match by save order
