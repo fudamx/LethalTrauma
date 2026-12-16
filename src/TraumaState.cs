@@ -157,11 +157,12 @@ internal sealed partial class TraumaState
     public int Arms => Hurt(Limb.LeftArm) + Hurt(Limb.RightArm);
     public bool Injured => Details.Any || Regional!=0 || Bleeding != 0 || Legs != 0 || Arms != 0;
     internal Rescue Transport;
+    internal bool OnCot, Tactical;
     public bool Carried, Carrying, HoldingPart;
     public bool Spring;
     public bool Terminal => this[Limb.Head] == Condition.Missing;
     public float HeadTime { get; private set; }
-    public bool Immobile => Web>0 || Life.Collapse>0 || Life.Down || Carried || Terminal;
+    public bool Immobile => OnCot || Web>0 || Life.Collapse>0 || Life.Down || Carried || Terminal;
     public bool Occupied => Carrying || HoldingPart;
     public int LostArms => Lost(Limb.LeftArm) + Lost(Limb.RightArm);
     public int LostLegs => Lost(Limb.LeftLeg) + Lost(Limb.RightLeg);
@@ -238,7 +239,7 @@ internal sealed partial class TraumaState
         {
             if (Immobile) return 0f;
             if (Crawling) return CrawlSpeed();
-            if (Carrying) return Transport==Rescue.Stretcher?.78f:Transport==Rescue.Drag?.39f:.58f;
+            if (Carrying) return Transport==Rescue.Stretcher?(Tactical?.93f:.78f):Transport==Rescue.Litter?.43f:Transport==Rescue.Drag?.39f:.58f;
             bool supported = Fixed(Limb.LeftLeg, Limb.RightLeg);
             if (Legs == 2 && !NeedsSplint(Limb.LeftLeg, Limb.RightLeg)) return 0.55f;
             if (Legs == 2) return supported ? 0.35f : 0.18f;
@@ -265,7 +266,7 @@ internal sealed partial class TraumaState
         Spring = false;
         HeadTime = 0;
         Transport=Rescue.None;
-        Carrying = Carried = HoldingPart = false;
+        OnCot=Tactical=Carrying = Carried = HoldingPart = false;
         Heal();
         Equip(null);
         Reserve=false; Focus=Care.None; Subject=""; Exam=0; Reading=0; ReliefSeconds=0; Blood=1; Pain=0; fainted=false;

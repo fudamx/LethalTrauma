@@ -440,7 +440,7 @@ internal static partial class Native
             {
                 Refresh(e);
                 if(!e.part && e.packet.Data==(int)Supply.Stretcher && e.prop.playerHeldBy!=null &&
-                    field.Mode(e.prop.playerHeldBy.actualClientId)==Rescue.Litter)
+                    (field.Mode(e.prop.playerHeldBy.actualClientId) is Rescue.Litter or Rescue.Stretcher || field.Unfolded(e.prop.playerHeldBy.actualClientId)))
                     foreach(var renderer in e.visuals) if(renderer!=null) renderer.enabled=false;
                 continue;
             }

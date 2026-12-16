@@ -123,6 +123,7 @@ internal sealed partial class FieldSession
         body.Carried = riders.ContainsKey(Id);
         body.Carrying = loads.TryGetValue(Id, out var held) && held.Arg == 0 || helpers.ContainsKey(Id);
         body.Transport=Mode(Id);
+        body.Tactical=loads.TryGetValue(helpers.TryGetValue(Id,out var driver)?driver:Id,out var trip) && trip.Stock>0;
         body.HoldingPart = held.Arg > 0;
         if (body.Carried || body.Occupied) body.Cancel();
     }
@@ -140,13 +141,13 @@ internal sealed partial class FieldSession
         var state = member.State;
         if ((state & (Report.Active | Report.Down | Report.Head)) != Report.Active ||
             (state & Report.LostArms) == Report.LostArms || p.isGrabbingObjectAnimation ||
-            p.isClimbingLadder || p.inSpecialInteractAnimation || p.inVehicleAnimation) return false;
+            (stretcher==0 && (p.isClimbingLadder || p.inSpecialInteractAnimation || p.inVehicleAnimation))) return false;
         return !patient || (state & (Report.Loss | Report.Leg | Report.Arm | Report.Pelvis)) == 0;
     }
 
-    private bool ValidPatient(ulong id) => members.TryGetValue(id, out var patient) &&
+    private bool ValidPatient(ulong id,bool secured=false) => members.TryGetValue(id, out var patient) &&
         (patient.State & (Report.Active | Report.Head)) == Report.Active &&
-        Time.time-patient.Seen<=3.5f && (patient.State & (Report.Loss | Report.Down | Report.Leg | Report.Pelvis)) != 0 && World.Alive(id) && TraumaWorld.CanMove(id);
+        Time.time-patient.Seen<=3.5f && (secured || (patient.State & (Report.Loss | Report.Down | Report.Leg | Report.Pelvis | Report.Prone | Report.Heavy)) != 0) && World.Alive(id) && TraumaWorld.CanMove(id);
 
     private void TryLift(ulong sender, Packet request)
     {
@@ -157,8 +158,8 @@ internal sealed partial class FieldSession
         if (request.Arg == 0)
         {
             if(stretcher==0 && sender!=request.Peer && riders.TryGetValue(request.Peer,out var lead) &&
-                loads.TryGetValue(lead,out var group) && group.Data!=(int)Rescue.Stretcher && group.Data!=(int)Rescue.Litter &&
-                ValidPatient(request.Peer) && ValidCarrier(lead,true) && World.WithinReach(sender,request.Peer) &&
+                loads.TryGetValue(lead,out var group) && group.Data!=(int)Rescue.Stretcher &&
+                ValidPatient(request.Peer,group.Stock>0) && ValidCarrier(lead,true,group.Stock) && World.WithinReach(sender,request.Peer) &&
                 TraumaWorld.Together(sender,lead))
             {
                 group.Data=(int)Rescue.Stretcher;
@@ -201,14 +202,30 @@ internal sealed partial class FieldSession
         foreach (var x in loads)
         {
             var load = x.Value;
+            if(load.Stock>0 && load.Data==(int)Rescue.Stretcher &&
+                (!ValidCarrier(load.CaseId,true) || !TraumaWorld.Together(load.Actor,load.CaseId)))
+            {
+                releaseQueue.Add(x.Key);
+                continue;
+            }
             if (!ValidCarrier(load.Actor,load.Arg==0,load.Stock) || (load.Arg == 0 &&
-                (!ValidPatient(load.Peer) || !TraumaWorld.Together(load.Actor,load.Peer) ||
+                (!ValidPatient(load.Peer,load.Stock>0) || (load.Stock==0 && !TraumaWorld.Together(load.Actor,load.Peer)) ||
                  (load.Data==(int)Rescue.Support && (members[load.Peer].State&Report.Down)!=0) ||
                  (load.Data==(int)Rescue.Stretcher && (!ValidCarrier(load.CaseId,true) ||
                   !TraumaWorld.Together(load.Actor,load.CaseId) || !TraumaWorld.Together(load.CaseId,load.Peer))))))
                 releaseQueue.Add(x.Key);
         }
-        foreach (ulong sender in releaseQueue) Release(sender);
+        foreach (ulong sender in releaseQueue)
+        {
+            if(loads.TryGetValue(sender,out var load) && load.Stock>0 && load.Data==(int)Rescue.Stretcher &&
+                ValidCarrier(sender,true,load.Stock) && ValidPatient(load.Peer,load.Stock>0))
+            {
+                load.CaseId=Cases.NoId;
+                load.Data=(int)Rescue.Litter;
+                Announce(load);
+            }
+            else Release(sender);
+        }
     }
 
     private void ClearTransfers()

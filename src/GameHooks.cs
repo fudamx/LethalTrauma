@@ -255,6 +255,7 @@ internal static class BlockDownInput
         if (action == "Interact_performed" || action == "ClickHoldInteraction")
         {
             var trigger = __instance.hoveringOverTrigger;
+            if(state.Tactical && state.Carrying && trigger!=null && !state.Crawling) return true;
             if (trigger != null && trigger.isLadder && (state.Crawling || state.Occupied)) return false;
             return !state.Occupied || (trigger != null && !trigger.specialCharacterAnimation);
         }

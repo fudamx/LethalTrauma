@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.35.0")]
+[BepInPlugin(Id, "Lethal Trauma", "0.36.0")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -122,7 +122,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             InstallLatePose();
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.35.0 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.36.0 loaded.");
         }
         catch (Exception ex)
         {
@@ -140,6 +140,7 @@ public sealed partial class Plugin : BaseUnityPlugin
     {
         if (ReferenceEquals(Instance, this)) Instance = null;
         ReleaseStainAtlas();
+        ClearRescueView();
         grid.Close();
         atmosphere.Clear();
         ClearStains();
@@ -425,6 +426,9 @@ public sealed partial class Plugin : BaseUnityPlugin
     partial void RestoreMotion();
     partial void ClearMotion();
 
+    partial void RescueInput(PlayerControllerB p, FieldSession link, bool interact, ref bool handled);
+    partial void DrawRescue(FieldSession link);
+    partial void ClearRescueView();
     private void Update()
     {
         Visor.Hide();
@@ -533,6 +537,9 @@ public sealed partial class Plugin : BaseUnityPlugin
             field.PutDown();
         showHud = !busy && !life.Down;
         showPanel = showHud && KeyDown(keys, statusKey.Value, true);
+        bool rescued=false;
+        RescueInput(p,field,showHud && KeyDown(keys,liftKey.Value),ref rescued);
+        if(rescued) return;
         if(Body.Web>0)
         {
             prompt="Webbed / "+(int)Math.Ceiling(Body.Web)+" s";
@@ -601,7 +608,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         {
             var casualty=World.Aim(p,link,true);
             if(casualty!=null) link.Lift(casualty.actualClientId);
-            else Notify("Aim at a casualty");
+            else link.Deploy();
             return;
         }
         var target=World.Aim(p,link);
@@ -922,6 +929,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             Native.Tick(owner, Body, field);
             DrawMedicine(field);
             atmosphere.After(owner,Body,field);
+            DrawRescue(field);
             UpdateStains(owner,field);
             if(owner!=null && !Body.Terminal && (Body.Life.Down || showHud && !showPanel && !grid.Open))
                 Visor.DrawGlass(owner,Body);

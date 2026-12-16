@@ -1730,6 +1730,7 @@ internal sealed partial class Rig
             bool head = (lost & Report.Head) != 0;
             bool crawl = blend>0 || prone || (lost & Report.LostLegs) != 0;
 
+            if(link.cot==id) continue;
             if (carrier == null && !head && !crawl && !down) continue;
             var bone = p.thisPlayerModel != null ? p.thisPlayerModel.rootBone : null;
             if (bone != null && bone != p.transform && bone.IsChildOf(p.transform) &&
@@ -1888,7 +1889,7 @@ internal sealed partial class Rig
         packs.Clear();
         spiral.Clear();
         corpses.Clear();
-        reach.Clear();wrists.Clear();leftHands.Clear();palms.Clear();
+        locations.Clear();reach.Clear();wrists.Clear();leftHands.Clear();palms.Clear();
         strides.Clear(); motion.Clear();fixedLimbs.Clear();
         foreach(var fall in falls.Values) fall.Dispose();
         falls.Clear();

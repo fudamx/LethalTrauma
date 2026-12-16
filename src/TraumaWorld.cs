@@ -72,12 +72,35 @@ internal static class TraumaWorld
     {
         var a = World.Player(carrier);
         var c = rider.thisController;
-        if (a == null || c == null || !c.enabled || !Together(carrier,rider.actualClientId)) return false;
+        if (a == null || c == null || !c.enabled) return false;
+        bool strapped=mode is Rescue.Litter or Rescue.Stretcher;
+        if(!strapped && !Together(carrier,rider.actualClientId)) return false;
         // The owner continues to send the regular movement updates. Move the
         // collider behind the rescuer using collision-aware controller motion.
         var helper=second==Cases.NoId?null:World.Player(second);
         if(mode==Rescue.Stretcher && helper==null) return false;
         var target=Position(a.transform,mode,helper);
+        if(strapped)
+        {
+            if(a.isClimbingLadder) target=a.transform.position-a.transform.forward*.45f;
+            if(a.inVehicleAnimation) target=a.transform.position-a.transform.forward*.84f+Vector3.up*.15f;
+            // A patient beamed independently to the ship must not be pulled back outside.
+            if(rider.isInHangarShipRoom && !a.isInHangarShipRoom &&
+                (a.transform.position-rider.transform.position).sqrMagnitude>16) return false;
+            if(a.isInsideFactory!=rider.isInsideFactory || (a.transform.position-rider.transform.position).sqrMagnitude>16 ||
+                a.isInHangarShipRoom && !rider.isInHangarShipRoom && (target-rider.transform.position).sqrMagnitude>6)
+            {
+                rider.isInsideFactory=a.isInsideFactory;
+                rider.isInElevator=a.isInElevator;
+                rider.isInHangarShipRoom=a.isInHangarShipRoom;
+                rider.TeleportPlayer(a.transform.position);
+                return true;
+            }
+            if(Physics.SphereCast(a.transform.position+Vector3.up*.55f,.23f,
+                (target-a.transform.position).normalized,out var wall,Vector3.Distance(target,a.transform.position),
+                Mask,QueryTriggerInteraction.Ignore))
+                target=Vector3.MoveTowards(a.transform.position,target,Mathf.Max(0,wall.distance-.05f));
+        }
         Vector3 delta = target - rider.transform.position;
         c.Move(Vector3.ClampMagnitude(delta, 8.5f * Time.deltaTime));
         return true;

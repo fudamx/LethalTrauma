@@ -1761,9 +1761,43 @@ CarryKey();
 Check(plugin.Body.Carrying && patient.Carried,"carry unconscious teammate without missing limbs");
 CarryKey();
 Check(!plugin.Body.Carrying && !patient.Carried && patient.Life.Down,"lower unconscious teammate without waking");
+{
+    var case36=new TraumaState();
+    case36.Sever(Limb.LeftArm);
+    case36.Life.SyncWater(.3f);
+    case36.ClinicalStep(1,false);
+    Check(case36.Bleeding==0 && case36.LostArms==1 && case36.Life.SpO2>.3f,"clinical stabilization precedes limb repair");
+    case36.ClinicalStep(19,true);
+    Check(case36.LostArms==0 && case36.Life.Missing==0 && case36.Life.SpO2==1,"clinical completion restores limb and oxygen");
+    case36.OnCot=true;
+    Check(case36.Immobile && case36.Speed==0,"bed locks movement");
+    case36.Reset();
+    Check(!case36.OnCot && !case36.Immobile,"bed clears on reset");
+    Check(Examination.Zone(Site.Chest)==CheckZone.Chest && Examination.Zone(Site.Ear)==CheckZone.Mask &&
+        Examination.Zone(Site.Abdomen)==CheckZone.Touch,"three examination zones");
+    Anatomy sites36=default;
+    sites36[Site.RightHand]=Lesion.Dislocation;
+    Check(Examination.Pain(Site.RightHand,sites36,0) && !Examination.Pain(Site.LeftHand,sites36,0),"pain follows injured side");
+    Check(Examination.Wet(Site.LeftShin,Site.LeftFoot,Report.Blood) &&
+        !Examination.Wet(Site.RightShin,Site.LeftFoot,Report.Blood) &&
+        !Examination.Wet(Site.LeftShin,Site.LeftFoot,0),"glove contact requires a bleeding site");
+    Check(Examination.Strength(0)==0 && Examination.Strength(40<<8)<Examination.Strength(100<<8),"blood loss weakens audible pulse");
+}
 var folded=Give(local,Supply.Stretcher);
 local.ActivateItem_performed();
-Check(plugin.Body.Carrying && patient.Transport==Rescue.Litter && folded.IsSpawned,"carried stretcher deploys for a single rescuer");
+Check(plugin.Body.Carrying && patient.Transport==Rescue.Litter && plugin.Body.Speed==.43f && folded.IsSpawned,"carried stretcher deploys for a single rescuer");
+int tacticalBefore=local.interacts;
+local.hoveringOverTrigger=new InteractTrigger {isLadder=true,specialCharacterAnimation=true};
+local.Interact_performed();
+local.hoveringOverTrigger=null;
+local.isClimbingLadder=true;
+Tick(.25f);
+Check(local.interacts==tacticalBefore+1 && patient.Carried,"tactical litter remains secured on ladder");
+local.isClimbingLadder=false;
+local.inVehicleAnimation=true;
+Tick(.25f);
+Check(patient.Carried,"boarding vehicle retains tactical patient");
+local.inVehicleAnimation=false;
 Hold(local,null);
 Tick(.3f);
 Check(!plugin.Body.Carrying && !patient.Carried && folded.IsSpawned,"losing the stretcher releases the patient");
@@ -1834,6 +1868,19 @@ Check(!plugin.Body.Carrying && !patient.Carried && patient.Speed==.18f,"passenge
     Check(helperBody.Speed==.78f && plugin.Body.Speed==.78f && !helperBody.CanRun,"shared walking pace");
     helperLink.PutDown();
     Check(!helperBody.Occupied && !patient.Carried && !plugin.Body.Carrying,"helper releases group");
+    var twin=Give(local,Supply.Stretcher);
+    local.ActivateItem_performed();
+    helperLink.Lift(15);
+    Check(helperBody.Speed==.93f && plugin.Body.Speed==.93f && patient.Transport==Rescue.Stretcher,
+        "deployed tactical handles allow near walking pace");
+    World.players.Remove(20);
+    Tick(.3f);
+    Check(!helperBody.Carrying && patient.Carried && patient.Transport==Rescue.Litter && plugin.Body.Speed==.43f,
+        "tactical litter remains strapped when helper disconnects");
+    CarryKey();
+    Hold(local,null);
+    World.players[20]=helperPlayer;
+    helperLink.Publish(helperBody.State());
     CarryKey();helperLink.Lift(15);
     World.players.Remove(20);
     Tick(.3f);

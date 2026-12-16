@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace LethalTrauma;
 
-internal enum Op { Status, Begin, Complete, Drop, Pickup, Inventory, Treated, Spawn, Taken, Rejected, Convert, Move, Part, Lift, Release, CarryState, Motion, Inhale, Trace, MaskedCut, Stain, CancelAid, Take, Connect, Circuit, FreeWeb }
+internal enum Op { Status, Begin, Complete, Drop, Pickup, Inventory, Treated, Spawn, Taken, Rejected, Convert, Move, Part, Lift, Release, CarryState, Motion, Inhale, Trace, MaskedCut, Stain, CancelAid, Take, Connect, Circuit, FreeWeb, RescueAction }
 internal struct Packet
 {
     public byte Stress;
@@ -100,7 +100,7 @@ internal sealed partial class FieldSession
         Native.Clear();
         ClearTransfers();
         World.ClearDrops();
-        drops.Clear(); supplies.Clear(); tanks.Clear(); body.Life.Sealed=false;
+        ClearRescue(); drops.Clear(); supplies.Clear(); tanks.Clear(); body.Life.Sealed=false;
         stains.Clear();lastStain=0;stainDue=0;
         appearance.Clear(); reports.Clear(); readings.Clear(); detail.Clear();
         members.Clear();
@@ -128,6 +128,7 @@ internal sealed partial class FieldSession
         if (wire.Server)
         {
             Sweep();
+            StationTick();
             foreach(var pair in members)
                 if(pair.Value.dirty) FlushStain(pair.Key,pair.Value);
         }
@@ -145,7 +146,7 @@ internal sealed partial class FieldSession
         lastHeld = held;
         lastStress=stress;
         last = report;
-        heartbeat = Time.time + 1f;
+        heartbeat = Time.time + (observedUntil>Time.time?.2f:1f);
         Request(new Packet { Op = Op.Status, Stress=stress, Peer=pose, Point=impulse, Detail=anatomy, Data = (int)report, Arg=body.Monitor, CaseId = held,
             Stock = CasesByItem.Get(selected)?.Pack() ?? -1 });
     }
@@ -247,6 +248,7 @@ internal sealed partial class FieldSession
     private void Host(ulong sender, Packet p)
     {
         p.Actor = sender;
+        if(p.Op==Op.RescueAction){ HandleRescue(sender,p); return; }
         var player = World.Player(sender);
         if(p.Op==Op.FreeWeb)
         {
@@ -270,7 +272,7 @@ internal sealed partial class FieldSession
         if(p.Op==Op.Inhale)
         {
             if(BreathEvent.Valid(p.Data) && player!=null && members.TryGetValue(sender,out var m) &&
-                (m.State&(Report.Active|Report.Down|Report.Head))==Report.Active)
+                (m.State&(Report.Active|Report.Head))==Report.Active)
             {
                 if(Time.time>=m.breathWindow) { m.breathWindow=Time.time+1; m.breaths=0; }
                 if(++m.breaths>12) return;
@@ -302,6 +304,7 @@ internal sealed partial class FieldSession
                 if(sender!=Id)
                 {
                     ReplayTraces(sender);
+                    ReplayBay(sender);
                     foreach(var pair in stains)
                         Reply(sender,new Packet{Op=Op.Stain,Actor=pair.Key,Peer=pair.Value});
                 }
@@ -334,6 +337,7 @@ internal sealed partial class FieldSession
         if (!members.TryGetValue(sender, out var actor)) return;
         if (p.Op == Op.CancelAid) { actor.Begin=default; return; }
         if (p.Op == Op.Release) { Release(sender); return; }
+        if(cot!=Cases.NoId && (sender==cot || (p.Op==Op.Lift && p.Peer==cot))){ Reject(sender);return; }
         if (p.Op == Op.Lift) { TryLift(sender, p); return; }
         if (BusyWithCarry(sender) || (actor.State & (Report.Active | Report.Down | Report.Head)) != Report.Active || !World.Alive(sender))
         {
@@ -491,6 +495,7 @@ internal sealed partial class FieldSession
 
     private void Client(Packet p)
     {
+        if(p.Op==Op.RescueAction){ ReceiveRescue(p); return; }
         if(p.Op==Op.Circuit) { ReadPressure(p); return; }
         if(p.Op==Op.Stain)
         {
@@ -506,6 +511,7 @@ internal sealed partial class FieldSession
             if(source!=null)
             {
                 if(Acoustics.Audible(p.Data,SupplyPressure(p.Actor)>0)) Effects.Whisper(source,p.Data);
+                HearExam(p);
                 if(p.Actor!=Id) Plugin.Instance?.NearbyBreath(source,p.Data);
             }
             return;
