@@ -13,8 +13,9 @@ internal sealed class CotModel
     readonly List<List<int>> faces=new();
     readonly Dictionary<int,int> finishes=new();
     readonly Shader shader=Shader.Find("HDRP/Lit");
-    const int Steel=0x2B3137, Chrome=0xA6B4B8, Nylon=0x1E2226, Vinyl=0x2A6F7B,
-        Pad=0x357E8B, Trim=0x72A6A7, Orange=0xEE823F, Green=0x39FF97, Red=0xFF3722, Fluid=0xB12735;
+    const int Steel=0x343E49, Chrome=0xB4C0CA, Nylon=0x15191D, Vinyl=0x1C4E78,
+        Paint=0x9BA2A8, White=0xDCE2E4, Wear=0x596068, Insert=0x1E4D7B, Navy=0x1A2B52,
+        Seam=0x629BBA, Amber=0xFFA222, Green=0x39FF97, Cyan=0x22D9FF, Fluid=0xB12735;
 
     int Finish(int rgb)
     {
@@ -22,9 +23,9 @@ internal sealed class CotModel
         Color color=new Color32((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb,255);
         var mat=new Material(shader){name="LT cot "+rgb.ToString("X6")};
         mat.SetColor("_BaseColor",color);
-        mat.SetFloat("_Metallic",rgb==Chrome?.87f:rgb==Steel?.62f:.04f);
-        mat.SetFloat("_Smoothness",rgb==Chrome?.67f:rgb==Nylon?.14f:.36f);
-        if(rgb==Green || rgb==Red)
+        mat.SetFloat("_Metallic",rgb==Chrome?.87f:rgb==Steel?.62f:rgb==Paint?.27f:.04f);
+        mat.SetFloat("_Smoothness",rgb==Chrome?.67f:rgb==Nylon?.14f:rgb==Vinyl?.25f:rgb==Paint?.22f:.36f);
+        if(rgb==Green || rgb==Amber || rgb==Cyan)
         {
             mat.SetColor("_EmissiveColor",color.linear*6);
             mat.SetColor("_EmissiveColorLDR",color);
@@ -104,119 +105,242 @@ internal sealed class CotModel
         return mesh;
     }
 
-    void Assemble()
+    // The treads, hinges and raised panels share the same ring builder.
+    void Rounded(Vector3 centre,Vector3 size,float radius,int color,Quaternion rotation)
     {
-        // Floor-relative measurements. Translate once for the build-mode pivot.
-        Box(0,.465f,0,2.04f,.075f,.81f,Steel,.026f);
-        foreach(int s in new[]{-1,1})
+        int start=vertices.Count;
+        for(int layer=0;layer<4;layer++)
         {
-            float z=s*.414f;
-            Tube(new(-1,.47f,z),new(1,.47f,z),.029f,Chrome);
-            Tube(new(-.86f,.165f,s*.34f),new(.86f,.165f,s*.34f),.021f,Steel);
-            Tube(new(s*.856f,.16f,-.35f),new(s*.856f,.16f,.35f),.021f,Steel);
-            for(int i=-1;i<=1;i+=2)
+            float inset=layer==0 || layer==3?Mathf.Min(.009f,size.z*.22f):0;
+            float depth=(layer<2?1:-1)*(size.z*.5f-(inset>0?0:Mathf.Min(.009f,size.z*.22f)));
+            for(int corner=0;corner<4;corner++)
+            for(int i=0;i<5;i++)
             {
-                float x=.88f*i;
-                Tube(new(x,.04f,s*.355f),new(i*.75f,.47f,s*.31f),.036f,Steel);
-                Tube(new(x,0,s*.355f),new(x,.055f,s*.355f),.058f,Nylon);
-                Tube(new(x,.055f,s*.355f),new(x-.016f*i,.11f,s*.349f),.039f,Chrome);
-                Tube(new(i*.73f,.47f,z),new(i*.63f,.28f,z),.018f,Chrome);
-                Tube(new(i*.73f,.47f,z-.03f*s),new(i*.73f,.47f,z+.03f*s),.041f,Steel);
-                Box(i*.73f,.47f,z+.035f*s,.044f,.017f,.008f,Orange);
+                float a=(corner+i*.25f)*Mathf.PI*.5f;
+                float x=(corner==0 || corner==3?1:-1)*(size.x*.5f-radius);
+                float y=(corner<2?1:-1)*(size.y*.5f-radius);
+                vertices.Add(centre+rotation*new Vector3(x+(radius-inset)*Mathf.Cos(a),y+(radius-inset)*Mathf.Sin(a),depth));
             }
-            Tube(new(-.63f,.28f,z),new(.63f,.28f,z),.022f,Chrome);
-            Tube(new(-.3f,.28f,z),new(.3f,.28f,z),.027f,Nylon);
-            for(int i=0;i<3;i++)
-            {
-                float x=(i-1)*.67f;
-                if(s==1) Box(x,.57f,0,.657f,.14f,.78f,i==1?Pad:Vinyl,.048f);
-                Tube(new(x-.29f,.59f,s*.391f),new(x+.29f,.59f,s*.391f),.004f,Trim);
-                for(int n=0;n<13;n++)
-                    Box(x-.27f+n*.045f,.566f,s*.391f,.021f,.003f,.002f,Trim);
-            }
-            float belt=s*.47f;
-            Box(belt,.646f,0,.092f,.014f,.79f,Nylon);
-            Box(belt,.657f,-.16f,.121f,.022f,.088f,Chrome);
-            Box(belt,.67f,-.16f,.08f,.009f,.056f,Steel);
-            Box(belt,.676f,-.16f,.028f,.005f,.048f,Orange);
-            foreach(int side in new[]{-1,1})
-                Box(belt,.57f,side*.397f,.093f,.158f,.012f,Nylon);
         }
-        Box(-.805f,.705f,0,.36f,.134f,.61f,Pad,.052f,-11);
-        Box(-.805f,.744f,0,.337f,.072f,.56f,Trim,.026f,-11);
-        // IV hanger, fluid pouch and return line.
-        Tube(new(-.969f,.42f,.39f),new(-.969f,1.79f,.39f),.017f,Chrome);
-        Tube(new(-.969f,.46f,.39f),new(-.969f,1.13f,.39f),.027f,Steel);
-        Tube(new(-.969f,1.78f,.39f),new(-.69f,1.78f,.39f),.014f,Chrome);
-        Tube(new(-.74f,1.78f,.39f),new(-.74f,1.69f,.39f),.008f,Chrome);
-        Box(-.74f,1.555f,.39f,.17f,.285f,.057f,Fluid,.027f);
-        Box(-.74f,1.69f,.39f,.155f,.03f,.06f,Trim);
-        Box(-.74f,1.57f,.357f,.113f,.076f,.005f,0xC2CECD);
-        Box(-.74f,1.57f,.352f,.068f,.012f,.004f,Fluid);
-        Tube(new(-.74f,1.43f,.39f),new(-.74f,1.34f,.39f),.015f,Trim);
-        Vector3 last=new(-.74f,1.34f,.39f);
+        Skin(start,20,4,color);
+    }
+
+    void Cable(Vector3 a,Vector3 b,Vector3 c,Vector3 d,float width,int color)
+    {
+        Vector3 prev=a;
         for(int i=1;i<=16;i++)
         {
-            float t=i/16f;
-            Vector3 next=new(-.74f+.43f*t*t,1.34f-.83f*t-.17f*Mathf.Sin(t*Mathf.PI),.39f+.045f*t);
-            Tube(last,next,.005f,Trim);last=next;
+            float t=i/16f,u=1-t;
+            var point=u*u*u*a+3*u*u*t*b+3*u*t*t*c+t*t*t*d;
+            Tube(prev,point,width,color);
+            prev=point;
         }
-        Tube(new(-.982f,.45f,-.385f),new(-.982f,1.27f,-.385f),.026f,Steel);
-        Box(-.83f,1.21f,-.38f,.4f,.31f,.14f,Steel,.029f);
-        Box(-.83f,1.225f,-.454f,.355f,.218f,.014f,0x081717);
-        for(int i=0;i<6;i++) Box(-.963f+i*.052f,1.161f,-.464f,.04f,.035f,.008f,0x244137);
-        for(int i=0;i<3;i++) Box(-.955f+i*.042f,1.085f,-.451f,.024f,.014f,.012f,i==0?Orange:Chrome);
-        Box(-.977f,.33f,0,.17f,.24f,.52f,Steel,.018f);
-        Box(-1.066f,.33f,0,.009f,.14f,.04f,Orange);
-        Box(-1.066f,.33f,0,.009f,.04f,.14f,Orange);
-        for(int i=0;i<vertices.Count;i++) vertices[i]-=Vector3.up*.91f;
+    }
+
+    void Caster(float x,float z,float yaw)
+    {
+        Vector3 Axis(float u,float y,float w)=>new Vector3(x,y,z)+Quaternion.Euler(0,yaw,0)*new Vector3(u,0,w);
+        Box(x,.336f,z,.061f,.238f,.061f,Paint);
+        Box(x,.42f,z,.076f,.045f,.076f,Steel);
+        Tube(Axis(0,.177f,0),Axis(0,.236f,0),.029f,Chrome);
+        Tube(Axis(0,.169f,0),Axis(0,.19f,0),.052f,Steel);
+        Tube(Axis(.036f,.081f,-.031f),Axis(.036f,.081f,.031f),.081f,Nylon);
+        Tube(Axis(.036f,.081f,-.033f),Axis(.036f,.081f,.033f),.055f,Paint);
+        foreach(int sign in new[]{-1,1})
+        {
+            Tube(Axis(0,.17f,sign*.041f),Axis(.036f,.081f,sign*.041f),.016f,Steel);
+            Tube(Axis(.036f,.081f,sign*.035f),Axis(.036f,.081f,sign*.061f),.015f,Chrome);
+        }
+        Tube(Axis(-.036f,.154f,-.035f),Axis(-.036f,.154f,.035f),.015f,Amber);
+    }
+
+    void Chassis()
+    {
+        foreach(int side in new[]{-1,1})
+        {
+            float z=.456f*side;
+            Box(0,.451f,z,2.543f,.078f,.061f,Paint,.009f);
+            Box(0,.515f,z,2.26f,.04f,.052f,Steel);
+            Box(0,.242f,side*.354f,1.97f,.039f,.034f,Paint);
+            for(int i=0;i<9;i++)
+                Box(i*.221f-.887f,.463f,side*.487f,.021f+(i%3)*.008f,.004f,.002f,Wear);
+            float x=side*1.024f;
+            Box(x,.446f,0,.079f,.08f,.949f,Paint);
+            Box(side*.975f,.24f,0,.035f,.04f,.717f,Paint);
+            Caster(x,-.453f,side*27);
+            Caster(x,.453f,side*67);
+            // Drop-down side guard and two latching pivot arms.
+            float outer=side*.555f;
+            for(int k=0;k<2;k++)
+            {
+                float h=.69f+k*.172f;
+                Tube(new(-.48f,h,outer),new(.795f,h,outer),.017f,Chrome);
+                if(k==1) Tube(new(.01f,h,outer),new(.48f,h,outer),.022f,Insert);
+            }
+            foreach(float pivot in new[]{-.48f,.795f})
+            {
+                Tube(new(pivot,.69f,outer),new(pivot,.862f,outer),.017f,Chrome);
+                Tube(new(pivot+.095f,.46f,outer),new(pivot,.69f,outer),.022f,Paint);
+                Tube(new(pivot+.095f,.46f,z),new(pivot+.095f,.46f,side*.585f),.04f,Steel);
+                Tube(new(pivot+.095f,.46f,side*.586f),new(pivot+.095f,.46f,side*.592f),.02f,Insert);
+            }
+            for(int i=0;i<4;i++) Tube(new(-.28f+i*.29f,.69f,outer),new(-.28f+i*.29f,.86f,outer),.012f,Chrome);
+            // Hinged crank with a folding rubber grip.
+            float crank=side*.231f;
+            Tube(new(1.13f,.423f,crank),new(1.345f,.423f,crank),.033f,Chrome);
+            Tube(new(1.345f,.423f,crank),new(1.345f,.308f,crank+side*.052f),.014f,Steel);
+            Tube(new(1.345f,.308f,crank+side*.052f),new(1.345f,.308f,crank+side*.155f),.019f,Nylon);
+        }
+        for(int i=-12;i<=12;i++) Tube(new(i*.078f,.259f,-.35f),new(i*.078f,.259f,.35f),.005f,Chrome);
+        for(int i=-4;i<=4;i++) Tube(new(-.97f,.25f,i*.079f),new(.97f,.25f,i*.079f),.005f,Steel);
+        foreach(int end in new[]{-1,1})
+        {
+            float x=end*1.262f,top=end<0?1.34f:.913f;
+            foreach(int side in new[]{-1,1})
+            {
+                Box(x,.486f,side*.432f,.072f,.154f,.073f,Steel);
+                Tube(new(x,.521f,side*.432f),new(x,top-.128f,side*.432f),.024f,Chrome);
+                Tube(new(x,.509f,side*.465f),new(x,.509f,side*.486f),.014f,Amber);
+            }
+            var facing=Quaternion.Euler(0,90,0);
+            float bottom=end<0?.84f:.518f;
+            Rounded(new(x,(top+bottom)/2,0),new(1.064f,top-bottom,.066f),.086f,White,facing);
+            for(int sign=-1;sign<=1;sign+=2)
+            {
+                Rounded(new(x+sign*.036f,(top+bottom)*.5f,0),new(.787f,.202f,.015f),.052f,Insert,facing);
+                Box(x+sign*.045f,(top+bottom)*.5f,0,.005f,.124f,.032f,White);
+                Box(x+sign*.045f,(top+bottom)*.5f,0,.005f,.032f,.124f,White);
+                foreach(int pin in new[]{-1,1})
+                    Tube(new(x,(top+bottom)*.5f,pin*.465f),new(x+sign*.036f,(top+bottom)*.5f,pin*.465f),.012f,Steel);
+            }
+        }
+    }
+
+    void Mattress(float left,float right)
+    {
+        // Vertical end faces stay apart even on the inside of a bend.
+        float lo=left+.006f,hi=right-.006f;
+        int first=vertices.Count;
+        for(int j=0;j<4;j++)
+        {
+            float inset=j==0 || j==3?.017f:0;
+            float y=j==0?-.148f:j==1?-.126f:j==2?-.023f:0;
+            float a=lo+inset,b=hi-inset,c=.497f-inset;
+            void Point(float x,float z)=>vertices.Add(new Vector3(x,BedProfile.Height(x)+y,z));
+            Point(b,-c+.036f);Point(b,c-.036f);Point(b-.036f,c);Point(a+.036f,c);
+            Point(a,c-.036f);Point(a,-c+.036f);Point(a+.036f,-c);Point(b-.036f,-c);
+        }
+        Skin(first,8,4,Vinyl);
+        float angle=Mathf.Atan2(BedProfile.Height(hi)-BedProfile.Height(lo),hi-lo);
+        float mid=(lo+hi)*.5f;
+        Box(mid,BedProfile.Height(mid)-.167f,0,(hi-lo-.024f)/Mathf.Cos(angle),.031f,.942f,Paint,.006f,angle*Mathf.Rad2Deg);
+        foreach(int s in new[]{-1,1})
+        {
+            float z=s*.498f;
+            Tube(new(lo+.037f,BedProfile.Height(lo+.037f)-.051f,z),new(hi-.037f,BedProfile.Height(hi-.037f)-.051f,z),.004f,Seam);
+        }
+    }
+
+    void HeadUnit()
+    {
+        // Curved Balkan frame and nylon suspension.
+        Tube(new(-1.257f,.496f,.475f),new(-1.207f,1.928f,.475f),.024f,Paint);
+        Tube(new(-1.207f,1.33f,.475f),new(-1.207f,1.429f,.475f),.032f,Steel);
+        Cable(new(-1.207f,1.928f,.475f),new(-1.207f,2.18f,.475f),new(-1.047f,2.161f,.372f),new(-.947f,2.161f,.304f),.023f,Paint);
+        Tube(new(-.947f,2.161f,.304f),new(-.294f,2.161f,-.056f),.023f,Paint);
+        Tube(new(-.454f,2.161f,.032f),new(-.342f,2.161f,-.03f),.032f,Steel);
+        Box(-.398f,1.982f,0,.019f,.355f,.052f,Nylon);
+        Box(-.398f,1.928f,0,.026f,.036f,.062f,Chrome);
+        foreach(int s in new[]{-1,1})
+            Tube(new(-.398f,1.823f,0),new(-.398f,1.643f,s*.141f),.012f,Steel);
+        Tube(new(-.398f,1.643f,-.148f),new(-.398f,1.643f,.148f),.019f,Nylon);
+
+        // Infusion line terminates at the top socket on the monitor.
+        Tube(new(-1.252f,.445f,-.417f),new(-1.252f,2.05f,-.417f),.014f,Chrome);
+        Tube(new(-1.252f,.456f,-.417f),new(-1.252f,1.378f,-.417f),.024f,Steel);
+        Tube(new(-1.252f,2.04f,-.417f),new(-.914f,2.04f,-.417f),.012f,Chrome);
+        Tube(new(-1.03f,2.04f,-.417f),new(-1.03f,1.955f,-.417f),.008f,Steel);
+        Rounded(new(-1.03f,1.807f,-.417f),new(.176f,.297f,.05f),.023f,Fluid,Quaternion.identity);
+        Box(-1.03f,1.943f,-.417f,.172f,.03f,.056f,White);
+        Box(-1.03f,1.821f,-.446f,.123f,.083f,.005f,White);
+        Box(-1.03f,1.821f,-.45f,.064f,.013f,.004f,Fluid);
+        Tube(new(-1.03f,1.67f,-.417f),new(-1.03f,1.589f,-.417f),.014f,Seam);
+        Cable(new(-1.03f,1.589f,-.417f),new(-1.03f,1.51f,-.417f),new(-.905f,1.58f,-.56f),new(-.905f,1.463f,-.56f),.006f,Seam);
+        Tube(new(-.905f,1.418f,-.56f),new(-.905f,1.47f,-.56f),.016f,Chrome);
+    }
+
+    void Monitor()
+    {
+        Box(-1.065f,.782f,-.534f,.044f,.672f,.044f,Steel);
+        Box(-.918f,1.166f,-.534f,.35f,.036f,.058f,Chrome);
+        Rounded(new(-.844f,1.242f,-.552f),new(.562f,.393f,.146f),.044f,White,Quaternion.identity);
+        Rounded(new(-.844f,1.242f,-.627f),new(.535f,.36f,.019f),.028f,Navy,Quaternion.identity);
+        Rounded(new(-.893f,1.244f,-.639f),new(.412f,.271f,.012f),.017f,Nylon,Quaternion.identity);
+        foreach(int s in new[]{-1,1})
+            Tube(new(-.578f,1.242f+s*.114f,-.54f),new(-.49f,1.242f+s*.114f,-.54f),.015f,White);
+        Tube(new(-.49f,1.128f,-.54f),new(-.49f,1.356f,-.54f),.018f,White);
+        Tube(new(-.637f,1.161f,-.636f),new(-.637f,1.161f,-.678f),.034f,White);
+        Box(-.637f,1.176f,-.679f,.005f,.022f,.003f,Navy);
+        for(int i=0;i<3;i++)
+        {
+            float y=1.36f-i*.053f;
+            Tube(new(-.637f,y,-.634f),new(-.637f,y,-.652f),.017f,i==0?Amber:i==1?Green:Cyan);
+        }
+        for(int i=0;i<6;i++) Box(-.838f+i*.023f,1.435f,-.55f,.009f,.009f,.062f,Navy);
+        Tube(new(-1.111f,1.178f,-.55f),new(-1.156f,1.178f,-.55f),.015f,Cyan);
+        Cable(new(-1.156f,1.178f,-.55f),new(-1.321f,1.16f,-.608f),new(-1.204f,.457f,-.619f),new(-.894f,.452f,-.614f),.008f,Navy);
+        Cable(new(-.894f,.452f,-.614f),new(-.29f,.452f,-.621f),new(-.28f,.876f,-.502f),new(-.166f,.806f,-.384f),.008f,Navy);
+        Box(-.166f,.806f,-.384f,.052f,.025f,.032f,Seam);
     }
 
     internal static void Build(MedicalCot cot)
     {
-        var m=new CotModel();
-        m.Assemble();
-        // Layer 26 is raycast-only and excluded from gameplayCamera.
-        var model=Child("Frame, mattress and monitor");
-        var filter=model.AddComponent<MeshFilter>();
-        filter.sharedMesh=m.Mesh("Cot frame and upholstery");
-        model.AddComponent<MeshRenderer>().sharedMaterials=m.materials.ToArray();
-        cot.place.mainMesh=filter;
         GameObject Child(string name)
         {
             var obj=new GameObject(name);
             obj.transform.SetParent(cot.transform,false);
             return obj;
         }
-        var hull=Child("Mattress and base").AddComponent<BoxCollider>();
-        hull.center=new Vector3(0,-.59f,0);
-        hull.size=new Vector3(2.07f,.63f,.87f);
-        var stand=Child("IV stand").AddComponent<BoxCollider>();
-        stand.center=new Vector3(-.968f,.29f,.39f);
-        stand.size=new Vector3(.064f,1.17f,.064f);
-        GameObject Light(string name,CotModel shape,int rgb)
+        var m=new CotModel();
+        m.Chassis();
+        m.Mattress(-1.207f,BedProfile.Hip);
+        m.Mattress(BedProfile.Hip,BedProfile.Seat);
+        m.Mattress(BedProfile.Seat,BedProfile.Knee);
+        m.Mattress(BedProfile.Knee,1.204f);
+        m.HeadUnit();
+        m.Monitor();
+        for(int i=0;i<m.vertices.Count;i++) m.vertices[i]-=Vector3.up*BedProfile.Pivot;
+        var model=Child("Hospital bed");
+        var filter=model.AddComponent<MeshFilter>();
+        filter.sharedMesh=m.Mesh("Articulated bed, trapeze and infusion pump");
+        model.AddComponent<MeshRenderer>().sharedMaterials=m.materials.ToArray();
+        cot.place.mainMesh=filter;
+
+        void Hull(string name,Vector3 centre,Vector3 size,float tilt=0)
         {
             var obj=Child(name);
-            obj.AddComponent<MeshFilter>().sharedMesh=shape.Mesh(name);
-            obj.AddComponent<MeshRenderer>().sharedMaterial=m.materials[m.Finish(rgb)];
-            foreach(var mat in shape.materials) Object.Destroy(mat);
-            return obj;
+            obj.transform.localPosition=centre-Vector3.up*BedProfile.Pivot;
+            obj.transform.localRotation=Quaternion.Euler(0,0,tilt);
+            obj.AddComponent<BoxCollider>().size=size;
         }
-        cot.bars=new GameObject[6];
-        for(int i=0;i<6;i++)
-        {
-            var bar=new CotModel();
-            bar.Box(-.963f+i*.052f,.251f,-.471f,.04f,.035f,.006f,Green);
-            cot.bars[i]=Light("Charge "+(i+1),bar,Green);
-        }
-        var trace=new CotModel();
-        float[] wave={0,0,.012f,0,-.016f,.062f,-.026f,0,0,.019f,0,0};
-        for(int i=1;i<wave.Length;i++)
-            trace.Tube(new(-.98f+(i-1)*.027f,.35f+wave[i-1],-.469f),new(-.98f+i*.027f,.35f+wave[i],-.469f),.004f,Green);
-        cot.ready=Light("Online",trace,Green);
-        var red=new CotModel();
-        red.Box(-.83f,.35f,-.469f,.29f,.008f,.005f,Red);
-        cot.empty=Light("Empty",red,Red);
-        cot.empty.SetActive(false);
+        Hull("Base",new(0,.345f,0),new(2.52f,.68f,1.055f));
+        Hull("Backrest",new(-.666f,.913f,0),new(1.18f,.14f,1),-BedProfile.BackAngle);
+        Hull("Headboard",new(-1.262f,1.09f,0),new(.066f,.5f,1.064f));
+        Hull("Monitor",new(-.845f,1.24f,-.557f),new(.563f,.39f,.17f));
+        Hull("IV post",new(-1.25f,1.25f,-.416f),new(.052f,1.61f,.052f));
+        Hull("Trapeze post",new(-1.207f,1.22f,.475f),new(.052f,1.53f,.052f));
+        Hull("Footboard",new(1.262f,.715f,0),new(.066f,.39f,1.064f));
+
+        var display=Child("SpO2 - BPM");
+        display.transform.localPosition=new Vector3(-.893f,1.244f-BedProfile.Pivot,-.646f);
+        var screen=new Mesh{name="Bedside monitor glass",
+            vertices=new[]{new Vector3(-.194f,-.116f,0),new Vector3(-.194f,.116f,0),
+                new Vector3(.194f,.116f,0),new Vector3(.194f,-.116f,0)},
+            uv=new[]{Vector2.zero,Vector2.up,Vector2.one,Vector2.right},
+            triangles=new[]{0,1,2,0,2,3}};
+        screen.RecalculateNormals();
+        display.AddComponent<MeshFilter>().sharedMesh=screen;
+        cot.glass=display.AddComponent<MeshRenderer>();
+        cot.glass.shadowCastingMode=ShadowCastingMode.Off;
     }
 }

@@ -260,7 +260,7 @@ public sealed partial class Plugin
     partial void DrawRescue(FieldSession link)
     {
         if(owner==null || StartOfRound.Instance?.elevatorTransform==null) return;
-        MedicalCot.Display(link.stock,link.cot!=Cases.NoId);
+        MedicalCot.Display(link,Body);
         foreach(var board in link.boards)
             TraumaWorld.DrawStretcher(FieldSession.BoardKey(board.Key),board.Value.Point,Quaternion.Euler(0,board.Value.Stock,0),2.1f);
         if(MedicalCot.Available && link.cot!=Cases.NoId && World.Player(link.cot) is PlayerControllerB resting) rig.RestPatient(resting);
@@ -387,13 +387,98 @@ internal sealed partial class FieldSession
 
 internal sealed partial class Rig
 {
+    // Only the measured tank islands of the vanilla suit are detached.
+    // Keep the original mesh intact for the rest of the animation pipeline.
+    readonly Dictionary<Mesh,Mesh> cotSuits=new();
+    SkinnedMeshRenderer? patientSkin;
+    Mesh? originalSkin;
+
+    void RestoreCotSuit()
+    {
+        if(patientSkin!=null && originalSkin!=null &&
+            cotSuits.TryGetValue(originalSkin,out var replacement) && patientSkin.sharedMesh==replacement)
+            patientSkin.sharedMesh=originalSkin;
+        patientSkin=null;
+        originalSkin=null;
+    }
+
+    void RemovePack(SkinnedMeshRenderer skin)
+    {
+        var source=skin.sharedMesh;
+        if(source==null || PackVertices(source) is not bool[] pack || !source.isReadable) return;
+        if(!cotSuits.TryGetValue(source,out var suit))
+        {
+            suit=Object.Instantiate(source);
+            var keep=new List<int>();
+            for(int i=0;i<source.subMeshCount;i++)
+            {
+                keep.Clear();
+                var tris=source.GetTriangles(i);
+                for(int n=0;n<tris.Length;n+=3)
+                {
+                    if(pack[tris[n]] || pack[tris[n+1]] || pack[tris[n+2]]) continue;
+                    keep.Add(tris[n]);keep.Add(tris[n+1]);keep.Add(tris[n+2]);
+                }
+                suit.SetTriangles(keep,i,false);
+            }
+            cotSuits.Add(source,suit);
+        }
+        patientSkin=skin;
+        originalSkin=source;
+        skin.sharedMesh=suit;
+    }
+
     internal void RestPatient(PlayerControllerB player)
     {
         var root=player.thisPlayerModel?.rootBone;
-        if(root==null) return;
+        if(root==null || root==player.transform) return;
+        var neck=root.Find("spine.001/spine.002/spine.003/spine.004");
+        var left=root.Find("thigh.L");
+        var right=root.Find("thigh.R");
+        if(neck==null || left==null || right==null) return;
+
+        // Work from the animated spine and pelvis, so aiming, turning or an
+        // interrupted crouch cannot roll the patient onto their stomach.
+        var frame=MedicalCot.Frame;
+        var spine=neck.position-root.position;
+        var facing=Vector3.Cross(right.position-left.position,spine);
+        if(spine.sqrMagnitude<.01f || facing.sqrMagnitude<.001f) return;
+        var basis=Quaternion.LookRotation(facing,spine);
+        var tilt=Quaternion.AngleAxis(-BedProfile.BackAngle,frame.forward);
+        var recline=Quaternion.LookRotation(tilt*frame.up,tilt*(-frame.right));
+        RemovePack(player.thisPlayerModel!);
         Save(root);
-        root.SetPositionAndRotation(FieldSession.Bed+Vector3.up*.21f,
-            MedicalCot.Frame.rotation*Quaternion.Euler(0,90,0)*Quaternion.Euler(-90,0,180)*Quaternion.Inverse(player.transform.rotation)*root.rotation);
+        root.SetPositionAndRotation(FieldSession.Bed-frame.right*.081f+frame.up*.199f,
+            recline*Quaternion.Inverse(basis)*root.rotation);
+
+        void Align(Transform bone,Transform child,Vector3 direction)
+        {
+            Save(bone);
+            bone.rotation=Quaternion.FromToRotation(child.position-bone.position,direction)*bone.rotation;
+        }
+        void Leg(Transform thigh,string lower,string end)
+        {
+            var knee=thigh.Find(lower);
+            var ankle=knee?.Find(end);
+            if(knee==null || ankle==null) return;
+            Align(thigh,knee,frame.right*(BedProfile.Knee-BedProfile.Seat)+frame.up*BedProfile.Rise);
+            Align(knee,ankle,frame.right*.59f-frame.up*(BedProfile.FootDrop+.068f));
+            var toe=ankle.Find(end=="foot.L"?"toe.L":"toe.R");
+            if(toe!=null) Align(ankle,toe,frame.up+frame.right*.28f);
+        }
+        Leg(left,"shin.L","foot.L");
+        Leg(right,"shin.R","foot.R");
+
+        var animator=player.playerBodyAnimator;
+        if(animator==null) return;
+        if(!reach.TryGetValue(animator,out var chain)) reach[animator]=chain=ArmBones(player,animator);
+        for(int i=0;i<6;i+=3)
+        {
+            if(chain[i]==null || chain[i+1]==null || chain[i+2]==null) continue;
+            var side=frame.forward*(i==0?1:-1);
+            Reach(chain[i]!,chain[i+1]!,chain[i+2]!,FieldSession.Bed+frame.up*.243f+side*.336f,
+                side*.4f-frame.up);
+        }
     }
     internal void Recoil(PlayerControllerB player,float age)
     {

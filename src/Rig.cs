@@ -820,6 +820,7 @@ internal sealed partial class Rig
             if (a.t != null) { a.t.localPosition = a.position; a.t.localRotation = a.rotation; }
         }
         poses.Clear();
+        RestoreCotSuit();
         foreach(var pair in mirrors) pair.Value.Reset(pair.Key);
         if (hiddenSleeves != null) hiddenSleeves.forceRenderingOff = false;
         hiddenSleeves = null;
@@ -1930,6 +1931,8 @@ internal sealed partial class Rig
         originalSuits.Clear();
         foreach(var mesh in packs.Keys) Object.Destroy(mesh);
         packs.Clear();
+        foreach(var mesh in cotSuits.Values) Object.Destroy(mesh);
+        cotSuits.Clear();
         spiral.Clear();
         corpses.Clear();
         locations.Clear();reach.Clear();wrists.Clear();leftHands.Clear();palms.Clear();

@@ -2434,6 +2434,26 @@ if (args.Length != 0) new SvgPanel().Save(args[0]);
     near38.Tick(4,false,false,false,false,30,0,0);
     Check(near38.Acoustic==0,"ringing clears");
     int signal=75|(100<<8)|(99<<22);
+    var screen=new BedsideSignal();
+    screen.Update(Cases.NoId,signal,3,1);
+    Check(!screen.Live && screen.Bpm==0 && screen.Charges==3,"empty bed ignores stale patient");
+    screen.Update(0,signal,2,.1f);
+    Check(screen.Live && screen.Bpm==75 && screen.Oxygen==99 && screen.Beat==0,"host patient live values");
+    screen.Update(0,signal,2,.264f);
+    Check(screen.Trace(0)>.95f && screen.Trace(.12f)<.2f,"bedside trace runs at live pulse");
+    screen.Update(0,150|(87<<8)|(72<<22),2,.2f);
+    Check(screen.Oxygen==72 && screen.Bpm==150 && screen.State==TraceState.Critical &&
+        Math.Abs(screen.Beat-.83)<.001,"live pulse change without phase jump");
+    screen.Update(2,signal,7,1);
+    Check(screen.Beat==0 && screen.Charges==6,"new patient resets trace and caps bars");
+    screen.Update(2,0,-1,.1f);
+    Check(!screen.Live && screen.Charges==0 && screen.Trace(0)==0,"missing packet clears readout");
+    screen.Update(2,90<<22,1,.1f);
+    Check(screen.Live && screen.State==TraceState.Flat && screen.Oxygen==90,"zero pulse distinct from standby");
+    Check(Math.Abs(BedProfile.Height(-1.11f)-BedProfile.Surface-.53171)<.001 &&
+        BedProfile.Height(0)==BedProfile.Surface,"backrest slope and level seat");
+    Check(BedProfile.Height(BedProfile.Knee)>BedProfile.Height(0) &&
+        BedProfile.Height(1.14f)<BedProfile.Height(BedProfile.Knee),"articulated knee and heel profiles");
     Check(Cardiac.Classify(Report.Active,signal,0,false)==TraceState.Normal && Cardiac.Classify(0,0,0,false)==TraceState.NoSignal,"monitor availability");
     Check(Cardiac.Classify(Report.Active,signal,StressStage.Panic,false)==TraceState.Fast &&
         Cardiac.Classify(Report.Active,170|(51<<8)|(89<<22),0,false)==TraceState.Critical,"critical priority");

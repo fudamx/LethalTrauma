@@ -111,7 +111,7 @@ internal static class HeadMotion
             position=camera.transform.localPosition;
             rotation=camera.transform.localRotation;
             baseFov=camera.fieldOfView;
-            camera.transform.position=MedicalCot.Frame.TransformPoint(new Vector3(-.69f,.23f,0));
+            camera.transform.position=MedicalCot.Frame.TransformPoint(new Vector3(-.885f,.76f,0));
             return;
         }
         if(Gain<=0) return;

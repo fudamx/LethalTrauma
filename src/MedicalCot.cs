@@ -18,28 +18,32 @@ internal sealed class MedicalCot : MonoBehaviour
     static MedicalCot? current;
     static int index=-1;
     public PlaceableShipObject place=null!;
-    public GameObject[] bars=null!;
-    public GameObject ready=null!, empty=null!;
-    int shown=-1;
+    public MeshRenderer glass=null!;
+    BedsideScreen? display;
 
     void OnEnable() => current=this;
-    void OnDisable() { if(current==this) current=null; }
+    void OnDisable()
+    {
+        if(current==this) current=null;
+        display?.Close();
+        display=null;
+    }
 
     internal static bool Available => current!=null && !current.place.parentObject.disableObject &&
         !StartOfRound.Instance.unlockablesList.unlockables[current.place.unlockableID].inStorage;
     internal static Transform Frame => current!.transform;
-    internal static Vector3 Bed => Frame.TransformPoint(new Vector3(0,-.27f,0));
-    internal static Vector3 Station => Frame.TransformPoint(new Vector3(-.84f,.34f,0));
-    internal static void Display(int stock,bool occupied)
+    internal static Vector3 Bed => Frame.TransformPoint(new Vector3(0,BedProfile.Surface-BedProfile.Pivot,0));
+    // Aim just in front of the pump, not inside its physical collider.
+    internal static Vector3 Station => Frame.TransformPoint(new Vector3(-.84f,.34f,-.675f));
+    internal static void Display(FieldSession link,TraumaState local)
     {
         if(!Available) return;
         var cot=current!;
-        cot.place.inUse=occupied;
-        if(cot.shown==stock) return;
-        cot.shown=stock;
-        for(int i=0;i<cot.bars.Length;i++) cot.bars[i].SetActive(i<stock);
-        cot.ready.SetActive(stock>0);
-        cot.empty.SetActive(stock==0);
+        var id=link.cot;
+        cot.place.inUse=id!=Cases.NoId;
+        int reading=id==Cases.NoId?0:id==link.Id?local.Monitor:link.Reading(id);
+        cot.display??=new BedsideScreen(cot.glass);
+        cot.display.Update(id,reading,link.stock);
     }
 
     [HarmonyPatch(typeof(GameNetworkManager),"Start")]
@@ -64,7 +68,8 @@ internal sealed class MedicalCot : MonoBehaviour
             prefab.tag="PlaceableObject";
             prefab.layer=26;
             var box=prefab.AddComponent<BoxCollider>();
-            box.size=new Vector3(2.16f,1.8f,.94f);
+            box.size=new Vector3(2.74f,2.18f,1.30f);
+            box.center=new Vector3(0,.18f,-.03f);
             cot.place.placeObjectCollider=box;
             cot.place.yOffset=.95f;
             cot.place.parentObject=parent;
