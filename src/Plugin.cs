@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.39.0")]
+[BepInPlugin(Id, "Lethal Trauma", "0.39.1")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -122,7 +122,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             InstallLatePose();
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.39.0 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.39.1 loaded.");
         }
         catch (Exception ex)
         {
@@ -356,7 +356,17 @@ public sealed partial class Plugin : BaseUnityPlugin
         Notify(text, 1f);
     }
 
-    private static bool Busy(PlayerControllerB p) =>
+    internal static void CaptureLook(PlayerControllerB p)
+    {
+        if (Busy(p) || GridOpen(p) || p.isPlayerDead || !p.isPlayerControlled ||
+            p.inSpecialInteractAnimation || StartOfRound.Instance == null ||
+            StartOfRound.Instance.newGameIsLoading || StartOfRound.Instance.shipIsLeaving) return;
+        p.disableLookInput = false;
+        if (Cursor.lockState != CursorLockMode.Locked) Cursor.lockState = CursorLockMode.Locked;
+        if (Cursor.visible) Cursor.visible = false;
+    }
+
+    internal static bool Busy(PlayerControllerB p) =>
         p.isTypingChat || p.inTerminalMenu || p.inSpecialMenu ||
         (p.quickMenuManager != null && p.quickMenuManager.isMenuOpen);
 
@@ -485,6 +495,8 @@ public sealed partial class Plugin : BaseUnityPlugin
 
         var keys = Keyboard.current;
         bool busy = Busy(p);
+        if (busy || Body.Life.Down) grid.Close();
+        if (!Body.Life.Down && !Body.Terminal) CaptureLook(p);
         if(Training.Active && (!testMode.Value || round.connectedPlayersAmount!=0)) Training.Clear();
         if (!busy && keys != null) SoloTest(keys);
         if (Body.Terminal) return;

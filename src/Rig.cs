@@ -1974,13 +1974,22 @@ internal sealed class LiveFont
 [HarmonyLib.HarmonyPatch(typeof(PlayerControllerB),"PlayerLookInput")]
 internal static class WeightedLook
 {
-    static Vector2 velocity;
+    static float gain = 1;
     static int lastFrame;
     static IEnumerable<HarmonyLib.CodeInstruction> Transpiler(IEnumerable<HarmonyLib.CodeInstruction> instructions)
     {
         foreach(var instruction in instructions)
         {
             yield return instruction;
+            // Substitute on the evaluation stack only. Never edit the user's settings.
+            if (instruction.opcode == System.Reflection.Emit.OpCodes.Ldfld &&
+                instruction.operand is System.Reflection.FieldInfo field &&
+                field.Name == "lookSensitivity" && field.FieldType == typeof(int))
+            {
+                yield return new HarmonyLib.CodeInstruction(System.Reflection.Emit.OpCodes.Ldarg_0);
+                yield return new HarmonyLib.CodeInstruction(System.Reflection.Emit.OpCodes.Call,
+                    HarmonyLib.AccessTools.Method(typeof(WeightedLook),nameof(Sensitivity)));
+            }
             if(instruction.operand is System.Reflection.MethodInfo method &&
                 method.Name=="ReadValue" && method.ReturnType==typeof(Vector2))
             {
@@ -1991,17 +2000,15 @@ internal static class WeightedLook
         }
     }
 
+    static int Sensitivity(int value, PlayerControllerB player) =>
+        Plugin.StateFor(player)==null ? value : RecoveryRules.Sensitivity(value);
+
     static Vector2 Filter(Vector2 delta,PlayerControllerB player)
     {
         var life=Plugin.StateFor(player)?.Life;
         if(life==null) return delta;
-        float weight=life.Distress;
-        if(weight<=0 || Time.deltaTime<=0) { velocity=default; return delta; }
-        if(Time.frameCount-lastFrame>1) velocity=default;
+        gain=RecoveryRules.Gain(Time.frameCount-lastFrame>1?1:gain,life.Distress,Time.deltaTime);
         lastFrame=Time.frameCount;
-        float dt=Time.deltaTime;
-        float lag=.015f+.16f*life.ShockFade+.065f*life.Panic;
-        velocity=Vector2.Lerp(velocity,delta/dt,1-Mathf.Exp(-dt/lag));
-        return Vector2.Lerp(delta,velocity*dt*.48f,weight);
+        return delta*gain;
     }
 }

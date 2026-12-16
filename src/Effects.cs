@@ -7,7 +7,8 @@ namespace LethalTrauma;
 
 internal sealed class Effects
 {
-    private AudioEchoFilter? echo;
+    bool wasDown, wasOrbit;
+    internal static bool mutedByUser;
     private AudioLowPassFilter? lowPass;
     bool ownsLowPass,originalEnabled;
     float originalCutoff;
@@ -23,13 +24,13 @@ internal sealed class Effects
 
     internal void ApplyListener(bool capture)
     {
-        if(lowPass==null) return;
+        if(lowPass==null || hearingMix<=0) return;
         if(capture)
         {
             originalEnabled=!ownsLowPass && lowPass.enabled;
             originalCutoff=lowPass.cutoffFrequency;
         }
-        float cutoff=480+21520*(1-hearingMix)*(1-hearingMix);
+        float cutoff=RecoveryRules.Cutoff(hearingMix);
         lowPass.cutoffFrequency=originalEnabled?Mathf.Min(originalCutoff,cutoff):cutoff;
         lowPass.enabled=true;
     }
@@ -181,46 +182,53 @@ internal sealed class Effects
 
         Ring(p,down?0:Mathf.Max(life?.Ringing??0,Mathf.Max(hearing,distress+.65f*(life?.Gasp??0)))*Plugin.RingGain);
         if(tinnitus!=null) tinnitus.pitch=1+.56f*(life?.Panic??0)-.26f*(life?.ShockFade??0);
-        float recovery=Mathf.Max(Mathf.Max(distress,life?.Tension??0),Mathf.Max(life?.Recovery??0,hearing*.74f));
+        float recovery=Mathf.Max(Mathf.Max(distress,life?.Tension??0),hearing*.74f);
         recovery=Mathf.Max(Mathf.Max(recovery,life?.Muffling??0),life?.Acoustic??0);
         float target=Mathf.Clamp01(Mathf.Max(recovery,life?.Collapse??0))*Plugin.RingGain;
-        hearingMix=p==null?0:Acoustics.Hearing(hearingMix,down?Plugin.RingGain:target,Time.deltaTime);
-        if(p==null) ClearPeers();
-        if (hearingMix<=0 || p == null) { ClearFilters(); return; }
-        var listener = p.activeAudioListener;
-        if (listener == null || !listener.isActiveAndEnabled) listener = StartOfRound.Instance.audioListener;
-        if (listener == null) return;
-        if (echo != null && echo.gameObject == listener.gameObject)
+        var round=StartOfRound.Instance;
+        bool orbit=round!=null && round.inShipPhase;
+        bool reset=p==null || round==null || (wasDown && !down) || (orbit && !wasOrbit);
+        wasDown=down;
+        wasOrbit=orbit;
+        if (p!=null && round!=null && !round.newGameIsLoading && !round.shipIsLeaving &&
+            !Plugin.Busy(p) && IngamePlayerSettings.Instance!=null)
         {
-            float mix=hearingMix;
-            echo.dryMix=(1-.71f*mix);
-            echo.wetMix=.045f*mix;
-            ApplyListener(false);
-            return;
+            var settings=IngamePlayerSettings.Instance.settings;
+            if (AudioListener.pause) AudioListener.pause=false;
+            float volume=RecoveryRules.Volume(AudioListener.volume,settings.masterVolume,
+                settings.lookSensitivity,mutedByUser);
+            if (AudioListener.volume!=volume) AudioListener.volume=volume;
         }
 
-        ClearFilters();
+        hearingMix=RecoveryRules.Mix(hearingMix,down?Plugin.RingGain:target,Time.deltaTime,reset);
+        if(p==null) ClearPeers();
+        if (p==null || round==null) { ClearFilters(); return; }
+        var listener=p.activeAudioListener;
+        if (listener==null || !listener.isActiveAndEnabled) listener=round.audioListener;
+        if (listener==null || !listener.isActiveAndEnabled) { ClearFilters(); return; }
+        if (lowPass!=null && lowPass.gameObject!=listener.gameObject) ClearFilters();
+        if (hearingMix<=0) { ClearFilters(false); return; }
+        if (lowPass!=null) { ApplyListener(false); return; }
         lowPass=listener.GetComponent<AudioLowPassFilter>();
         ownsLowPass=lowPass==null;
         if(ownsLowPass) lowPass=listener.gameObject.AddComponent<AudioLowPassFilter>();
         ApplyListener(true);
-        echo=listener.gameObject.AddComponent<AudioEchoFilter>();
-        if(echo!=null)
-        {
-            echo.delay=170f;
-            echo.decayRatio=.18f;
-            echo.wetMix=.045f*hearingMix;
-            echo.dryMix=(1-.71f*hearingMix);
-        }
     }
 
-    private void ClearFilters()
+    private void ClearFilters(bool detach=true)
     {
-        if(echo!=null) { echo.enabled=false; Object.Destroy(echo); }
-        RestoreListener();
-        if(ownsLowPass && lowPass!=null) { lowPass.enabled=false; Object.Destroy(lowPass); }
-        echo=null;
+        if (lowPass==null) return;
+        if (ownsLowPass)
+        {
+            lowPass.cutoffFrequency=22000;
+            lowPass.enabled=false;
+            // Keep a single disabled component between episodes on the same listener.
+            if (!detach) return;
+            Object.Destroy(lowPass);
+        }
+        else RestoreListener();
         lowPass=null;
+        ownsLowPass=false;
     }
     public void Close()
     {
@@ -350,6 +358,12 @@ public sealed class TraumaVoice : MonoBehaviour
 
 public sealed partial class Plugin
 {
+    [HarmonyLib.HarmonyPatch(typeof(IngamePlayerSettings),"ChangeMasterVolume")]
+    static class VolumePatch
+    {
+        static void Postfix(int __0) => Effects.mutedByUser=__0==0;
+    }
+
     [HarmonyLib.HarmonyPatch(typeof(HUDManager),"UnderwaterScreenFilters")]
     static class ListenerPatch
     {

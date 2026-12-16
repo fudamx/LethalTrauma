@@ -501,6 +501,13 @@ foreach(var kind in new[]{Supply.Monitor,Supply.Oxygen,Supply.Relief,Supply.Spli
     Array.Fill(stereo,.5f);
     dsp.Process(stereo,2);
     Check(stereo[^1]==.5f,"voice bypass after wake");
+    Check(RecoveryRules.Sensitivity(0)==10 && RecoveryRules.Sensitivity(23)==23,"read-only sensitivity fallback");
+    Check(RecoveryRules.Gain(float.NaN,1,1)>=.15f && RecoveryRules.Gain(0,float.NaN,1)==1 &&
+        RecoveryRules.Gain(1,1,float.NaN)==1,"finite look gain");
+    Check(RecoveryRules.Volume(0,0,0,false)==.5f && RecoveryRules.Volume(0,.27f,0,false)==.27f,"restore listener");
+    Check(RecoveryRules.Volume(0,0,10,false)==0 && RecoveryRules.Volume(0,0,0,true)==0,"respect explicit mute");
+    Check(RecoveryRules.Cutoff(RecoveryRules.Mix(1,1,.01f,true))==22000 &&
+        RecoveryRules.Mix(1,0,.01f,false)==0 && RecoveryRules.Mix(1,float.NaN,1,false)==0,"wake and stun restore filter");
     float damp=Acoustics.Hearing(0,1,.1f);
     Check(damp>0 && damp<1 && Acoustics.Hearing(damp,1,1)==1,"hearing fades");
     Check(Acoustics.Hearing(1,0,1)>.6f && Acoustics.Hearing(1,0,4)==0,"slow hearing recovery");
@@ -1468,6 +1475,23 @@ Check(plugin.Body.Kit[1]==Supply.Bandage && World.last==0, "pick up into a selec
 Hold(local,null);
 Tick();
 Check(!Plugin.GridOpen(local) && !Cursor.visible && Cursor.lockState==CursorLockMode.Locked, "losing case restores mouse capture");
+local.disableLookInput=true;
+Cursor.visible=true;
+Cursor.lockState=CursorLockMode.None;
+local.quickMenuManager.isMenuOpen=true;
+Tick();
+Check(Cursor.visible && local.disableLookInput,"pause owns cursor");
+local.quickMenuManager.isMenuOpen=false;
+local.isTypingChat=true;
+Tick();
+Check(Cursor.visible && local.disableLookInput,"chat owns cursor");
+local.isTypingChat=false;
+local.inTerminalMenu=true;
+Tick();
+Check(Cursor.visible && local.disableLookInput,"terminal owns cursor");
+local.inTerminalMenu=false;
+Tick();
+Check(!local.disableLookInput && !Cursor.visible && Cursor.lockState==CursorLockMode.Locked,"recover stale look lock and cursor");
 var belt = new BeltBagItem { IsSpawned=true, NetworkObjectId=99 };
 World.items[99] = belt;
 Hold(local,belt);

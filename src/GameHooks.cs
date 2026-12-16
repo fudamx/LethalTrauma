@@ -68,8 +68,8 @@ internal static partial class MovementHook
         var p = __instance;
         __state = 0;
         if (Plugin.StateFor(p)?.Immobile != true && !Plugin.GridOpen(p)) return;
-        __state = 8 | (p.disableMoveInput ? 1 : 0) | (p.disableLookInput ? 2 : 0) | (p.disableInteract ? 4 : 0);
-        p.disableMoveInput = p.disableLookInput = p.disableInteract = true;
+        __state = 8 | (p.disableMoveInput ? 1 : 0) | (p.disableInteract ? 4 : 0);
+        p.disableMoveInput = p.disableInteract = true;
         p.moveInputVector = default;
     }
 
@@ -88,7 +88,6 @@ internal static partial class MovementHook
     {
         if (__state == 0) return;
         __instance.disableMoveInput = (__state & 1) != 0;
-        __instance.disableLookInput = (__state & 2) != 0;
         __instance.disableInteract = (__state & 4) != 0;
     }
 
@@ -254,9 +253,14 @@ internal static class BlockDownInput
     {
         var state = Plugin.StateFor(__instance);
         if (state == null) return true;
-        if (state.Immobile || Plugin.GridOpen(__instance)) return false;
         string action = __originalMethod.Name;
-        if (action == "PlayerLookInput") return true;
+        if (action == "PlayerLookInput")
+        {
+            if (state.Terminal || state.Life.Down || Plugin.GridOpen(__instance)) return false;
+            Plugin.CaptureLook(__instance);
+            return true;
+        }
+        if (state.Immobile || Plugin.GridOpen(__instance)) return false;
         if (action == "Crouch_performed" && state.Crawling) return false;
         if (action == "Interact_performed" || action == "ClickHoldInteraction")
         {

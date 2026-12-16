@@ -190,7 +190,7 @@ public class StartOfRound
     public void PassTimeToNextDay(int players=0) { }
     public AllItemsList allItemsList = new();
     public float drowningTimer=1;
-    public bool shipHasLanded = true, inShipPhase, shipIsLeaving;
+    public bool shipHasLanded = true, newGameIsLoading, inShipPhase, shipIsLeaving;
     public int connectedPlayersAmount, events;
     public void SendChangedWeightEvent() => events++;
 }

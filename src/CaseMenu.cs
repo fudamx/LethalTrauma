@@ -23,8 +23,7 @@ internal sealed class CaseMenu
     }
 
     internal bool OverClose => MouseX>=371 && MouseX<411 && MouseY>=8 && MouseY<48;
-    private CursorLockMode previousLock;
-    private bool previousVisible, ignoreUntilUp;
+    private bool ignoreUntilUp;
     private ulong current = Cases.NoId;
     public bool Open => current != Cases.NoId;
     public int Hover { get; private set; } = -1;
@@ -37,8 +36,6 @@ internal sealed class CaseMenu
     {
         if (!kit.Available || Open) return;
         current = kit.Id;
-        previousLock = Cursor.lockState;
-        previousVisible = Cursor.visible;
         ignoreUntilUp = Mouse.current != null && Mouse.current.leftButton.isPressed;
         FreeCursor();
     }
@@ -55,8 +52,8 @@ internal sealed class CaseMenu
         if (!Open) return;
         current = Cases.NoId;
         Drag = Hover = -1;
-        Cursor.lockState = previousLock;
-        Cursor.visible = previousVisible;
+        var p = GameNetworkManager.Instance?.localPlayerController;
+        if (p != null && Plugin.StateFor(p) != null) Plugin.CaptureLook(p);
     }
 
     // Hit testing and rendering share one scale and the same four cell rectangles.
