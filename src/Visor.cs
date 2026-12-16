@@ -269,6 +269,11 @@ internal static partial class Visor
 
         if(wipe>0) wipeLeft=(body.State()&Report.LostRightArm)!=0 || p.isHoldingObject;
         DrawOptics(p,body,cam);
+        if(body.Life.Down || body.Life.Darkness>0)
+        {
+            haze!.enabled=drops!.enabled=streak!.enabled=false;
+            return;
+        }
         haze!.enabled=fog>.015f;
         if(haze.enabled)
         {

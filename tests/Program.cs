@@ -693,6 +693,11 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
     helmet.Tick(.3f,false,false,true,false,18,0,0);
     Check(helmet.Fog>.5f && helmet.AirGauge.Length==10,"exhale fogs visor and gauge responds");
     float peak=TraceRules.Condensation(.5f,.12f,1);
+    float dark=0;
+    for(int i=0;i<24;i++) dark=GlassRules.BlackoutStep(dark,true,1f/60);
+    Check(dark==1 && GlassRules.Exposure(.9f,1,dark)==-9,"blackout overrides glare");
+    for(int i=0;i<36;i++) dark=GlassRules.BlackoutStep(dark,false,1f/60);
+    Check(dark==0 && GlassRules.Exposure(20,0,dark)==.9f && GlassRules.FogOpacity(float.NaN)==0,"recovery bounds");
     Check(GlassRules.FogOpacity(0)==0 && GlassRules.FogOpacity(.5f)>0 &&
         GlassRules.FogOpacity(2)==GlassRules.FogOpacity(1) && GlassRules.FogOpacity(1)>.1f && peak*GlassRules.FogOpacity(1)<.065f,
         "stronger condensation remains translucent");
@@ -1178,7 +1183,7 @@ Check(!local.disableMoveInput && local.disableInteract, "no persistent input cha
 Check(!spring.PlayerHasHorizontalLOS(local) && !spring.Update(local), "unconscious player does not watch");
 GUI.labels = GUI.boxes = 0;
 Call("OnGUI");
-Check(GUI.labels == 4 && GUI.boxes == 0, "blackout status and cause leave occlusion to the camera");
+Check(GUI.labels == 4 && GUI.boxes == 1, "one post-HDRP blackout behind status and cause");
 Tick(plugin.Body.Life.TimeLeft + .1f);
 local.Update();
 local.Interact_performed();

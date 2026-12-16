@@ -122,7 +122,7 @@ internal static partial class Visor
         {
             if(mist==null) mist=Condensation();
             steam.texture=mist;
-            steam.color=new Color(.83f,.91f,1,.62f*vapor);
+            steam.color=new Color(.83f,.91f,1,.24f*Mathf.Clamp01(vapor));
             steam.Sweep(Plugin.Instance?.trails.wiping??0,0,wipeLeft);
         }
         rain.enabled=wet>.01f;
@@ -158,7 +158,8 @@ internal static partial class Visor
                 .008f+.004f*doubleSight*Mathf.Sin(t*1.22f+.73f),.984f,.984f);
             ghost.color=new Color(1,1,1,.29f*doubleSight);
         }
-        float close=life.Down?1:Mathf.Max(life.Struggle,life.Lid);
+        if(life.Down || life.Darkness>0) ghost.enabled=steam.enabled=rain.enabled=marks.enabled=false;
+        float close=life.Down?life.Darkness:Mathf.Max(life.Darkness,Mathf.Max(life.Struggle,life.Lid));
         upper.enabled=lower.enabled=close>.002f;
         if(upper.enabled)
         {

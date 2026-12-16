@@ -77,6 +77,20 @@ internal sealed class TraumaHud : PanelLayout
         finally { centered=false; GUI.color=old; GUI.depth=depth; }
     }
 
+    // Composite after HDRP. Camera-space black can be lifted by fog or exposure.
+    internal void Blackout(float alpha)
+    {
+        var old=GUI.color;
+        try
+        {
+            var black=Color.black;
+            black.a=alpha;
+            GUI.color=black;
+            GUI.DrawTexture(new Rect(0,0,Screen.width,Screen.height),Texture2D.whiteTexture);
+        }
+        finally { GUI.color=old; }
+    }
+
     internal void Unconscious(Vitals life)
     {
         var old=GUI.color;

@@ -11,7 +11,17 @@ internal static class GlassRules
     }
 
     // The texture peaks at 31.4% alpha. Cap visible mist at 3.2% even at peak exertion.
-    internal static float FogOpacity(float fog)=>Math.Clamp(fog,0,1)*.18f;
+    internal static float FogOpacity(float fog)=>float.IsFinite(fog)?Math.Clamp(fog,0,1)*.14f:0;
+
+    internal static float BlackoutStep(float value,bool down,float dt) =>
+        Math.Clamp(value+(down?3.2f:-1.9f)*Math.Clamp(dt,0,.1f),0,1);
+
+    internal static float Exposure(float adapt,float flash,float closure)
+    {
+        if (!float.IsFinite(adapt) || !float.IsFinite(flash)) return 0;
+        float ev=Math.Clamp(adapt,-.42f,.9f)+Math.Clamp(flash,0,1)*1.6f;
+        return ev*(1-closure)-9*closure;
+    }
 
     // Inverse mapping stays inside the texture even at the four corners.
     internal static float Dome(float x,float y)=>1-.065f*(x*x+y*y);

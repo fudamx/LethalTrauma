@@ -21,8 +21,8 @@ internal sealed partial class FieldSession
     float finish,nextBed;
     internal float progress;
     internal bool Unfolded(ulong actor)=>boards.ContainsKey(actor);
-    internal static Vector3 Bed=>StartOfRound.Instance.elevatorTransform.TransformPoint(new Vector3(2.7f,.54f,-4.88f));
-    internal static Vector3 Station=>Bed+Vector3.right*1.35f;
+    internal static Vector3 Bed=>MedicalCot.Bed;
+    internal static Vector3 Station=>MedicalCot.Station;
     internal bool Eligible(ulong id)=>Passenger(id,out _) || cot==id ||
         (Read(id)&(Report.Down|Report.Prone|Report.LostLegs))!=0;
 
@@ -53,7 +53,7 @@ internal sealed partial class FieldSession
             if(open) at=hit.point+Vector3.up*.08f;
             Announce(new Packet{Op=Op.RescueAction,Data=p.Data,Actor=sender,Arg=open?1:0,Point=at,Stock=(int)who.transform.eulerAngles.y});
         }
-        else if(action==RescueAction.Admit && cot==Cases.NoId && stock>0 && World.OnShip(sender)
+        else if(action==RescueAction.Admit && MedicalCot.Available && cot==Cases.NoId && stock>0 && World.OnShip(sender)
             && World.WithinReach(sender,Bed) && World.OnShip(p.Peer) && World.WithinReach(p.Peer,Bed)
             && members.TryGetValue(p.Peer,out var patient) && (patient.State&(Report.Injured|Report.Loss|Report.Down|Report.LowAir|Report.Blood))!=0
             && (sender==p.Peer && !BusyWithCarry(sender) || (riders.TryGetValue(p.Peer,out var lead) && lead==sender) ||
@@ -63,7 +63,7 @@ internal sealed partial class FieldSession
             stock--; cot=p.Peer; finish=Time.time+20;
             SendBed(0);
         }
-        else if(action==RescueAction.Restock && World.OnShip(sender) && World.WithinReach(sender,Station) &&
+        else if(action==RescueAction.Restock && MedicalCot.Available && World.OnShip(sender) && World.WithinReach(sender,Station) &&
             stock<6 && supplies.TryGetValue(Cases.Id(Cases.Held(who)),out var bag) && bag.Data==(int)Supply.BloodBag)
         {
             stock++; drops.Remove(bag.Arg);
@@ -103,8 +103,17 @@ internal sealed partial class FieldSession
                 progress=p.Point.x;
                 if(p.Peer==Id && p.Arg==1) body.ClinicalStep(0,true);
                 cot=p.Arg==0?p.Peer:Cases.NoId;
+                bool entering=!body.OnCot && cot==Id;
                 body.OnCot=cot==Id;
-                if(body.OnCot) {body.Cancel();body.ClinicalStep(0,false);}
+                if(body.OnCot)
+                {
+                    body.Cancel();
+                    body.ClinicalStep(0,false);
+                    // The standing controller cannot walk through the solid base.
+                    // Snap only on the host-approved admission, never on a progress packet.
+                    if(entering && MedicalCot.Available && World.Player(Id) is PlayerControllerB admitted)
+                        admitted.TeleportPlayer(Bed+Vector3.up*.045f);
+                }
                 break;
         }
     }
@@ -130,7 +139,7 @@ internal sealed partial class FieldSession
             foreach(var actor in folding) Announce(new Packet{Op=Op.RescueAction,Data=(int)RescueAction.Fold,Actor=actor});
             if(cot!=Cases.NoId)
             {
-                if(!World.OnShip(cot) || !World.WithinReach(cot,Bed) || (Read(cot)&Report.Active)==0) EndBed(false);
+                if(!MedicalCot.Available || !World.OnShip(cot) || !World.WithinReach(cot,Bed) || (Read(cot)&Report.Active)==0) EndBed(false);
                 else if(Time.time>=finish) EndBed(true);
                 else SendBed(0);
             }
@@ -139,12 +148,12 @@ internal sealed partial class FieldSession
     }
     internal void ClientTreatment()
     {
-        if(body.OnCot)
+        if(body.OnCot && MedicalCot.Available)
         {
             body.ClinicalStep(Time.deltaTime,false);
             var p=World.Player(Id);
             if(p!=null && p.thisController!=null && p.thisController.enabled)
-                p.thisController.Move(Vector3.ClampMagnitude(Bed-Vector3.up*.49f-p.transform.position,Time.deltaTime*6));
+                p.thisController.Move(Vector3.ClampMagnitude(Bed+Vector3.up*.02f-p.transform.position,Time.deltaTime*6));
         }
     }
     partial void ClearRescue()
@@ -170,7 +179,7 @@ internal sealed partial class Trails
 
 public sealed partial class Plugin
 {
-    GameObject? bay,mist;
+    GameObject? mist;
     AudioSource? scope;
     AudioClip? beat,ouch;
     readonly Dictionary<int,AudioClip> airSounds=new();
@@ -195,11 +204,11 @@ public sealed partial class Plugin
             if(interact) link.SendRescue(RescueAction.Leave);
             return;
         }
-        if(!showHud || grid.Open || Body.Web>0) return;
-        if(p.isInHangarShipRoom && !showPanel && (p.transform.position-FieldSession.Bed).sqrMagnitude<5f &&
+        if(!showHud || grid.Open || Body.Web>0 || ShipBuildModeManager.Instance?.InBuildMode==true) return;
+        if(MedicalCot.Available && p.isInHangarShipRoom && !showPanel && (p.transform.position-FieldSession.Bed).sqrMagnitude<5f &&
             Vector3.Dot(p.gameplayCamera.transform.forward,(FieldSession.Bed-p.gameplayCamera.transform.position).normalized)>.87f)
             Notify($"[{liftKey.Value}] Medical cot / bloodbag refill   {link.stock}/6");
-        if(p.isInHangarShipRoom)
+        if(MedicalCot.Available && p.isInHangarShipRoom)
         {
             bool refill=link.Held(Cases.Held(p))==Supply.BloodBag && World.WithinReach(link.Id,FieldSession.Station);
             bool near=World.WithinReach(link.Id,FieldSession.Bed);
@@ -248,42 +257,13 @@ public sealed partial class Plugin
     }
     Vector3 look;
 
-    void BuildBay()
-    {
-        bay=new GameObject("LT Medical Cot");
-        bay.transform.SetParent(StartOfRound.Instance.elevatorTransform,false);
-        bay.transform.position=FieldSession.Bed;
-        void Box(float x,float y,float z,float w,float h,float d,int colour)=>
-            World.Part(bay,PrimitiveType.Cube,new Vector3(x,y,z),new Vector3(w,h,d),colour);
-        Box(0,-.08f,0,2.1f,.12f,.79f,0x243438);
-        Box(0,0,0,2,.09f,.76f,0x548687);
-        Box(-.76f,.075f,0,.37f,.09f,.6f,0xCED5C9);
-        foreach(int s in new[]{-1,1})
-        {
-            Box(s*.82f,-.3f,0,.08f,.48f,.65f,0x44484B);
-            Box(s*.38f,.05f,0,.095f,.014f,.77f,0x323532);
-        }
-        var cabinet=new GameObject("LT Medical Supply Station");
-        cabinet.transform.SetParent(bay.transform,false);
-        cabinet.transform.position=FieldSession.Station;
-        World.Part(cabinet,PrimitiveType.Cube,new Vector3(0,.12f,0),new Vector3(.49f,1.28f,.61f),0x385053);
-        foreach(int s in new[]{-1,1})
-        {
-            Box(1.35f,.48f,s*.311f,.3f,.08f,.012f,0xF08545);
-            Box(1.35f,.48f,s*.311f,.08f,.3f,.012f,0xF08545);
-            for(int i=0;i<6;i++) Box(1.35f,.25f-i*.11f,s*.314f,.33f,.068f,.02f,0x92D4BE);
-        }
-    }
-
     partial void DrawRescue(FieldSession link)
     {
         if(owner==null || StartOfRound.Instance?.elevatorTransform==null) return;
-        if(bay==null) BuildBay();
-        for(int i=0;i<6;i++) foreach(int offset in indicators)
-            bay!.transform.GetChild(offset+i).gameObject.SetActive(i<link.stock);
+        MedicalCot.Display(link.stock,link.cot!=Cases.NoId);
         foreach(var board in link.boards)
             TraumaWorld.DrawStretcher(FieldSession.BoardKey(board.Key),board.Value.Point,Quaternion.Euler(0,board.Value.Stock,0),2.1f);
-        if(link.cot!=Cases.NoId && World.Player(link.cot) is PlayerControllerB resting) rig.RestPatient(resting);
+        if(MedicalCot.Available && link.cot!=Cases.NoId && World.Player(link.cot) is PlayerControllerB resting) rig.RestPatient(resting);
         if(sampling)
         {
             sampleFrame=Time.frameCount;
@@ -369,7 +349,6 @@ public sealed partial class Plugin
         if(!fog && mist!=null) mist.SetActive(false);
         if(!listen && scope!=null && scope.isPlaying) scope.Stop();
     }
-    static readonly int[] indicators={10,18};
     static AudioClip Clip(string name,float[] samples)
     {
         var clip=AudioClip.Create(name,samples.Length,1,BreathSound.Rate,false);
@@ -390,7 +369,7 @@ public sealed partial class Plugin
     internal void EndRescue()
     {
         if(scope!=null) Object.Destroy(scope.gameObject);
-        Object.Destroy(vapour); Object.Destroy(beat); Object.Destroy(ouch);Object.Destroy(bay);Object.Destroy(mist);
+        Object.Destroy(vapour); Object.Destroy(beat); Object.Destroy(ouch);Object.Destroy(mist);
         foreach(var clip in airSounds.Values) Object.Destroy(clip);
         airSounds.Clear();physical=false;focus=Cases.NoId;
     }
@@ -414,7 +393,7 @@ internal sealed partial class Rig
         if(root==null) return;
         Save(root);
         root.SetPositionAndRotation(FieldSession.Bed+Vector3.up*.21f,
-            Quaternion.Euler(0,90,0)*Quaternion.Euler(-90,0,180)*Quaternion.Inverse(player.transform.rotation)*root.rotation);
+            MedicalCot.Frame.rotation*Quaternion.Euler(0,90,0)*Quaternion.Euler(-90,0,180)*Quaternion.Inverse(player.transform.rotation)*root.rotation);
     }
     internal void Recoil(PlayerControllerB player,float age)
     {

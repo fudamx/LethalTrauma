@@ -743,7 +743,7 @@ internal sealed class FirstPersonSuit
         var skin=owner.thisPlayerModel;
         var camera=owner.gameplayCamera;
         if(!MotionRules.FirstPerson(owner.IsOwner,Native.Third,owner.isPlayerControlled && !owner.isPlayerDead,
-            body.Terminal || body.Carried || body.Life.Down) || skin==null || skin.sharedMesh==null || camera==null)
+            body.Terminal || body.Carried || body.OnCot || body.Life.Down) || skin==null || skin.sharedMesh==null || camera==null)
             return false;
         var loss=(body.State()&Report.Loss)|TraumaState.Covered(body.Prosthetics);
         if(bound!=skin || root!=skin.rootBone || source!=skin.sharedMesh || removed!=loss || copy==null)

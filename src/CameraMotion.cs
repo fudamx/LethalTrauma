@@ -104,6 +104,16 @@ internal static class HeadMotion
             Native.Third || p.inTerminalMenu || p.inSpecialInteractAnimation || body.Terminal || body.Life.Down ||
             p.gameplayCamera==null || frame==Time.frameCount || Time.deltaTime<=0) return;
         if(Time.unscaledTime>=scan) { External=Duplicate(); scan=Time.unscaledTime+2; }
+        if(body.OnCot && MedicalCot.Available)
+        {
+            frame=Time.frameCount;
+            camera=p.gameplayCamera;
+            position=camera.transform.localPosition;
+            rotation=camera.transform.localRotation;
+            baseFov=camera.fieldOfView;
+            camera.transform.position=MedicalCot.Frame.TransformPoint(new Vector3(-.69f,.23f,0));
+            return;
+        }
         if(Gain<=0) return;
         if(frame!=Time.frameCount-1 || frame<0) { Reset(); grounded=p.thisController.isGrounded; }
         frame=Time.frameCount;

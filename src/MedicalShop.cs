@@ -114,6 +114,7 @@ internal static class MedicalShop
                 nouns.Add(new CompatibleNoun(alias,query));
             }
         }
+        MedicalCot.Shop(t,buy,sample.result,keywords,nouns);
         buy.compatibleNouns=nouns.ToArray();
         t.terminalNodes.allKeywords=keywords.ToArray();
         t.buyableItemsList=items.ToArray();

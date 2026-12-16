@@ -95,6 +95,8 @@ internal sealed partial class Vitals
     public float Air => LungAir;
     public float TimeLeft { get; private set; }
     public Blackout Cause { get; private set; }
+    internal float BlackoutProgress;
+    internal float Darkness => BlackoutProgress*BlackoutProgress*(3-2*BlackoutProgress);
     public bool Down => TimeLeft > 0;
     private float closed, emptySeconds;
     private float recoil,startTilt;
@@ -148,7 +150,7 @@ internal sealed partial class Vitals
     public void Reset()
     {
         ResetResponse(); flash=Sealed=false; reflexCooldown=doubleTime=0;
-        drySeconds=exhale=Fog=Scuffs=Muffling=Pressure=Recovery=Debt=Fear=Adrenaline=Light=0; Pulse=72; Missing=0;
+        BlackoutProgress=drySeconds=exhale=Fog=Scuffs=Muffling=Pressure=Recovery=Debt=Fear=Adrenaline=Light=0; Pulse=72; Missing=0;
         Circulation(1,0,false);
         ResetRespiration();
         Gasp=Relief=0;
@@ -207,6 +209,7 @@ internal sealed partial class Vitals
         Gasp=Math.Max(0,Gasp-dt*3);
         Relief=Math.Max(0,Relief-dt*1.6f);
         if (dt <= 0f) return false;
+        BlackoutProgress=GlassRules.BlackoutStep(BlackoutProgress,Down,dt);
         ResponseStep(dt,fractures,bleeding);
         Recovery=Math.Max(0,Recovery-dt/3);
         doubleTime=Math.Max(0,doubleTime-dt);
