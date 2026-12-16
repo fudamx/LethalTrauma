@@ -57,7 +57,7 @@ internal sealed class Imitation:MonoBehaviour
 {
     internal Report state;
     internal ulong stains;
-    internal readonly ContactOverlay suit=new();
+    internal readonly SuitAlbedo suit=new();
     PlayerControllerB? original;
     EnemyAI? actor;
     TraumaVoice? rasp;

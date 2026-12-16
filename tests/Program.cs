@@ -2465,6 +2465,15 @@ if (args.Length != 0) new SvgPanel().Save(args[0]);
             Array.Exists(print.pixels,p=>p>0xD00000) && Array.Exists(print.pixels,p=>p<0x200000),
             "complete high contrast print "+id);
     }
+    var suit421=new ContactBlood{Legs=1,Torso=.8f,Fresh=1};
+    var coverage421=ContactBlood.Coverage(suit421.Packed);
+    suit421.Age(20,false);
+    Check(coverage421==ContactBlood.Coverage(suit421.Packed) && coverage421>>32==255,
+        "aging alone keeps boot and suit composite stable");
+    suit421.Age(.5f,true);
+    Check(coverage421!=ContactBlood.Coverage(suit421.Packed),"washing invalidates suit composite");
+    suit421.Age(2,true);
+    Check(ContactBlood.Coverage(suit421.Packed)==0,"clean suit restores original material");
     var screen=new BedsideSignal();
     screen.Update(Cases.NoId,signal,3,1);
     Check(!screen.Live && screen.Bpm==0 && screen.Charges==3,"empty bed ignores stale patient");

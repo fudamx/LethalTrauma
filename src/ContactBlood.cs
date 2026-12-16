@@ -36,6 +36,7 @@ internal struct ContactBlood
         Right=Math.Max(0,Right-wash);
         Legs=Math.Max(0,Legs-wash);
     }
+    internal static ulong Coverage(ulong packed)=>packed&0xFFFFFFFFFFUL;
     static ulong Q(float x)=>(ulong)Math.Round(255*Math.Clamp(x,0,1));
     internal ulong Packed
     {

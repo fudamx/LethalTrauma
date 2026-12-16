@@ -150,7 +150,7 @@ internal sealed partial class Trails
         internal int steps;
         internal Report prior;
         internal Anatomy damage;
-        internal ContactOverlay? overlay;
+        internal SuitAlbedo? albedo;
         internal readonly SuitMarks marks=new();
     }
     sealed class Spot
@@ -229,7 +229,7 @@ internal sealed partial class Trails
         RestoreLayers();
         ResetSpray();impactPhase=0;
         foreach(var shape in shapes.Values) Object.Destroy(shape);
-        foreach(var w in crew.Values) w.overlay?.Close();
+        foreach(var w in crew.Values) w.albedo?.Close();
         shapes.Clear();while(MarkCount>0) Recycle(MarkCount-1);warm=0;crew.Clear();gone.Clear();
         contact=default;wash=0;splash=default;cells.Clear();sampleDue=wiping=nextScan=nextScent=0;
     }
@@ -578,7 +578,7 @@ internal sealed partial class Trails
         {
             nextScan=Time.time+1;
             foreach(var pair in crew) if(pair.Key==null || pair.Key.isPlayerDead || !pair.Key.isPlayerControlled) gone.Add(pair.Key!);
-            foreach(var old in gone){crew[old].overlay?.Close();crew.Remove(old);}
+            foreach(var old in gone){crew[old].albedo?.Close();crew.Remove(old);}
             gone.Clear();
         }
         if(owner==null) wiping=0;
@@ -589,7 +589,7 @@ internal sealed partial class Trails
             var state=self?body.State():link.Read(p.actualClientId);
             if((state&Report.Active)==0)
             {
-                if(crew.TryGetValue(p,out var inactive)) inactive.overlay?.Hide();
+                if(crew.TryGetValue(p,out var inactive)) inactive.albedo?.Hide();
                 continue;
             }
             if(!crew.TryGetValue(p,out var w)) crew[p]=w=new Wear();
@@ -628,8 +628,8 @@ internal sealed partial class Trails
             }
             ulong levels=self?contact.Packed:link.Stains(p.actualClientId);
             if(levels!=0 && scale>0 && (state&Report.Head)==0)
-                (w.overlay??=new ContactOverlay()).Show(p,levels,state,self && !Native.Third);
-            else w.overlay?.Hide();
+                (w.albedo??=new SuitAlbedo()).ShowSkin(p.transform,p.playerBodyAnimator,p.thisPlayerModel,levels,state);
+            else w.albedo?.Hide();
             if(scale<=0 || (state&Report.Head)!=0) continue;
             for(int i=0;i<(int)Site.None;i++) w.damage.Record((Site)i,chart[(Site)i]);
             if((state&Report.Down)!=0) continue;
@@ -976,68 +976,10 @@ internal sealed partial class Trails
     }
 }
 
-// One skinned overlay per visible stained suit. Rasterize the suit's UV islands
-// once per mesh; subsequent updates only recolour the small CPU-side mask.
-internal sealed class ContactOverlay
+// The local view and limb proxies inherit the body material. Never submit
+// another copy of the skinned geometry at the same depth.
+internal sealed class SuitAlbedo
 {
-    // A shared transparent surface with no light probes, reflection or decal response.
-    static Material Layer(Shader shader,Texture2D map,int order,string name)
-    {
-        var m=new Material(shader){name=name};
-        void Set(string key,float value)
-        {
-            if(m.HasProperty(key)) m.SetFloat(key,value);
-        }
-        m.SetFloat("_SurfaceType",1f);
-        m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-        m.DisableKeyword("_ALPHATEST_ON");
-        m.renderQueue=3000+order;
-        Set("_AlphaRemapMin",0);
-        Set("_AlphaRemapMax",1);
-        Set("_AlphaToMask",0);
-        Set("_TransparentDepthPrepassEnable",0);
-        Set("_TransparentDepthPostpassEnable",0);
-        Set("_BlendMode",0);
-        Set("_TransparentSortPriority",order);
-        Set("_TransparentZWrite",0);
-        Set("_EnableFogOnTransparent",0);
-        Set("_EnableBlendModePreserveSpecularLighting",0);
-        Set("_ReceivesSSRTransparent",0);
-        Set("_SupportDecals",0);
-        Set("_AlphaCutoffEnable",0);
-        Set("_AlphaCutoff",0);
-        Set("_Smoothness",.30f);
-        Set("_Metallic",0);
-        if(m.HasProperty("_SpecularColor"))
-        {
-            // Suppress reflections even on clear texels of the lit surface.
-            Set("_MaterialID",4); // SpecularColor
-            m.SetColor("_SpecularColor",Color.black);
-        }
-        m.SetTexture(m.HasProperty("_UnlitColorMap")?"_UnlitColorMap":"_BaseColorMap",map);
-        UnityEngine.Rendering.HighDefinition.HDMaterial.ValidateMaterial(m);
-        // HDRP validation rewrites blend factors. Both forward passes default to Add.
-        m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-        m.DisableKeyword("_ALPHATEST_ON");
-        m.DisableKeyword("_ALPHAPREMULTIPLY_ON");
-        m.DisableKeyword("_BLENDMODE_ADD");
-        m.DisableKeyword("_BLENDMODE_PRE_MULTIPLY");
-        m.EnableKeyword("_BLENDMODE_ALPHA");
-        m.renderQueue=3000+order;
-        m.SetInt("_SrcBlend",(int)UnityEngine.Rendering.BlendMode.SrcAlpha);
-        m.SetInt("_DstBlend",(int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-        Set("_AlphaSrcBlend",(int)UnityEngine.Rendering.BlendMode.One);
-        Set("_AlphaDstBlend",(int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-        Set("_BlendOp",(int)UnityEngine.Rendering.BlendOp.Add);
-        m.SetInt("_ZWrite",0);
-        m.SetShaderPassEnabled("DepthOnly",false);
-        m.SetShaderPassEnabled("DepthForwardOnly",false);
-        m.SetShaderPassEnabled("TransparentDepthPrepass",false);
-        m.SetShaderPassEnabled("TransparentDepthPostpass",false);
-        return m;
-    }
-
-
     const int N=128;
     static readonly float[] pattern=Pattern();
     static float[] Pattern()
@@ -1048,8 +990,10 @@ internal sealed class ContactOverlay
     }
     readonly byte[] zones=new byte[N*N];
     readonly Color32[] pixels=new Color32[N*N];
-    SkinnedMeshRenderer? overlay;
-    Material? surface;
+    SkinnedMeshRenderer? target;
+    Material? original,surface,blend;
+    Texture? clean;
+    RenderTexture? composite;
     Texture2D? mask;
     Mesh? bound;
     Transform? root;
@@ -1078,8 +1022,12 @@ internal sealed class ContactOverlay
     {
         Close();
         bound=skin.sharedMesh;root=skin.rootBone;
-        var shader=Shader.Find("HDRP/Lit");
-        if(shader==null || !shader.isSupported) return;
+        target=skin;
+        original=skin.sharedMaterial;
+        if(original==null || !original.HasProperty("_BaseColorMap")) return;
+        clean=original.GetTexture("_BaseColorMap");
+        var shader=Shader.Find("UI/Default");
+        if(clean==null || shader==null || !shader.isSupported) return;
         var baked=new Mesh();
         try
         {
@@ -1106,44 +1054,34 @@ internal sealed class ContactOverlay
         }
         finally { Object.Destroy(baked); }
         mask=new Texture2D(N,N,TextureFormat.RGBA32,false){wrapMode=TextureWrapMode.Clamp};
-        surface=Layer(shader,mask,2,"LT contact stains");
-        var go=new GameObject("LT suit stain mask");
-        overlay=go.AddComponent<SkinnedMeshRenderer>();
-        overlay.enabled=false;
-        overlay.shadowCastingMode=ShadowCastingMode.Off;
-        overlay.sharedMesh=bound;overlay.rootBone=root;overlay.bones=skin.bones;
-        overlay.localBounds=skin.localBounds;
-        var materials=new Material[bound.subMeshCount];
-        Array.Fill(materials,surface);
-        overlay.sharedMaterials=materials;
+        blend=new Material(shader){name="LT stain blend"};
+        blend.SetInt("_ColorMask",(int)(ColorWriteMask.Red|ColorWriteMask.Green|ColorWriteMask.Blue));
+        composite=new RenderTexture(clean.width,clean.height,0,RenderTextureFormat.ARGB32,RenderTextureReadWrite.sRGB)
+        {
+            name="LT stained albedo",useMipMap=true,autoGenerateMips=false,
+            wrapMode=clean.wrapMode,filterMode=clean.filterMode,anisoLevel=clean.anisoLevel
+        };
+        surface=new Material(original){name=original.name+" (LT stained)"};
+        surface.SetTexture("_BaseColorMap",composite);
         previous=0;next=0;
     }
-    internal void Hide(){if(overlay!=null) overlay.enabled=false;}
-    internal void Show(PlayerControllerB p,ulong packed,Report loss,bool first)
-    {
-        ShowSkin(p.transform,p.playerBodyAnimator,first?Native.LocalSuit:p.thisPlayerModel,packed,loss,first);
-    }
-    internal void ShowSkin(Transform basis,Animator animator,SkinnedMeshRenderer? skin,ulong packed,Report loss,bool first=false)
+
+    internal void Hide()=>Close();
+
+    internal void ShowSkin(Transform basis,Animator animator,SkinnedMeshRenderer? skin,ulong packed,Report loss)
     {
         if(packed==0 || skin==null || skin.sharedMesh==null){Hide();return;}
-        if(bound!=skin.sharedMesh || root!=skin.rootBone) Bind(basis,animator,skin);
-        if(overlay==null || surface==null || mask==null) return;
-        var t=skin.transform;
-        overlay.transform.SetPositionAndRotation(t.position,t.rotation);
-        overlay.transform.localScale=t.lossyScale;
-        overlay.gameObject.layer=skin.gameObject.layer;
+        if(target!=skin || bound!=skin.sharedMesh || root!=skin.rootBone ||
+            skin.sharedMaterial!=(surface!=null?surface:original) ||
+            (original!=null && original.HasProperty("_BaseColorMap") && original.GetTexture("_BaseColorMap")!=clean))
+            Bind(basis,animator,skin);
+        if(surface==null || mask==null || composite==null || blend==null || clean==null) return;
+        // The high byte tracks freshness, not coverage. Never regenerate just for age.
+        packed=ContactBlood.Coverage(packed);
         loss&=Report.Loss;
-        if(loss!=removed && Time.time<next){Hide();return;}
-        overlay.enabled=!first;
-        if(first) Native.LocalStain(overlay);
-        if((previous==packed && removed==loss) || Time.time<next) return;
-        bool dirty=(previous<<24)!=(packed<<24) || removed!=loss;
-        next=Time.time+.25f;previous=packed;removed=loss;
+        if(composite.IsCreated() && removed==loss && (previous==packed || Time.time<next)) return;
+        next=Time.time+.25f;
         var stain=ContactBlood.From(packed);
-        surface.SetFloat("_Smoothness",.15f+.55f*stain.Fresh);
-        surface.SetColor("_SpecularColor",new Color(.025f,.012f,.012f)*stain.Fresh);
-        if(!dirty) return;
-        surface.SetColor("_BaseColor",new Color32(61,4,6,255));
         for(int i=0;i<pixels.Length;i++)
         {
             float amount=zones[i] switch {
@@ -1156,15 +1094,34 @@ internal sealed class ContactOverlay
             if(amount<=0){pixels[i]=default;continue;}
             float noise=pattern[i];
             float alpha=Mathf.Clamp01((noise-.57f+.38f*amount)*6)*Mathf.Sqrt(amount);
-            pixels[i]=new Color32(255,255,255,(byte)(236*alpha));
+            pixels[i]=new Color32(61,4,6,(byte)(252*alpha));
         }
         mask.SetPixels32(pixels);mask.Apply(false,false);
+        // Rebuild from clean pixels, never from the previous wash. The UI shader
+        // supplies straight-alpha blending into the RGB channels only.
+        var active=RenderTexture.active;
+        bool srgb=GL.sRGBWrite;
+        try
+        {
+            GL.sRGBWrite=composite.sRGB;
+            Graphics.Blit(clean,composite);
+            Graphics.Blit(mask,composite,blend);
+            composite.GenerateMips();
+        }
+        finally { RenderTexture.active=active;GL.sRGBWrite=srgb; }
+        skin.sharedMaterial=surface;
+        previous=packed;removed=loss;
     }
+
     internal void Close()
     {
-        if(overlay!=null){Hide();Object.Destroy(overlay.gameObject);}
+        // A wardrobe swap may already have replaced our material.
+        if(target!=null && surface!=null && target.sharedMaterial==surface) target.sharedMaterial=original;
         if(surface!=null) Object.Destroy(surface);
+        if(blend!=null) Object.Destroy(blend);
         if(mask!=null) Object.Destroy(mask);
-        bound=null;root=null;overlay=null;surface=null;mask=null;
+        if(composite!=null) Object.Destroy(composite);
+        bound=null;root=null;target=null;surface=null;mask=null;
+        original=null;clean=null;blend=null;composite=null;
     }
 }
