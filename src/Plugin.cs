@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.38.0")]
+[BepInPlugin(Id, "Lethal Trauma", "0.38.1")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -122,7 +122,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             InstallLatePose();
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.38.0 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.38.1 loaded.");
         }
         catch (Exception ex)
         {
@@ -525,6 +525,14 @@ public sealed partial class Plugin : BaseUnityPlugin
                 Crawl(p);
             }
             Notify("Recovered / " + PanelLayout.Reason(before));
+        }
+        int cardiacDamage=life.TakeStrain();
+        if(cardiacDamage>0)
+        {
+            // Cardiac damage must not generate a second, external impact injury.
+            mauling=true;
+            try { p.DamagePlayer(cardiacDamage,true,true,CauseOfDeath.Unknown); }
+            finally { mauling=false; }
         }
         if (life.Down) Body.Cancel();
         if(Body.Circulate(Time.deltaTime,p.isSprinting)) PassOut(Blackout.Bleeding,0);

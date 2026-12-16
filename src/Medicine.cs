@@ -44,6 +44,7 @@ internal static class Medicine
         if(data==0 || (state&Report.Active)==0) return "NO SIGNAL";
         string text=$"{data&255} BPM    SpO2 {(data>>22)&127}%";
         if(device!=Supply.Scanner) return text;
+        if(TraumaState.DoseStage(data)>0) text+="\n"+TraumaState.Warning(data);
         text+=$"\nBLOOD {(data>>8)&127}%    PAIN {(data>>15)&127}%";
         string issues=(state&Report.Internal)!=0?"INTERNAL ": "";
         if((state&Report.Blood)!=0) issues+=(state&Report.Heavy)!=0?"HEAVY BLEED ":"BLEED ";

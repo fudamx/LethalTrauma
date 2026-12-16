@@ -13,8 +13,12 @@ public sealed partial class Plugin
     AudioClip? injector;
     partial void UpdateResponse(PlayerControllerB p, FieldSession link)
     {
-        if(Body.Life.Rebound && p.isSprinting)
-            p.sprintMeter=Mathf.Max(0,p.sprintMeter-Time.deltaTime*.065f);
+        var life=Body.Life;
+        if(life.Acute || life.Rebound && (p.isSprinting || life.Toxicity==2))
+        {
+            float drain=life.Critical?.32f:life.Acute?.19f:life.Toxicity==2?.13f:.065f;
+            p.sprintMeter=Mathf.Max(0,p.sprintMeter-Time.deltaTime*drain);
+        }
     }
     partial void DrawTelemetry()
     {
@@ -157,6 +161,7 @@ internal sealed class RadarECG
                 TraceState.Flat=>target.isPlayerDead?"--- DEAD":"--- DOWN",
                 TraceState.NoSignal=>"NO SIGNAL",
                 TraceState.Critical=>$"{bpm} CRIT",
+                TraceState.Arrhythmia=>$"{bpm} OD",
                 TraceState.Fast=>$"{bpm} HIGH",
                 _=>$"{bpm} BPM"};
             lastBpm=bpm;state=next;

@@ -2266,14 +2266,13 @@ if (args.Length != 0) new SvgPanel().Save(args[0]);
     dose.Hit(Impact.Fall|Impact.Wound,32,true,20,25,15);
     dose.ApplyCare(Care.Epinephrine);
     Check(dose.FeltPain==0 && dose.CanRun && dose.Speed==1 && dose.Legs>0,"surge masks pain without healing");
-    Check(!TraumaState.Indicated(Care.Epinephrine,dose.State(),dose.Monitor),"monitor prevents stacking");
+    Check(TraumaState.Indicated(Care.Epinephrine,dose.State(),dose.Monitor),"monitor permits repeat doses");
     Check(!dose.Circulate(66,false) && dose.Blood<.45f,"low blood deferred");
     dose.Life.Tick(34.99f,false,false,false,false,200,1,2);
-    dose.ApplyCare(Care.Epinephrine);
-    Check(dose.Life.Stimulated && dose.Life.Surge<.02f,"repeated injection cannot extend surge");
+    Check(dose.Life.Stimulated && dose.Life.Surge<.02f,"safe surge lasts 35s");
     dose.Life.Tick(.02f,false,false,false,false,200,1,2);
     Check(dose.Life.Rebound && dose.Life.Pulse>=170 && !dose.CanRun && dose.Circulate(.01f,false),"crash restores blood loss threshold");
-    dose.Life.Tick(22,false,false,false,false,200,1,2);
+    dose.Life.Tick(20,false,false,false,false,200,1,2);
     Check(!dose.Life.Rebound,"crash ends");
     dose.Reset();dose.Sever(Limb.LeftLeg);dose.Life.Inject();
     Check(!dose.CanRun && dose.Speed<.25f,"no sprint on missing leg");
@@ -2296,4 +2295,45 @@ if (args.Length != 0) new SvgPanel().Save(args[0]);
         Cardiac.Classify(0,0,0,true)==TraceState.Flat && Cardiac.Wave(TraceState.Flat,.33)==0,"flatline states");
     Check(Cardiac.Wave(TraceState.Normal,.33)>Cardiac.Wave(TraceState.Critical,.33),"QRS amplitude");
 }
+
+{
+    var t=new TraumaState();
+    var v=t.Life;
+    void Advance(float dt)=>v.Tick(dt,false,false,false,false,1000,0,0);
+    Check(Vitals.StageFor(1.1f)==1 && Vitals.StageFor(1.101f)==2 &&
+          Vitals.StageFor(2.1f)==2 && Vitals.StageFor(2.101f)==3,"dose thresholds inclusive");
+    v.Inject();
+    Check(v.AdrenalineLoad==1 && v.Toxicity==1 && v.Surge==35,"single dose");
+    Advance(35);
+    Check(v.Crash==20 && v.TakeStrain()==0,"safe crash");
+    Advance(55);
+    v.Inject();
+    Check(v.Toxicity==1 && Math.Abs(v.AdrenalineLoad-1.1f)<.001f,"90s threshold");
+    Advance(10);
+    Check(Math.Abs(v.AdrenalineLoad-.9f)<.001f,"independent clearance");
+    Advance(90);
+    Check(v.AdrenalineLoad==0,"complete clearance");
+    v.Inject(); Advance(2); v.Inject();
+    Check(v.Acute && v.Pulse>=195 && v.Pulse<=220 && v.Ringing>0 && v.AirBurn>2,"acute response");
+    Check(TraumaState.DoseStage(t.Monitor)==2 && Medicine.Readout(Supply.Scanner,t.Monitor,t.State(),default).Contains("STRAIN"),"scanner strain");
+    Check(Cardiac.Classify(t.State(),t.Monitor,StressStage.Calm,false)==TraceState.Arrhythmia,"toxic ECG");
+    Advance(35);
+    Check(v.Crash==35 && v.TakeStrain()==20 && v.TakeStrain()==0,"strain damage once");
+    Advance(35);
+    Check(!v.Rebound && v.Toxicity==0,"severe crash clears");
+    t.Reset();v.Inject();Advance(35);v.Inject();
+    Check(v.Acute && !v.Rebound,"repeat during crash");
+    v.Inject();Advance(4);v.Inject();
+    Check(v.Critical && v.Surge==1 && v.Pulse>=230 && v.AdrenalineLoad>3,"fourth does not postpone arrest");
+    Advance(1);
+    Check(v.Down && v.Arrest && v.Pulse==0 && v.TakeStrain()==40 && v.TakeStrain()==0,"arrest damage once");
+    Check(TraumaState.Warning(t.Monitor).Contains("ARREST") && !TraumaState.Indicated(Care.Wake,t.State(),t.Monitor),"arrest warning");
+    Advance(120);v.Wake();t.ClinicalStep(1,false);
+    Check(v.Down && v.AdrenalineLoad==0,"requires completed cot course");
+    t.ClinicalStep(1,true);
+    Check(!v.Down && v.Pulse>0 && !v.Arrest,"cot restores circulation");
+    v.Inject();v.Inject();v.Inject();Advance(5);t.Reset();
+    Check(!v.Down && v.AdrenalineLoad==0 && v.TakeStrain()==0 && v.Toxicity==0,"new day clears overdose");
+}
+
 Console.WriteLine($"{count} checks passed");

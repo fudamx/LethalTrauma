@@ -74,7 +74,16 @@ internal sealed partial class TraumaState
         Care.Ship=>Report.Ship|Report.Injured, Care.Wake=>Report.Down,
         Care.Oxygen=>Report.LowAir, Care.Relief=>Report.Hurting, _=>Report.None
     };
-    internal const int DoseBit=1<<30;
+    internal const int DoseMask=3<<30;
+    internal static int DoseStage(int reading)=>(int)((uint)reading>>30);
+    internal static string Warning(int reading)=>DoseStage(reading) switch
+    {
+        3 when (reading&255)==0=>"CARDIAC ARREST / SHIP COT",
+        3=>"CRITICAL EPINEPHRINE OD",
+        2=>"EPINEPHRINE / CARDIAC STRAIN",
+        1=>"EPINEPHRINE ACTIVE",
+        _=>""
+    };
     internal const int ReserveBit=1<<29;
     internal bool Reserve {get;private set;}
     internal static bool Indicated(Care care,Report report,int reading)
@@ -82,7 +91,8 @@ internal sealed partial class TraumaState
         var required=Need(care);
         if(required==0 || (report&(Report.Active|Report.Head))!=Report.Active ||
            (report&required)!=required) return false;
-        if(care==Care.Epinephrine) return reading!=0 && (reading&DoseBit)==0;
+        if((care==Care.Wake || care==Care.Epinephrine) && DoseStage(reading)==3 && (reading&255)==0) return false;
+        if(care==Care.Epinephrine) return reading!=0;
         if(care==Care.Transfusion) return reading!=0 && ((reading>>8)&127)<100;
         if(care==Care.Tank) return reading!=0 && (reading&ReserveBit)==0;
         return true;
@@ -115,7 +125,7 @@ internal sealed partial class TraumaState
         Seconds(c)*(self && c!=Care.Ship && (state&Report.LostArms)!=0?1.5f:1);
     internal static bool Hands(Report state,Care c)=>c==Care.Ship || (state&Report.LostArms)!=Report.LostArms;
     internal int Monitor=>(int)Math.Round(Life.Pulse) | ((int)Math.Round(Blood*100)<<8) |
-        ((int)Math.Round(FeltPain*100)<<15) | ((int)Math.Round(Life.SpO2*100)<<22) | (Reserve?ReserveBit:0) | (Life.Stimulated || Life.Rebound?DoseBit:0);
+        ((int)Math.Round(FeltPain*100)<<15) | ((int)Math.Round(Life.SpO2*100)<<22) | (Reserve?ReserveBit:0) | (Life.Toxicity<<30);
     public float Shock=>Math.Min(1,Math.Max(0,.84f-Blood)*2+.22f*FeltPain);
     internal static float Roll(Report state)
     {

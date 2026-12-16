@@ -1088,9 +1088,9 @@ internal sealed partial class Rig
 
     readonly Dictionary<SkinnedMeshRenderer,Transform[]> wrists=new();
     readonly List<MeshRenderer> props=new();
-    void Tremor(PlayerControllerB p,bool first,StressStage stage,Report loss)
+    void Tremor(PlayerControllerB p,bool first,StressStage stage,Report loss,int toxicity)
     {
-        if(stage<StressStage.Terrified || (loss&Report.Down)!=0) return;
+        if((toxicity<2 && stage<StressStage.Terrified) || (loss&Report.Down)!=0) return;
         var skin=first?p.thisPlayerModelArms:p.thisPlayerModel;
         if(skin==null) return;
         if(!wrists.TryGetValue(skin,out var pair))
@@ -1104,7 +1104,7 @@ internal sealed partial class Rig
             }
         }
         float t=Time.time+p.actualClientId%13;
-        float gain=stage==StressStage.Panic?1.8f:.85f;
+        float gain=toxicity==3?5f:toxicity==2?3.5f:stage==StressStage.Panic?1.8f:.85f;
         for(int i=0;i<2;i++)
         {
             var hand=pair[i];
@@ -1850,7 +1850,8 @@ internal sealed partial class Rig
             var loss=p==owner?body.State():link.Read(p.actualClientId);
             Tend(p,p==owner && !Native.Third && !body.Crawling,loss,
                 p==owner?Medicine.Pose(body):link.Pose(p.actualClientId),p==owner?body.Progress:-1);
-            Tremor(p,p==owner && !Native.Third,p==owner?body.Life.Stage:link.Stage(p.actualClientId),loss);
+            Tremor(p,p==owner && !Native.Third,p==owner?body.Life.Stage:link.Stage(p.actualClientId),loss,
+                p==owner?body.Life.Toxicity:TraumaState.DoseStage(link.Reading(p.actualClientId)));
             if(!p.isHoldingObject) continue;
             if(p!=owner) loss=link.Missing(p.actualClientId)|(loss&Report.Prone);
             if((loss&Report.Head)==0) HeldPose(p,p==owner,loss);

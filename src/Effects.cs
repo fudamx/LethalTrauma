@@ -179,7 +179,7 @@ internal sealed class Effects
         float distress=life?.Distress??0;
         hearing=Mathf.Max(hearing,life?.Acoustic??0);
 
-        Ring(p,down?0:Mathf.Max(hearing,distress+.65f*(life?.Gasp??0))*Plugin.RingGain);
+        Ring(p,down?0:Mathf.Max(life?.Ringing??0,Mathf.Max(hearing,distress+.65f*(life?.Gasp??0)))*Plugin.RingGain);
         if(tinnitus!=null) tinnitus.pitch=1+.56f*(life?.Panic??0)-.26f*(life?.ShockFade??0);
         float recovery=Mathf.Max(Mathf.Max(distress,life?.Tension??0),Mathf.Max(life?.Recovery??0,hearing*.74f));
         recovery=Mathf.Max(Mathf.Max(recovery,life?.Muffling??0),life?.Acoustic??0);

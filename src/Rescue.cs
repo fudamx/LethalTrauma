@@ -37,6 +37,7 @@ internal sealed partial class TraumaState
         Life.SupportAir(seconds);
         Blood=Math.Min(1,Blood+.05f*seconds);
         if(!finish) return;
+        Life.Stabilize();
         Heal();
         Pain=0;
         for(int i=0;i<4;i++) limbs[i]=Condition.Healthy;

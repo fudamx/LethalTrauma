@@ -3,7 +3,7 @@ using System;
 namespace LethalTrauma;
 
 internal enum StressStage : byte { Calm, Nervous, Afraid, Terrified, Panic }
-internal enum Blackout { None, Air, Bleeding, Fall, Hit, Blast, Shock }
+internal enum Blackout { None, Air, Bleeding, Fall, Hit, Blast, Shock, Cardiac }
 [Flags]
 internal enum Report { None=0, Blood=1, Leg=2, Arm=4, Down=8, Eyes=16, Active=32, Injured=64, Ship=128,
     LostLeftLeg=256, LostRightLeg=512, LostLeftArm=1024, LostRightArm=2048, Head=4096,
@@ -54,7 +54,7 @@ internal sealed partial class Vitals
         Adrenaline=Step(Adrenaline,bpm/88,Fear>Adrenaline?1.5f:.13f);
         float target=Math.Min(195f,72f+88f*Adrenaline+(sprint?48:0)+effort+injury+Math.Max(0,.3f-Air)*80f);
         Pulse=Step(Pulse,target,target>Pulse?.85f:.26f);
-        if(Rebound) Pulse=Math.Max(174,Pulse);
+        UpdatePulse();
     }
     internal float Fog {get;private set;}
     float drySeconds,exhale;
@@ -159,6 +159,7 @@ internal sealed partial class Vitals
 
     public void KnockOut(Blackout cause, int damage, int fractures, int bleeding)
     {
+        if(Arrest) return;
         if(Stimulated && (cause==Blackout.Air || cause==Blackout.Bleeding))
         { if(cause==Blackout.Air) DeferAir=true; return; }
         float duration=BaseBlackout+ExtraBlackout*Math.Max(0,Math.Min(4,Missing));
@@ -186,6 +187,7 @@ internal sealed partial class Vitals
 
     public void Wake()
     {
+        if(Arrest) return;
         Gasp=Relief=0;
         GaspStarted=Shallow=false;
         recoil=startTilt=emptySeconds = TimeLeft = closed = 0;
@@ -211,6 +213,7 @@ internal sealed partial class Vitals
         if (Down)
         {
             RespiratoryTick(Math.Min(dt,TimeLeft),false,false,false,submerged,airSeconds,fractures,bleeding);
+            if(Arrest) return false;
             TimeLeft -= dt;
             if (TimeLeft <= 0) Wake();
             return false;

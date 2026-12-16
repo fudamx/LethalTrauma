@@ -214,7 +214,7 @@ internal sealed partial class Vitals
             else
             {
                 float work=AirMultiplier*(run?1.8f:1)*(1+.12f*bleeding+.48f*ShockFade+.35f*Load);
-                float used=Step*(Rebound?1.75f:1)*work/Math.Max(1,seconds)*(OxygenActive?.45f:1);
+                float used=Step*AirBurn*work/Math.Max(1,seconds)*(OxygenActive?.45f:1);
                 CO2=Unit(CO2+used*.74f*CarbonRate);
                 float available=LungAir*(1-.82f*CO2);
                 float diffusion=OxygenActive?.28f:Math.Min(.23f,available*.54f);

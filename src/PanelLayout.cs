@@ -43,14 +43,14 @@ internal abstract class PanelLayout
     internal static string Completed(Care care) => care switch
     {
         Care.Oxygen=>"Air restored", Care.Relief=>"Pain relief / 45 s",
-        Care.Pressure=>"Bleeding stopped", Care.Tank=>"Oxygen reserve ready", Care.Epinephrine=>"Epinephrine / 35 s", Care.Transfusion=>"Blood restored",
+        Care.Pressure=>"Bleeding stopped", Care.Tank=>"Oxygen reserve ready", Care.Epinephrine=>"Epinephrine injected", Care.Transfusion=>"Blood restored",
         Care.Bandage => "Dressing applied", Care.Ship => "Wounds and fractures treated",
         Care.Wake => "Conscious again", _ => "Splint applied"
     };
 
     internal static string Reason(Blackout cause) => cause switch
     {
-        Blackout.Air => "out of air", Blackout.Bleeding => "blood loss",
+        Blackout.Cardiac => "cardiac arrest", Blackout.Air => "out of air", Blackout.Bleeding => "blood loss",
         Blackout.Fall => "fall", Blackout.Hit => "impact",
         Blackout.Blast => "blast", _ => "shock"
     };
@@ -203,7 +203,9 @@ internal abstract class PanelLayout
         else if(!remote && body.ReliefSeconds>0) Label(374,62,144,14,$"Relief {Math.Ceiling(body.ReliefSeconds)}s",Good,true,true);
         else if(remote && body.Reading!=0) Label(380,62,138,14,$"Pain {(body.Reading>>15)&127}%",Text,false,true);
         string next=Priority(state,remote,body.ExamKey);
-        if(!remote) Label(204,81,314,13,body.Life.Precision,Text);
+        int patient=remote?body.Reading:body.Monitor;
+        if(TraumaState.DoseStage(patient)>=2) Label(204,81,314,13,TraumaState.Warning(patient),Danger,true);
+        else if(!remote) Label(204,81,314,13,body.Life.Precision,Text);
         else if(body.Treatment==Care.None) Label(204,81,314,13,next,Accent,true);
         LimbRow(body, Limb.LeftArm, 104);
         LimbRow(body, Limb.RightArm, 140);

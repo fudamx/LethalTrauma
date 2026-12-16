@@ -240,6 +240,8 @@ public sealed partial class Plugin
         if(region==Site.None || (Body.LostArms==2 && Examination.Zone(region)!=CheckZone.Chest)) return;
         physical=true;showPanel=false;
         prompt=Examination.Zone(region) switch { CheckZone.Mask=>"Checking airflow",CheckZone.Chest=>"Listening to pulse",_=>"Checking "+region };
+        int reading=link.Reading(focus);
+        if(TraumaState.DoseStage(reading)>=2) prompt+=" / "+TraumaState.Warning(reading);
         handled=true;
     }
     Vector3 look;

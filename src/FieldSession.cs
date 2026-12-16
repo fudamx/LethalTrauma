@@ -140,9 +140,9 @@ internal sealed partial class FieldSession
         byte stress=Acoustics.Status(body.Life.Stage,body.Blood,body.Life.SpO2);
         if(body.Web>0) stress|=32;
         if(body.Life.Scuffs>0) stress|=64;
-        if (stress==lastStress && report == last && lastPose==pose && lastReserve==(body.Monitor&(TraumaState.ReserveBit|TraumaState.DoseBit)) && previous.Low==anatomy.Low && previous.High==anatomy.High && Time.time < heartbeat && lastHeld == held) return;
+        if (stress==lastStress && report == last && lastPose==pose && lastReserve==(body.Monitor&(TraumaState.ReserveBit|TraumaState.DoseMask)) && previous.Low==anatomy.Low && previous.High==anatomy.High && Time.time < heartbeat && lastHeld == held) return;
         previous=anatomy; lastPose=pose;
-        lastReserve=body.Monitor&(TraumaState.ReserveBit|TraumaState.DoseBit);
+        lastReserve=body.Monitor&(TraumaState.ReserveBit|TraumaState.DoseMask);
         lastHeld = held;
         lastStress=stress;
         last = report;
@@ -441,7 +441,6 @@ internal sealed partial class FieldSession
                 }
                 if(c==Care.Bandage && (recipient.State&Report.Heavy)!=0) needed|=Report.Heavy;
                 // Reserve and transfusion use telemetry, never mask the Active flag.
-                if(c==Care.Epinephrine) recipient.Reading|=TraumaState.DoseBit;
                 else if(c==Care.Transfusion || c==Care.Tank)
                 {
                     if(c==Care.Tank) recipient.Reading|=TraumaState.ReserveBit;
