@@ -321,6 +321,8 @@ namespace LethalTrauma
         internal static bool WithinReach(ulong a, Vector3 b) => near;
         internal static PlayerControllerB? lookingAt;
         internal static Site aimedSite=Site.None;
+        internal static Site Stump(PlayerControllerB p,PlayerControllerB? target,Report state)=>
+            (uint)aimedSite<12 && (state&TraumaState.Flag((Limb)((int)aimedSite/3)))!=0?(Site)(3*((int)aimedSite/3)):Site.None;
         internal static Site AimSite(PlayerControllerB player,PlayerControllerB target)=>aimedSite;
         internal static PlayerControllerB? Aim(PlayerControllerB p, FieldSession link, bool rescue=false) => lookingAt;
         internal static bool Floor(PlayerControllerB p, out Vector3 v) { v = default; return true; }

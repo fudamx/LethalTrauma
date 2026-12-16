@@ -43,7 +43,7 @@ internal abstract class PanelLayout
     internal static string Completed(Care care) => care switch
     {
         Care.Oxygen=>"Air restored", Care.Relief=>"Pain relief / 45 s",
-        Care.Pressure=>"Bleeding stopped", Care.Tank=>"Oxygen reserve ready", Care.Epinephrine=>"Epinephrine injected", Care.Transfusion=>"Blood restored",
+        Care.Pressure=>"Bleeding stopped", Care.Tank=>"Oxygen reserve ready", Care.Prosthetic or Care.Bionic=>"Prosthesis attached", Care.Epinephrine=>"Epinephrine injected", Care.Transfusion=>"Blood restored",
         Care.Bandage => "Dressing applied", Care.Ship => "Wounds and fractures treated",
         Care.Wake => "Conscious again", _ => "Splint applied"
     };
@@ -60,7 +60,7 @@ internal abstract class PanelLayout
         Care.LeftArm=>"Splint left arm", Care.RightArm=>"Splint right arm",
         Care.LeftLeg=>"Splint left leg", Care.RightLeg=>"Splint right leg",
         Care.Oxygen=>"Oxygen", Care.Relief=>"Pain relief",
-        Care.Pressure=>"Pressure dressing", Care.Tank=>"Connect tank", Care.Epinephrine=>"Inject", Care.Transfusion=>"Transfusion",
+        Care.Pressure=>"Pressure dressing", Care.Tank=>"Connect tank", Care.Prosthetic or Care.Bionic=>"Fit prosthesis", Care.Epinephrine=>"Inject", Care.Transfusion=>"Transfusion",
         Care.Bandage => "Bandage", Care.Leg => "Splint leg", Care.Arm => "Splint arm",
         Care.Wake => "Revive", Care.Ship => "Ship treatment", _ => ""
     };
@@ -205,6 +205,7 @@ internal abstract class PanelLayout
         string next=Priority(state,remote,body.ExamKey);
         int patient=remote?body.Reading:body.Monitor;
         if(TraumaState.DoseStage(patient)>=2) Label(204,81,314,13,TraumaState.Warning(patient),Danger,true);
+        else if(TraumaState.Covered(body.ExamSockets)!=0) Label(204,81,314,12,TraumaState.Devices(body.ExamSockets),Accent,true);
         else if(!remote) Label(204,81,314,13,body.Life.Precision,Text);
         else if(body.Treatment==Care.None) Label(204,81,314,13,next,Accent,true);
         LimbRow(body, Limb.LeftArm, 104);

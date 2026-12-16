@@ -204,6 +204,8 @@ internal static class SupplyImages
                 rgb=y>20?0xB49149:Mathf.Abs(y)<5?0xF5F5E9:0x358D99;
             else if(kind==Supply.Pressure && x<22 && Mathf.Abs(y)<15)
                 rgb=x<8?0x6B2837:Mathf.Abs(y)>11?0x5D6140:0xB7B59B;
+            else if((kind==Supply.Prosthetic || kind==Supply.Bionic) && x<12 && Mathf.Abs(y)<28)
+                rgb=Mathf.Abs(y)>18?(kind==Supply.Bionic?0x45DFEF:0xDF892C):x>6?0xB3BDCA:0x293340;
             else if(kind==Supply.Epinephrine && x<6 && Mathf.Abs(y)<27)
                 rgb=y>17?0x31679F:y< -16?0xDD4823:Mathf.Abs(y)<9?0xF5EFDF:0xE9AF29;
             else if(kind==Supply.BloodBag && x<15 && Mathf.Abs(y)<22)

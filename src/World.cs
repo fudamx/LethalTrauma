@@ -74,6 +74,34 @@ internal static partial class World
         return p!=null && q!=null && (p.transform.position-q.transform.position).sqrMagnitude<=2.2f*2.2f && WithinReach(a,b);
     }
 
+    internal static Site Stump(PlayerControllerB player,PlayerControllerB? patient,Report state)
+    {
+        if(player.gameplayCamera==null) return Site.None;
+        var view=player.gameplayCamera.transform;
+        var skin=(patient??player).thisPlayerModel;
+        if(skin==null || skin.rootBone==null) return Site.None;
+        Site best=Site.None;
+        float score=-1;
+        int count=0;
+        Site only=Site.None;
+        for(int i=0;i<4;i++)
+        {
+            if((state&TraumaState.Flag((Limb)i))==0) continue;
+            only=(Site)(3*i);
+            count++;
+            var bone=ProstheticView.Bone(skin,i,0);
+            if(bone==null) continue;
+            var point=bone.position;
+            var next=ProstheticView.Bone(skin,i,1);
+            if(next!=null) point=Vector3.Lerp(point,next.position,.22f);
+            var delta=point-view.position;
+            float dot=Vector3.Dot(view.forward,delta.normalized);
+            if(patient!=null && (dot<.8f || Vector3.Cross(view.forward,delta).magnitude>.23f || !Clear(view.position,point))) continue;
+            if(dot>score) {score=dot; best=only;}
+        }
+        return patient==null && count==1?only:best;
+    }
+
     internal static Site AimSite(PlayerControllerB player,PlayerControllerB target)
     {
         if(player.gameplayCamera==null) return Site.None;
@@ -177,6 +205,16 @@ internal static partial class World
             Part(model,PrimitiveType.Cube,Vector3.up*.015f,new Vector3(.085f,.06f,.051f),0xEAE6D3);
             foreach(float side in new[]{-.034f,.034f})
                 Part(model,PrimitiveType.Cylinder,new Vector3(side,-.125f,0),new Vector3(.019f,.017f,.019f),0xF3EBD7);
+        }
+        else if(kind==Supply.Prosthetic || kind==Supply.Bionic)
+        {
+            int trim=kind==Supply.Bionic?0x45DFEF:0xDF892C;
+            Part(model,PrimitiveType.Cylinder,Vector3.zero,new Vector3(.085f,.18f,.085f),0x293340);
+            for(int i=-1;i<=1;i+=2)
+            {
+                Part(model,PrimitiveType.Cylinder,Vector3.up*i*.145f,new Vector3(.125f,.025f,.125f),trim);
+                Part(model,PrimitiveType.Cylinder,Vector3.right*i*.054f,new Vector3(.023f,.12f,.023f),0xB3BDCA);
+            }
         }
         else if(kind==Supply.Epinephrine)
         {

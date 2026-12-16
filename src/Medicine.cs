@@ -7,7 +7,7 @@ internal static class Medicine
     internal static ulong Pose(TraumaState body)=>
         ((ulong)(body.Wound==Site.None?0:1+(int)body.Wound)<<3) |
         ((ulong)body.Dressings<<8) | ((ulong)body.Compression<<28) |
-        ((ulong)body.Treatment<<48) | (body.SelfCare?1UL<<53:0) | ((ulong)body.Prosthetics<<56);
+        ((ulong)body.Treatment<<48) | (body.SelfCare?1UL<<53:0) | ((ulong)body.SocketStatus<<56);
     internal static Site Wound(ulong pose)=>Decode((int)((pose>>3)&31));
     internal static Site Decode(int code)=>code>0 && code<=(int)Site.None?(Site)(code-1):Site.None;
     internal static int Dressings(ulong pose)=>(int)((pose>>8)&0xfffff);
@@ -25,6 +25,7 @@ internal static class Medicine
         s>=Site.LeftShoulder && s<=Site.RightHand;
     internal static bool Targets(Care care,Site aimed,Site wound)
     {
+        if(TraumaState.Attaching(care)) return (uint)aimed<12;
         if(aimed==Site.None) return true;
         if(care==Care.Epinephrine) return InjectionSite(aimed);
         if(TraumaState.Specific(care)) return (int)aimed/3==(int)TraumaState.Area(care);
@@ -39,13 +40,15 @@ internal static class Medicine
         return TraumaState.Exact((state&Report.Leg)!=0?Care.Leg:Care.Arm,state);
     }
 
-    internal static string Readout(Supply device,int data,Report state,Anatomy chart)
+    internal static string Readout(Supply device,int data,Report state,Anatomy chart,byte sockets=0)
     {
         if(data==0 || (state&Report.Active)==0) return "NO SIGNAL";
         string text=$"{data&255} BPM    SpO2 {(data>>22)&127}%";
         if(device!=Supply.Scanner) return text;
         if(TraumaState.DoseStage(data)>0) text+="\n"+TraumaState.Warning(data);
         text+=$"\nBLOOD {(data>>8)&127}%    PAIN {(data>>15)&127}%";
+        string devices=TraumaState.Devices(sockets);
+        if(devices!="") text+="\n"+devices;
         string issues=(state&Report.Internal)!=0?"INTERNAL ": "";
         if((state&Report.Blood)!=0) issues+=(state&Report.Heavy)!=0?"HEAVY BLEED ":"BLEED ";
         for(int i=0;i<4;i++)

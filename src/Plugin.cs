@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.38.1")]
+[BepInPlugin(Id, "Lethal Trauma", "0.39.0")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -122,7 +122,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             InstallLatePose();
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.38.1 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.39.0 loaded.");
         }
         catch (Exception ex)
         {
@@ -637,18 +637,27 @@ public sealed partial class Plugin : BaseUnityPlugin
         {
             var chart=practice?Training.Patient.Details:target==null?Body.Details:link.Details(id);
             measuredWith=Cases.Id(Cases.Held(p));
-            Measurement=Medicine.Readout(kind,reading,state,chart);
+            Measurement=Medicine.Readout(kind,reading,state,chart,practice?Training.Patient.SocketStatus:target==null?Body.SocketStatus:(byte)(link.Pose(id)>>56));
             return;
         }
         aimedSite=target!=null && !practice && (kind==Supply.Bandage || kind==Supply.Pressure || kind==Supply.Splint || kind==Supply.Epinephrine)
             ?World.AimSite(p,target):Site.None;
         var c=kind switch
         {
+            Supply.Prosthetic=>Care.Prosthetic, Supply.Bionic=>Care.Bionic,
             Supply.Epinephrine=>Care.Epinephrine, Supply.Pressure=>Care.Pressure, Supply.Tank=>Care.Tank, Supply.BloodBag=>Care.Transfusion,
             Supply.Bandage=>Care.Bandage, Supply.Oxygen=>Care.Oxygen, Supply.Relief=>Care.Relief,
             Supply.Splint=>Medicine.Splint(state,aimedSite),
             _=>Care.None
         };
+        if(TraumaState.Attaching(c))
+        {
+            if(target!=null && !practice && !World.InjectionRange(link.Id,id)) {Notify("Move within 2.2 m");return;}
+            aimedSite=World.Stump(p,practice?null:target,state);
+            if(aimedSite==Site.None) {Notify("Aim at a missing limb");return;}
+            byte status=practice?Training.Patient.SocketStatus:target==null?Body.SocketStatus:(byte)(link.Pose(id)>>56);
+            if(!TraumaState.CanFit(state,status,aimedSite)){Notify("Stop stump bleeding first");return;}
+        }
         var wound=practice?Training.Patient.Wound:target==null?Body.Wound:Medicine.Wound(link.Pose(id));
         if(c==Care.Epinephrine && target!=null && !practice && (!Medicine.InjectionSite(aimedSite) || !World.InjectionRange(link.Id,id)))
         { Notify("Aim at torso or arm / 2.2 m"); return; }
@@ -826,6 +835,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         bool remote=showPanel && (practice || target!=null) && (!self || help);
         Body.Subject=remote?practice?"Training":target!.playerUsername:"";
         Body.Exam=remote?report:Body.State();
+        Body.ExamSockets=remote?practice?Training.Patient.SocketStatus:(byte)(link.Pose(target!.actualClientId)>>56):Body.SocketStatus;
         Body.ExamDetails=remote?practice?Training.Patient.Details:link.Details(target!.actualClientId):Body.Details;
         Body.ExamHealth=remote?practice?Training.Health:target!.health:p.health;
         Body.Reading=remote?practice?Training.Patient.Monitor:link.Reading(target!.actualClientId):Body.Monitor;
@@ -835,7 +845,10 @@ public sealed partial class Plugin : BaseUnityPlugin
         {
             bool other=patientId!=link.Id;
             var velocity=p.thisController?.velocity??Vector3.zero;
-            if(procedure==Care.Epinephrine && other && !practice && !World.InjectionRange(link.Id,patientId) ||
+            if(TraumaState.Attaching(procedure) &&
+                (World.Stump(p,other && !practice?target:null,other?report:Body.State())!=aimedSite ||
+                !TraumaState.CanFit(other?report:Body.State(),!other?Body.SocketStatus:practice?Training.Patient.SocketStatus:(byte)(link.Pose(patientId)>>56),aimedSite)) ||
+                (procedure==Care.Epinephrine || TraumaState.Attaching(procedure)) && other && !practice && !World.InjectionRange(link.Id,patientId) ||
                 Body.Treatment!=procedure || applying!=Cases.Id(Cases.Held(p)) ||
                 other && (practice?patientId!=Training.Id:target==null || patientId!=target.actualClientId) ||
                 !TraumaState.Indicated(procedure,other?report:Body.State(),
@@ -856,6 +869,15 @@ public sealed partial class Plugin : BaseUnityPlugin
         var heldKind=link.Held(Cases.Held(p));
         if(heldKind!=Supply.Empty)
         {
+            if(heldKind==Supply.Prosthetic || heldKind==Supply.Bionic)
+            {
+                var socket=World.Stump(p,practice?null:target,practice||target!=null?report:Body.State());
+                var status=practice?Training.Patient.SocketStatus:target==null?Body.SocketStatus:(byte)(link.Pose(target.actualClientId)>>56);
+                prompt=socket==Site.None?"Aim at a missing limb":
+                    (TraumaState.Socket(status,(int)socket/3)==3?"Stop bleeding / ":"[Hold LMB] Fit / ")+
+                    (target==null?"Self":target.playerUsername)+" / "+(Limb)((int)socket/3);
+                return;
+            }
             prompt=(!practice && (heldKind==Supply.Tank || heldKind==Supply.Oxygen)?"[LMB] Connect / disconnect ":
                 MedicalKit.Instant(heldKind)?"[LMB] ":"[Hold LMB] ")+MedicalKit.Name(heldKind)+" / "+(practice?"Training":target==null?"Self":target.playerUsername);
             return;

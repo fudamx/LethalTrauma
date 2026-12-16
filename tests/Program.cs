@@ -325,7 +325,7 @@ foreach(bool cry271 in new[]{true,false})
     Check(Array.TrueForAll(clip271,x=>Math.Abs(x)<=1) && Array.Exists(clip271,x=>Math.Abs(x)>.01f),"audible bounded sever clip "+cry271);
 }
 {
-    int[] costs={60,8,14,20,12,30,16,35,120,50,75};
+    int[] costs={60,8,14,20,12,30,16,35,120,50,75,45,40,110};
     for(int i=1;i<costs.Length;i++)
     {
         var item=(Supply)i;
@@ -930,7 +930,7 @@ Check(life.Pulse<75 && life.AirMultiplier==1,"pulse recovers at rest");
 life.Reset();
 var bag = Stocked(2);
 Check(bag.Pounds == 6 && MedicalKit.BasePounds(Supply.Bandage)==2 && MedicalKit.BasePounds(Supply.Splint)==4, "initial 12 lb reduce to 6 lb");
-Check(!bag.Replace(0,Supply.Bandage,(Supply)12), "unrecognized supply rejected");
+Check(!bag.Replace(0,Supply.Bandage,(Supply)14), "unrecognized supply rejected");
 var originalStock = bag.Pack();
 bag.Load(255);
 Check(bag.Pack()==originalStock, "bad encoded stock rejected");
@@ -1538,6 +1538,53 @@ Check(patient.Kit.Id == 12 && patient.Kit.Pounds == 4, "heartbeat restores late 
 Hold(local,null);
 Tick();
 
+{
+    plugin.Body.Reset();
+    patient.Reset();
+    patient.Sever(Limb.RightArm);
+    patientLink.Publish(patient.State());
+    World.lookingAt=other;
+    World.aimedSite=Site.RightForearm;
+    var hydraulic=Give(local,Supply.Bionic);
+    local.ActivateItem_performed();Tick();
+    Check(hydraulic.IsSpawned && plugin.Body.Treatment==Care.None,"open stump rejects attachment");
+    patient.ApplyCare(Care.Bandage);
+    patientLink.Publish(patient.State());Tick();
+    local.ActivateItem_performed();Tick();
+    Check(hydraulic.IsSpawned && plugin.Body.Treatment==Care.None,"partial dressing still bleeds");
+    patient.ApplyCare(Care.Bandage);
+    patientLink.Publish(patient.State());Tick();
+    World.aimedSite=Site.LeftShoulder;
+    local.ActivateItem_performed();Tick();
+    Check(hydraulic.IsSpawned && plugin.Body.Treatment==Care.None,"healthy side rejected");
+    World.aimedSite=Site.RightShoulder;
+    local.ActivateItem_performed();Tick(.3f);
+    World.injectionNear=false;Tick();World.injectionNear=true;
+    Check(hydraulic.IsSpawned && plugin.Body.Treatment==Care.None,"prosthesis out of range cancels");
+    local.ActivateItem_performed();Tick(.4f);
+    World.aimedSite=Site.Chest;Tick();
+    Check(hydraulic.IsSpawned && plugin.Body.Treatment==Care.None,"lost stump cancels");
+    World.aimedSite=Site.RightShoulder;
+    patientLink.Publish(patient.State());Tick();
+    local.ActivateItem_performed();
+    Tick(2);patientLink.Publish(patient.State());Tick(2.2f);
+    Check(!hydraulic.IsSpawned && patient.Fitted(Limb.RightArm)==Prosthesis.Bionic &&
+        plugin.Body.Prosthetics==0,"remote installation only affects patient");
+    patientLink.Publish(patient.State());Tick();
+    Check(Medicine.Readout(Supply.Scanner,patient.Monitor,patient.State(),default,patient.SocketStatus).Contains("RA BIONIC"),"scanner distinguishes bionic arm");
+    World.lookingAt=null;
+    plugin.Body.Sever(Limb.LeftLeg);
+    plugin.Body.ApplyCare(Care.Pressure);
+    plugin.Body.Sever(Limb.RightArm);
+    Tick();
+    World.aimedSite=Site.LeftThigh;
+    var mechanical=Give(local,Supply.Prosthetic);
+    local.ActivateItem_performed();
+    Tick(plugin.Body.Duration+.2f);
+    Check(!mechanical.IsSpawned && plugin.Body.Fitted(Limb.LeftLeg)==Prosthesis.Basic && plugin.Body.Bleeding>0,"separate stump status and self attachment");
+    World.aimedSite=Site.None;
+    plugin.Body.Reset();patient.Reset();patientLink.Publish(patient.State());Tick();
+}
 // Two real FieldSessions sharing a host and two different physical bags.
 {
     plugin.Body.Reset();

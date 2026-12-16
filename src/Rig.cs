@@ -1656,12 +1656,40 @@ internal sealed partial class Rig
         skin.sharedMesh=fixedSuit;
     }
 
+    void InspectFittings(PlayerControllerB player,byte fittings)
+    {
+        if(player.isHoldingObject || player.isClimbingLadder || player.inSpecialInteractAnimation ||
+            player.gameplayCamera==null || player.playerBodyAnimator==null || player.thisPlayerModel==null) return;
+        var view=player.gameplayCamera.transform;
+        float weight=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.58f,.95f,-view.forward.y));
+        if(weight<=0) return;
+        var animator=player.playerBodyAnimator;
+        if(!reach.TryGetValue(animator,out var chain)) reach[animator]=chain=ArmBones(player,animator);
+        for(int i=0;i<2;i++)
+        {
+            if(TraumaState.Socket(fittings,i+2) is not (1 or 2)) continue;
+            var arm=chain[3*i]; var elbow=chain[3*i+1]; var hand=chain[3*i+2];
+            if(arm==null || elbow==null || hand==null || view.IsChildOf(arm)) continue;
+            var forward=player.transform.forward;
+            var side=player.transform.right*(i==0?-1:1);
+            void Aim(Transform joint,Transform end,Vector3 direction)
+            {
+                Save(joint);
+                var turn=Quaternion.FromToRotation(end.position-joint.position,direction);
+                joint.rotation=Quaternion.Slerp(Quaternion.identity,turn,weight)*joint.rotation;
+            }
+            Aim(arm,elbow,Vector3.down+forward*.42f+side*.24f);
+            Aim(elbow,hand,Vector3.down*.5f+forward-side*.28f);
+        }
+    }
+
     internal void Apply(PlayerControllerB? owner, TraumaState body, FieldSession link)
     {
         var round = StartOfRound.Instance;
         if (round == null || round.allPlayerScripts == null) return;
         wristTargets.Clear();
-        Sleeves(owner,body.State());
+        prostheses.Begin();
+        Sleeves(owner,body.State()|TraumaState.Covered(body.Prosthetics));
         spiral.Update(link);
         activeFalls.Clear();
         seen.Clear();
@@ -1674,6 +1702,15 @@ internal sealed partial class Rig
             bool prone=((p==owner?flags:link.Read(id))&Report.Prone)!=0;
             bool coil=(flags & Report.Spring)!=0;
             var lost=flags & (Report.Loss|Report.Head);
+            byte sockets=p==owner?body.Prosthetics:(byte)(link.Pose(id)>>56);
+            var covered=TraumaState.Covered(sockets);
+            if(covered!=0 && p.isPlayerControlled && !p.isPlayerDead)
+            {
+                bool first=p==owner && !Native.Third && !body.Crawling && !body.Life.Down && !body.Carried;
+                if(first && (covered&Report.LostArms)!=0) InspectFittings(p,sockets);
+                prostheses.Show(p,sockets,first);
+                MaskExternal(p,lost|covered);
+            }
             var life=body.Life;
             float lean=p==owner && !body.Terminal && !life.Down?
                 Mathf.Max(life.ShockFade,Mathf.Max(life.HeadTilt,Mathf.Max(life.Panic,life.Gasp))):0;
@@ -1857,6 +1894,7 @@ internal sealed partial class Rig
             if(p!=owner) loss=link.Missing(p.actualClientId)|(loss&Report.Prone);
             if((loss&Report.Head)==0) HeldPose(p,p==owner,loss);
         }
+        prostheses.End();
         Plugin.Instance?.trails.MaskEnemies(this);
         MaskMimics();
         foreach(var target in wristTargets) target.hand.rotation=target.rotation;
@@ -1877,8 +1915,10 @@ internal sealed partial class Rig
         foreach (var mesh in old) { skins[mesh].Restore(mesh); skins.Remove(mesh); }
     }
 
+    readonly ProstheticView prostheses=new();
     internal void Close()
     {
+        prostheses.Begin(); prostheses.End();
         Restore();
         ResetSleeves();
 

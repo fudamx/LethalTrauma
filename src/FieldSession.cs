@@ -23,6 +23,7 @@ internal sealed partial class FieldSession
         internal Packet Begin;
         internal Anatomy Detail;
         internal int Reading;
+        internal ulong Pose;
         internal byte Stress;
         internal Report Awaiting;
         internal float Deadline;
@@ -293,7 +294,7 @@ internal sealed partial class FieldSession
             if((entry.State&Report.Treating)!=0 && (incoming&Report.Treating)==0) entry.Begin=default;
             entry.State=incoming;
             if((incoming&Report.Active)==0){entry.dirty=false;entry.nextStain=0;}
-            entry.Stress=p.Stress; entry.Reading=p.Arg; entry.Detail=p.Detail;
+            entry.Pose=p.Peer; entry.Stress=p.Stress; entry.Reading=p.Arg; entry.Detail=p.Detail;
             // Do not reopen an already treated wound on an in-flight status.
             if((entry.Awaiting&Report.Heavy)!=0 && (incoming&Report.Heavy)==0)
                 entry.Awaiting&=~Report.Blood;
@@ -368,6 +369,8 @@ internal sealed partial class FieldSession
         bool free = (p.Op == Op.Begin || p.Op == Op.Complete) &&
             (p.Data == (int)Care.Wake || p.Data == (int)Care.Ship);
         bool treating=p.Op==Op.Begin || p.Op==Op.Complete;
+        if(treating && TraumaState.Attaching((Care)p.Data) && sender!=p.Peer && p.Peer!=Training.Id &&
+            !World.InjectionRange(sender,p.Peer)) { Reject(sender); return; }
         if(treating && (Care)p.Data==Care.Epinephrine && sender!=p.Peer && p.Peer!=Training.Id &&
             (!World.InjectionRange(sender,p.Peer) || !Medicine.InjectionSite(Medicine.Decode(p.Stock))))
         { Reject(sender); return; }
@@ -392,9 +395,13 @@ internal sealed partial class FieldSession
             { Reject(sender); return; }
             dummy=new Member();
             dummy.State=Training.Patient.State();
+            dummy.Pose=Medicine.Pose(Training.Patient);
             dummy.Reading=Training.Patient.Monitor;
         }
         var recipient=dummy??(members.TryGetValue(p.Peer,out var member)?member:null);
+        if(treating && TraumaState.Attaching((Care)p.Data) &&
+            (recipient==null || !TraumaState.CanFit(recipient.State,(byte)(recipient.Pose>>56),Medicine.Decode(p.Stock))))
+        { Reject(sender); return; }
         switch (p.Op)
         {
             case Op.Move:
@@ -434,6 +441,7 @@ internal sealed partial class FieldSession
                 if (!training && sender != p.Peer && (c == Care.Ship || !World.WithinReach(sender, p.Peer))) break;
                 if (c == Care.Ship && !World.OnShip(sender)) break;
                 if(c==Care.Wake && sender==p.Peer) break;
+                if(TraumaState.Attaching(c)) needed=TraumaState.Flag((Limb)((p.Stock-1)/3));
                 if(!free && (use==Supply.Empty || !drops.Remove(p.Arg))) break;
                 if(training)
                 {
@@ -447,7 +455,7 @@ internal sealed partial class FieldSession
                     if(c==Care.Tank) recipient.Reading|=TraumaState.ReserveBit;
                     else recipient.Reading|=127<<8;
                 }
-                else recipient.State &= ~needed;
+                else if(needed!=Report.Active) recipient.State &= ~needed;
                 if(c!=Care.Ship && needed!=Report.Active)
                 {
                     recipient.Awaiting|=needed;

@@ -72,7 +72,7 @@ internal sealed partial class FieldSession
     {
         if (to == Id) return;
         foreach (var x in members)
-            Reply(to,new Packet { Op=Op.Status, Stress=x.Value.Stress, Actor=x.Key, Data=(int)x.Value.State, Arg=x.Value.Reading, Detail=x.Value.Detail });
+            Reply(to,new Packet { Op=Op.Status, Stress=x.Value.Stress, Actor=x.Key, Peer=x.Value.Pose, Data=(int)x.Value.State, Arg=x.Value.Reading, Detail=x.Value.Detail });
         foreach (var item in parts.Values)
         {
             var snapshot = item;

@@ -234,7 +234,7 @@ internal sealed partial class Vitals
     }
 }
 
-internal enum Supply { Empty, Bandage, Splint, Oxygen, Relief, Monitor, Pressure, Tank, Scanner, BloodBag, Stretcher, Epinephrine }
+internal enum Supply { Empty, Bandage, Splint, Oxygen, Relief, Monitor, Pressure, Tank, Scanner, BloodBag, Stretcher, Epinephrine, Prosthetic, Bionic }
 
 internal sealed class MedicalKit
 {
@@ -250,23 +250,24 @@ internal sealed class MedicalKit
         Id = id;
     }
     internal static bool Instant(Supply item)=>item==Supply.Monitor || item==Supply.Scanner || item==Supply.Stretcher;
-    public static bool Accepts(Supply value)=>value>=Supply.Bandage && value<=Supply.Epinephrine;
+    public static bool Accepts(Supply value)=>value>=Supply.Bandage && value<=Supply.Bionic;
     public static string Name(Supply value)=>value switch
     {
         Supply.Bandage=>"Sterile Bandage", Supply.Pressure=>"Pressure Bandage",
         Supply.Oxygen=>"Oxygen Mask", Supply.Relief=>"Painkillers", Supply.Monitor=>"Pulse Oximeter",
+        Supply.Prosthetic=>"Basic Mechanical Prosthetic", Supply.Bionic=>"Bionic Hydraulic Prosthetic",
         Supply.Epinephrine=>"Epinephrine Auto-Injector", Supply.Tank=>"Oxygen Tank", Supply.Scanner=>"Medical Scanner", Supply.BloodBag=>"Blood Bag",
         _=>value.ToString()
     };
     public static int Price(Supply value)=>value switch
     {
         Supply.Bandage=>8, Supply.Splint=>14, Supply.Oxygen=>20, Supply.Relief=>12, Supply.Monitor=>30,
-        Supply.Pressure=>16, Supply.Tank=>35, Supply.Scanner=>120, Supply.BloodBag=>50, Supply.Epinephrine=>45, Supply.Stretcher=>75, _=>60
+        Supply.Pressure=>16, Supply.Tank=>35, Supply.Scanner=>120, Supply.BloodBag=>50, Supply.Prosthetic=>40, Supply.Bionic=>110, Supply.Epinephrine=>45, Supply.Stretcher=>75, _=>60
     };
     public static int BasePounds(Supply value)=>value switch
     {
         Supply.Bandage=>2, Supply.Splint=>4, Supply.Oxygen=>6, Supply.Relief=>1, Supply.Monitor=>2,
-        Supply.Pressure=>3, Supply.Tank=>15, Supply.Scanner=>6, Supply.BloodBag=>3, Supply.Epinephrine=>1, Supply.Stretcher=>18, _=>0
+        Supply.Pressure=>3, Supply.Tank=>15, Supply.Scanner=>6, Supply.BloodBag=>3, Supply.Prosthetic=>6, Supply.Bionic=>4, Supply.Epinephrine=>1, Supply.Stretcher=>18, _=>0
     };
     public float Pounds
     {
@@ -327,7 +328,7 @@ internal sealed class MedicalKit
         bool extended=(packed&Extended)!=0;
         int bits=extended?4:3;
         if(packed<0 || packed>=(extended?Extended*2:4096)) return false;
-        int limit=(int)(extended?Supply.Epinephrine:Supply.Monitor);
+        int limit=(int)(extended?Supply.Bionic:Supply.Monitor);
         for(int i=0;i<Size;i++) if(((packed>>(bits*i))&((1<<bits)-1))>limit) return false;
         return true;
     }
@@ -342,6 +343,7 @@ internal sealed class MedicalKit
     public static Supply Required(Care care) => care switch
     {
         Care.Pressure=>Supply.Pressure, Care.Tank=>Supply.Tank, Care.Transfusion=>Supply.BloodBag, Care.Epinephrine=>Supply.Epinephrine,
+        Care.Prosthetic=>Supply.Prosthetic, Care.Bionic=>Supply.Bionic,
         Care.Oxygen=>Supply.Oxygen, Care.Relief=>Supply.Relief, Care.Bandage => Supply.Bandage, Care.Leg or Care.Arm or Care.LeftLeg or Care.RightLeg or Care.LeftArm or Care.RightArm => Supply.Splint, _ => Supply.Empty
     };
 

@@ -38,7 +38,7 @@ internal sealed partial class FieldSession
             if(exams.TryGetValue(sender,out var old) && old.expires-Time.time>.36f && old.target==p.Peer && (int)old.site==p.Arg) return;
             var target=World.Player(p.Peer);
             if(target==null || sender==p.Peer || who.isHoldingObject || BusyWithCarry(sender) ||
-                cot==sender || (uint)p.Arg>=(uint)Site.None || !Eligible(p.Peer) ||
+                cot==sender || (uint)p.Arg>=(uint)Site.None || (!Eligible(p.Peer) && TraumaState.Covered((byte)(Pose(p.Peer)>>56))==0) ||
                 !World.WithinReach(sender,p.Peer) || Vector3.Distance(who.transform.position,target.transform.position)>2.2f) return;
             Announce(new Packet{Op=Op.RescueAction,Data=p.Data,Actor=sender,Peer=p.Peer,Arg=p.Arg});
         }
@@ -223,7 +223,7 @@ public sealed partial class Plugin
         sampling=true;
         bool posed=sampleFrame+1==Time.frameCount && sampled!=Cases.NoId;
         var patient=posed?World.Player(sampled):World.Aim(p,link);
-        if(patient==null || !link.Eligible(patient.actualClientId) ||
+        if(patient==null || (!link.Eligible(patient.actualClientId) && TraumaState.Covered((byte)(link.Pose(patient.actualClientId)>>56))==0) ||
             Vector3.Distance(p.transform.position,patient.transform.position)>2.2f) {focus=Cases.NoId;return;}
         if(focus!=patient.actualClientId || Time.time>=nextProbe)
         {
@@ -240,6 +240,8 @@ public sealed partial class Plugin
         if(region==Site.None || (Body.LostArms==2 && Examination.Zone(region)!=CheckZone.Chest)) return;
         physical=true;showPanel=false;
         prompt=Examination.Zone(region) switch { CheckZone.Mask=>"Checking airflow",CheckZone.Chest=>"Listening to pulse",_=>"Checking "+region };
+        string devices=TraumaState.Devices((byte)(link.Pose(focus)>>56));
+        if(devices!="") prompt+=" / "+devices;
         int reading=link.Reading(focus);
         if(TraumaState.DoseStage(reading)>=2) prompt+=" / "+TraumaState.Warning(reading);
         handled=true;
@@ -493,7 +495,7 @@ internal sealed partial class Rig
         foreach(var p in StartOfRound.Instance.allPlayerScripts)
         {
             if(p==null || p==owner || p.isPlayerDead || !p.isPlayerControlled ||
-                !link.Eligible(p.actualClientId) || Vector3.Distance(owner.transform.position,p.transform.position)>2.2f ||
+                (!link.Eligible(p.actualClientId) && TraumaState.Covered((byte)(link.Pose(p.actualClientId)>>56))==0) || Vector3.Distance(owner.transform.position,p.transform.position)>2.2f ||
                 !World.WithinReach(owner.actualClientId,p.actualClientId)) continue;
             var bones=Locations(p);
             if(bones==null) continue;

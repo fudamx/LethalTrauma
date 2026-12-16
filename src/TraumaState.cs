@@ -6,7 +6,7 @@ internal enum Limb { LeftLeg, RightLeg, LeftArm, RightArm, Head }
 internal enum Condition { Healthy, Broken, Splinted, Missing }
 [Flags]
 internal enum Impact { None = 0, Fall = 1, Blow = 2, Wound = 4 }
-internal enum Care { None, Bandage, Leg, Arm, Ship, Wake, LeftLeg, RightLeg, LeftArm, RightArm, Oxygen, Relief, Pressure, Tank, Transfusion, Epinephrine }
+internal enum Care { None, Bandage, Leg, Arm, Ship, Wake, LeftLeg, RightLeg, LeftArm, RightArm, Oxygen, Relief, Pressure, Tank, Transfusion, Epinephrine, Prosthetic, Bionic }
 
 // Pure game rules. A single instance belongs to the local player for one outing.
 internal sealed partial class TraumaState
@@ -70,7 +70,7 @@ internal sealed partial class TraumaState
     internal static Limb Area(Care c)=>(Limb)(c-Care.LeftLeg);
     internal static Report Need(Care c)=>Specific(c)?FractureBit(Area(c)):c switch
     {
-        Care.Leg=>Report.Leg, Care.Arm=>Report.Arm, Care.Bandage or Care.Pressure=>Report.Blood, Care.Tank or Care.Transfusion or Care.Epinephrine=>Report.Active,
+        Care.Leg=>Report.Leg, Care.Arm=>Report.Arm, Care.Bandage or Care.Pressure=>Report.Blood, Care.Tank or Care.Transfusion or Care.Epinephrine or Care.Prosthetic or Care.Bionic=>Report.Active,
         Care.Ship=>Report.Ship|Report.Injured, Care.Wake=>Report.Down,
         Care.Oxygen=>Report.LowAir, Care.Relief=>Report.Hurting, _=>Report.None
     };
@@ -203,6 +203,7 @@ internal sealed partial class TraumaState
             Life.Missing=Amputations;
             int removed=7<<(3*(int)limb);
             Dressings&=~removed; Compression&=~removed;
+            OpenStumps|=1<<(int)limb;
             Wound=limb<=Limb.RightLeg?Site.Pelvis:Site.Chest;
             cutAge=0; Bleeding = 2; Pain=1; bleedingTimer = 0; }
         return true;
@@ -326,6 +327,7 @@ internal sealed partial class TraumaState
 
     private void StopBleeding()
     {
+        OpenStumps=0;
         Wound=Site.None;
         Bleeding = 0;
         bleedingTimer = 0;
@@ -453,6 +455,11 @@ internal sealed partial class TraumaState
             case Care.Ship: Heal(); break;
             case Care.Wake: Life.Wake(); break;
             case Care.Tank: Reserve=true; break;
+            case Care.Prosthetic:
+            case Care.Bionic:
+                if(CanFit(State(),SocketStatus,aimed))
+                    Fit((Limb)((int)aimed/3),action==Care.Bionic?Prosthesis.Bionic:Prosthesis.Basic);
+                break;
             case Care.Epinephrine: Life.Inject(); break;
             case Care.Transfusion: Blood=Math.Min(1,Blood+.35f); break;
             case Care.Bandage when Bleeding==2:
