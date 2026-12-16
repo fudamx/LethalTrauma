@@ -17,7 +17,6 @@ public sealed partial class Plugin
     }
 }
 
-[HarmonyPatch(typeof(PlayerControllerB),"LateUpdate")]
 internal sealed class RespiratoryRig
 {
     sealed class Bone
@@ -116,10 +115,14 @@ internal sealed class RespiratoryRig
         }
         foreach(var bone in bones) bone.Apply(amplitude);
     }
-    [HarmonyPostfix]
-    static void Postfix(PlayerControllerB __instance)
+    internal static void ApplyFrame()
     {
-        var p=__instance;
+        var players=StartOfRound.Instance?.allPlayerScripts;
+        if(players==null) return;
+        foreach(var player in players) if(player!=null) ApplyPlayer(player);
+    }
+    static void ApplyPlayer(PlayerControllerB p)
+    {
         if(!p.isPlayerControlled || p.isPlayerDead) return;
         var life=Plugin.StateFor(p)?.Life;
         if(life!=null) For(p).Pose(p,true,life.Down?0:life.Chest);

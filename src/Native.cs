@@ -352,6 +352,7 @@ internal static partial class Native
     }
     internal static void Restore()
     {
+        HeadMotion.UndoGuard();
         firstPerson.Restore();
         foreach(var r in hidden)if(r!=null)r.forceRenderingOff=false;
         hidden.Clear();
@@ -501,8 +502,6 @@ internal static partial class Native
             }
             else if(firstPerson.Apply(owner,body))
             {
-                Hide(owner.thisPlayerModelLOD1);
-                Hide(owner.thisPlayerModelLOD2);
                 HideGear(owner);
                 // Some suits nest the actual glass below a costume container.
                 HideHead(owner.headCostumeContainerLocal,owner.localVisor);
@@ -543,37 +542,69 @@ internal static partial class Native
 // reversible before the next animation update, including on an F3 transition.
 internal sealed class FirstPersonSuit
 {
-    readonly List<(Transform node,Vector3 position)> shifted=new();
     readonly List<Material> slots=new();
     Material[] materials=System.Array.Empty<Material>();
     SkinnedMeshRenderer? bound,active,copy;
     Mesh? source,filtered;
-    Transform? chest,neck,root;
+    Transform? root;
     Camera? eyeCamera;
     Report removed;
     int[][]? faces;
-    bool enabled,off;
-    ShadowCastingMode shadows;
-    float lead;
-    internal string Status=>active==null?"Body inactive":$"{active.name} | local copy | eye +{lead:F2} m";
+    readonly List<SkinnedMeshRenderer> bodies=new();
+    readonly List<SkinnedMeshRenderer> candidates=new();
+    readonly List<(SkinnedMeshRenderer renderer,ShadowCastingMode mode)> suppressed=new();
+    internal string Status=>active==null?"Body inactive":$"{active.name} | local copy";
+
+    void CollectBodies(PlayerControllerB owner)
+    {
+        bodies.Clear();
+        owner.GetComponentsInChildren(true,candidates);
+        foreach(var r in candidates)
+        {
+            if(r==copy || r==owner.thisPlayerModelArms || r.sharedMesh==null) continue;
+            if(r==bound || r==owner.thisPlayerModelLOD1 || r==owner.thisPlayerModelLOD2 ||
+                (root!=null && r.rootBone==root && (r.sharedMesh==source ||
+                    r.sharedMesh.vertexCount==source!.vertexCount)))
+                bodies.Add(r);
+        }
+        candidates.Clear();
+    }
 
     void BeginCamera(ScriptableRenderContext context,Camera camera)
     {
-        if(copy!=null) copy.enabled=active!=null && faces==null && camera==eyeCamera && !Native.Third;
+        bool local=active!=null && camera==eyeCamera && !Native.Third;
+        if(copy!=null) copy.enabled=local && faces==null;
+        if(!local) return;
+        foreach(var r in bodies)
+        {
+            if(r==null || r.shadowCastingMode==ShadowCastingMode.ShadowsOnly) continue;
+            suppressed.Add((r,r.shadowCastingMode));
+            r.shadowCastingMode=ShadowCastingMode.ShadowsOnly;
+        }
     }
 
     void EndCamera(ScriptableRenderContext context,Camera camera)
     {
+        if(camera==eyeCamera) RestoreBodies();
+    }
+
+    void RestoreBodies()
+    {
         if(copy!=null) copy.enabled=false;
+        foreach(var entry in suppressed)
+            if(entry.renderer!=null) entry.renderer.shadowCastingMode=entry.mode;
+        suppressed.Clear();
     }
 
     void ReleaseCopy()
     {
+        RestoreBodies();
+        bodies.Clear();
         RenderPipelineManager.beginCameraRendering-=BeginCamera;
         RenderPipelineManager.endCameraRendering-=EndCamera;
         if(copy!=null){copy.enabled=false;Object.Destroy(copy.gameObject);}
         if(filtered!=null) Object.Destroy(filtered);
-        copy=null;filtered=null;faces=null;bound=null;source=null;root=neck=chest=null;
+        copy=null;filtered=null;faces=null;bound=null;source=null;root=null;
         slots.Clear();materials=System.Array.Empty<Material>();
     }
 
@@ -605,7 +636,7 @@ internal sealed class FirstPersonSuit
             copy.BakeMesh(temp);
             var moved=temp.vertices;
             var weights=new float[baseline.Length];
-            for(int i=0;i<weights.Length;i++) weights[i]=moved[i].x-baseline[i].x;
+            for(int i=0;i<weights.Length;i++) weights[i]=moved[i].x-baseline[i].x>.00001f?1:0;
             return weights;
         }
         finally
@@ -616,16 +647,10 @@ internal sealed class FirstPersonSuit
         }
     }
 
-    void Bind(SkinnedMeshRenderer skin,Animator animator,Report loss)
+    void Bind(SkinnedMeshRenderer skin,Report loss)
     {
         ReleaseCopy();
         bound=skin;source=skin.sharedMesh;root=skin.rootBone;removed=loss;
-        chest=root==null?null:root.Find("spine.001/spine.002/spine.003");
-        if(chest==null && animator!=null && animator.isHuman)
-            chest=animator.GetBoneTransform(HumanBodyBones.UpperChest) ?? animator.GetBoneTransform(HumanBodyBones.Chest);
-        neck=chest==null?null:chest.Find("spine.004");
-        if(neck==null && animator!=null && animator.isHuman)
-            neck=animator.GetBoneTransform(HumanBodyBones.Neck);
         var bones=skin.bones;
         var hide=new bool[bones.Length];
         for(int i=0;i<bones.Length;i++)
@@ -633,7 +658,7 @@ internal sealed class FirstPersonSuit
             for(var node=bones[i];node!=null && node!=root && node!=skin.transform;node=node.parent)
             {
                 var name=node.name.ToLowerInvariant();
-                if(MotionRules.EquipmentBone(name)){hide[i]=true;break;}
+                if(MotionRules.ArmBone(name) || MotionRules.EquipmentBone(name)){hide[i]=true;break;}
                 for(int limb=0;limb<4;limb++)
                     if((loss&TraumaState.Flag((Limb)limb))!=0 && BoneNames.Match(name,(Limb)limb))
                         hide[i]=true;
@@ -654,6 +679,24 @@ internal sealed class FirstPersonSuit
         if(source.isReadable && source.boneWeights is {Length:>0} skinning)
         {
             filtered=Object.Instantiate(source);
+            // The vanilla metarig bends its top spine forward during look-down.
+            // Recess just the local collar, tapering to zero at the hips. Work
+            // in bind space so re-binding during crouch uses the same offsets.
+            var bind=filtered.bindposes;
+            for(int i=0;i<bind.Length && i<bones.Length;i++)
+            {
+                if(bones[i]==null) continue;
+                var shift=bones[i].name switch
+                {
+                    "spine.003"=>new Vector3(0,-.124f,-.193f),
+                    "spine.002"=>new Vector3(0,-.003f,-.184f),
+                    "spine.001"=>new Vector3(0,-.021f,-.102f),
+                    "spine"=>new Vector3(0,-.008f,-.031f),
+                    _=>Vector3.zero
+                };
+                if(shift!=Vector3.zero) bind[i]=Matrix4x4.Translate(shift)*bind[i];
+            }
+            filtered.bindposes=bind;
             var pack=Rig.PackVertices(source);
             weight=new float[skinning.Length];
             float Part(int i,float value)=>(uint)i<(uint)hide.Length && hide[i]?value:0;
@@ -681,12 +724,9 @@ internal sealed class FirstPersonSuit
             if(faces!=null) faces[sub]=kept;
             filtered.SetTriangles(kept,sub,false);
         }
-        if(faces==null)
-        {
-            copy.sharedMesh=filtered;
-            RenderPipelineManager.beginCameraRendering+=BeginCamera;
-            RenderPipelineManager.endCameraRendering+=EndCamera;
-        }
+        if(faces==null) copy.sharedMesh=filtered;
+        RenderPipelineManager.beginCameraRendering+=BeginCamera;
+        RenderPipelineManager.endCameraRendering+=EndCamera;
     }
 
     void Draw(PlayerControllerB owner,SkinnedMeshRenderer skin,Camera cam)
@@ -726,12 +766,6 @@ internal sealed class FirstPersonSuit
         }
     }
 
-    void Move(Transform node,Vector3 delta)
-    {
-        shifted.Add((node,node.localPosition));
-        node.position+=delta;
-    }
-
     internal bool Apply(PlayerControllerB owner,TraumaState body)
     {
         var skin=owner.thisPlayerModel;
@@ -741,50 +775,18 @@ internal sealed class FirstPersonSuit
             return false;
         var loss=(body.State()&Report.Loss)|TraumaState.Covered(body.Prosthetics);
         if(bound!=skin || root!=skin.rootBone || source!=skin.sharedMesh || removed!=loss || copy==null)
-            Bind(skin,owner.playerBodyAnimator,loss);
+        {
+            Bind(skin,loss);
+            CollectBodies(owner);
+        }
         active=skin;
-        enabled=skin.enabled;off=skin.forceRenderingOff;shadows=skin.shadowCastingMode;
-        skin.enabled=true;skin.forceRenderingOff=false;
-        skin.shadowCastingMode=ShadowCastingMode.ShadowsOnly;
         Draw(owner,skin,camera);
-        var eye=camera.transform;
-        lead=0;
-        if(owner.isClimbingLadder || owner.inVehicleAnimation || owner.inSpecialInteractAnimation) return true;
-        // The spine's bind axes vary by suit. Measure depth in the character's
-        // forward frame so looking down never moves the eye into the floor.
-        var forward=owner.transform.forward;
-        float chestZ=chest==null?0:Vector3.Dot(chest.position-eye.position,forward);
-        float neckZ=neck==null?float.NegativeInfinity:Vector3.Dot(neck.position-eye.position,forward);
-        lead=MotionRules.BodyLead(body.Crawling,chestZ,0,-eye.forward.y,neckZ)+(body.Crawling?.08f:0);
-        if(lead<=0) return true;
-        if(Physics.SphereCast(eye.position,.065f,forward,out var wall,lead+.02f,
-            StartOfRound.Instance.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore))
-            lead=Mathf.Clamp(wall.distance-.02f,0,lead);
-        var delta=forward*lead;
-        Move(eye,delta);
-        var arms=owner.thisPlayerModelArms;
-        var frame=arms==null?null:arms.transform.parent;
-        if(frame!=null && frame.name=="ScavengerModelArmsOnly" && !frame.IsChildOf(eye) && !eye.IsChildOf(frame))
-            Move(frame,delta);
-        var glass=owner.localVisor;
-        if(glass!=null && !glass.IsChildOf(eye) && !eye.IsChildOf(glass) && (frame==null || !glass.IsChildOf(frame)))
-            Move(glass,delta);
         return true;
     }
 
     internal void Restore()
     {
-        for(int i=shifted.Count-1;i>=0;i--)
-        {
-            var entry=shifted[i];
-            if(entry.node!=null) entry.node.localPosition=entry.position;
-        }
-        shifted.Clear();
-        if(copy!=null) copy.enabled=false;
-        if(active!=null)
-        {
-            active.enabled=enabled;active.forceRenderingOff=off;active.shadowCastingMode=shadows;
-        }
+        RestoreBodies();
         active=null;eyeCamera=null;
     }
 

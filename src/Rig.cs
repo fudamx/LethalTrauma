@@ -14,12 +14,17 @@ internal sealed class LatePoseDriver : MonoBehaviour
     {
         if(plugin==null || !plugin.isActiveAndEnabled) return;
         plugin.RenderFrame();
-        plugin.ClampView();
     }
 }
 
 public sealed partial class Plugin
 {
+    partial void BeginView()
+    {
+        RespiratoryRig.ApplyFrame();
+        if(owner!=null) HeadMotion.Apply(owner);
+    }
+    partial void EndView()=>ClampView();
     partial void InstallLatePose()=>gameObject.AddComponent<LatePoseDriver>().plugin=this;
 }
 

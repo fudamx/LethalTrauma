@@ -36,7 +36,7 @@ internal static class MotionRules
         for(int i=0;i<indices.Length;i+=3)
         {
             int a=indices[i],b=indices[i+1],c=indices[i+2];
-            if(weight[a]>.5f && weight[b]>.5f && weight[c]>.5f) continue;
+            if(weight[a]>0 || weight[b]>0 || weight[c]>0) continue;
             indices[n++]=a;indices[n++]=b;indices[n++]=c;
         }
         if(n!=indices.Length) Array.Resize(ref indices,n);
@@ -46,12 +46,25 @@ internal static class MotionRules
     internal static bool FirstPerson(bool owner,bool third,bool living,bool incapacitated)=>
         owner && !third && living && !incapacitated;
 
-    internal static float BodyLead(bool crawl,float chestZ,float eyeZ,float downward=0,float neckZ=float.NegativeInfinity)
+    internal static float CameraRadius(float radius)=>Math.Clamp(radius,0,.12f);
+
+    // Smooth maximum with a flat tangent at the safety plane.
+    internal static float FloorHeight(float height,float feet)
     {
-        float t=Math.Clamp((downward-.25f)/.65f,0,1);
-        float pitch=t*t*(3-2*t);
-        float front=Math.Max(chestZ+(crawl?.50f:.36f),neckZ+.24f);
-        return Math.Clamp(front+.10f*pitch-eyeZ,0,crawl?1.1f:.65f);
+        float bottom=GlassRules.CameraHeight(feet,feet)+.001f;
+        if(!float.IsFinite(height) || height<=bottom-.04f) return bottom;
+        if(height>=bottom+.04f) return height;
+        float d=height-bottom+.04f;
+        return bottom+d*d/.16f;
+    }
+
+    internal static bool ArmBone(string name)
+    {
+        string key=name.ToLowerInvariant().Replace("_","").Replace("-","").Replace(".","");
+        return BoneNames.Sleeve(name)!=Report.None || key.Contains("shoulder") || key.Contains("clavicle")
+            || key.Contains("upperarm") || key.Contains("lowerarm") || key.Contains("forearm")
+            || key.Contains("hand") || key.Contains("finger") || key.Contains("thumb")
+            || key.Contains("wrist") || key.Contains("elbow") || key.StartsWith("armllower") || key.StartsWith("armrlower");
     }
 
     internal static float Downhill(float alignment,float normalY)

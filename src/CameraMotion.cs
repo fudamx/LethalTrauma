@@ -24,10 +24,30 @@ public sealed partial class Plugin
         var view=owner.gameplayCamera.transform;
         if(!Native.Third && !owner.inTerminalMenu && !owner.inSpecialInteractAnimation && !owner.IsInspectingItem)
             HeadMotion.FrameView(owner);
-        var at=view.position;
-        float height=GlassRules.CameraHeight(at.y,owner.transform.position.y);
-        // Allow for world/local roundoff in the animated parent chain.
-        if(height!=at.y) view.position=new Vector3(at.x,height+.001f,at.z);
+        var feet=owner.transform.position;
+        var target=view.position;
+        target.y=MotionRules.FloorHeight(target.y,feet.y);
+        if(!Native.Third && !Body.OnCot && !Body.Carried && !Body.Terminal &&
+           !owner.inVehicleAnimation && !owner.inSpecialInteractAnimation && StartOfRound.Instance!=null)
+        {
+            // Use the capsule axis at eye height, independent of animated chest bones.
+            var controller=owner.thisController;
+            float radius=Mathf.Max(0,MotionRules.CameraRadius(controller!=null?controller.radius:.12f)-.001f);
+            var origin=new Vector3(feet.x,target.y,feet.z);
+            var offset=Vector3.ClampMagnitude(target-origin,radius);
+            if(!Body.Crawling && !Body.Life.Down && !owner.isClimbingLadder)
+                offset=Vector3.ClampMagnitude(offset+owner.transform.forward*radius,radius);
+            float distance=offset.magnitude;
+            if(distance>.0001f)
+            {
+                var direction=offset/distance;
+                if(Physics.SphereCast(origin,.12f,direction,out var hit,distance+.005f,
+                    StartOfRound.Instance.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore))
+                    offset=direction*Mathf.Clamp(hit.distance-.005f,0,distance);
+            }
+            target=origin+offset;
+        }
+        HeadMotion.Commit(view,target);
     }
 
     partial void ClearMotion()=>HeadMotion.Reset();
@@ -80,7 +100,21 @@ internal static class HeadMotion
         }
         Visor.FrameRim(player,cam);
     }
-    internal static bool Applied=>camera!=null;
+    static Transform? guarded;
+    static Vector3 unguarded;
+    internal static bool Applied=>camera!=null || guarded!=null;
+    internal static void Commit(Transform view,Vector3 position)
+    {
+        guarded=view;
+        unguarded=view.localPosition;
+        view.position=position;
+    }
+
+    internal static void UndoGuard()
+    {
+        if(guarded!=null) guarded.localPosition=unguarded;
+        guarded=null;
+    }
 
     internal static void Restore()
     {
@@ -136,10 +170,8 @@ internal static class HeadMotion
         return false;
     }
 
-    [HarmonyPostfix,HarmonyPatch("LateUpdate")]
-    static void After(PlayerControllerB __instance)
+    internal static void Apply(PlayerControllerB p)
     {
-        var p=__instance;
         if(Plugin.StateFor(p) is not TraumaState body || !p.IsOwner || !p.isPlayerControlled ||
             Native.Third || p.inTerminalMenu || p.inSpecialInteractAnimation || body.Terminal || body.Life.Down ||
             p.gameplayCamera==null || frame==Time.frameCount || Time.deltaTime<=0) return;
@@ -164,7 +196,7 @@ internal static class HeadMotion
         position=camera.transform.localPosition;
         rotation=camera.transform.localRotation;
         baseFov=camera.fieldOfView;
-        camera.transform.localPosition=position+Vector3.up*((bob+vertical)*Gain);
+        camera.transform.localPosition=position+Vector3.up*(((External?0:bob)+vertical)*Gain);
         if(External) return;
         camera.transform.localRotation=rotation*Quaternion.Euler(0,0,Mathf.Clamp(roll+stride,-2.5f,2.5f)*Gain);
         camera.fieldOfView=baseFov<66?baseFov:GlassRules.ViewFov(baseFov,fov*Gain);

@@ -128,8 +128,8 @@ foreach(string bone280 in new[]{"spine.002","spine.003","chest","shoulder.l","ar
         MotionRules.Downhill(1,.95f)>MotionRules.Downhill(.5f,.95f) &&
         MotionRules.Downhill(.5f,.95f)>1,"downhill assist scales with grade and alignment");
     Check(!MotionRules.EquipmentBone("neck") && !MotionRules.EquipmentBone("collar"),"preserve ordinary neck and collar weights");
-    var faces288=MotionRules.SuitFaces(new[]{0,1,2,1,2,3,2,3,4,0,4,1},new[]{.51f,.72f,1,.50f,0});
-    Check(faces288.AsSpan().SequenceEqual(new[]{1,2,3,2,3,4,0,4,1}),"only faces with three equipment weights above half disappear");
+    var faces288=MotionRules.SuitFaces(new[]{0,1,2,1,2,3,2,3,4,0,4,1},new[]{1f,.0001f,0,0,0});
+    Check(faces288.AsSpan().SequenceEqual(new[]{2,3,4}),"any arm influence excludes the entire triangle");
     Check(GlassRules.Dome(0,0)==1 && GlassRules.Dome(1,1)<GlassRules.Dome(1,0),"dome bends edges without changing centre");
     Check(Math.Abs(GlassRules.Arc(.2f,.4f,true)-GlassRules.Arc(.8f,.4f,false))<.000001f,"wipe arcs mirror by hand");
     Check(GlassRules.Coverage(.1f,.5f)==0 && GlassRules.Coverage(.9f,.5f)==1,"wipe only clears swept area");
@@ -140,18 +140,19 @@ foreach(string bone280 in new[]{"spine.002","spine.003","chest","shoulder.l","ar
     Check(!MotionRules.FirstPerson(true,true,true,false),"F3 restores head and equipment");
     Check(!MotionRules.FirstPerson(true,false,false,false),"no body override on death");
     Check(!MotionRules.FirstPerson(true,false,true,true),"no body override during collapse or transport");
-    Check(MotionRules.BodyLead(true,0,0,1)>.59f && MotionRules.BodyLead(false,0,0,1)>.45f,"clear collar when looking down");
-    Check(MotionRules.BodyLead(false,0,0,0,.25f)>.48f,"clear neck if it projects ahead of chest");
-    Check(MotionRules.BodyLead(false,0,0,.8f)>MotionRules.BodyLead(false,0,0,.5f),"smooth forward travel as pitch increases");
-    Check(MotionRules.BodyLead(false,0,0)==.36f,"standing eye lead");
-    Check(MotionRules.BodyLead(true,0,0)==.50f,"prone eye lead");
-    foreach(float chest in new[]{-.06f,.03f,.12f,.05f,.14f,.02f})
+    foreach(float radius in new[]{.08f,.12f,.4f})
+        Check(MotionRules.CameraRadius(radius)==Math.Min(radius,.12f),"camera limited by capsule "+radius);
+    foreach(string arm in new[]{"shoulder.L","arm.L_upper","arm.R_lower","upper_arm.L","forearm","hand","finger4.L.001","mixamorig:RightHand"})
+        Check(MotionRules.ArmBone(arm),"remove arm chain "+arm);
+    foreach(string torso in new[]{"spine.003","thigh.L","foot.R","hips"})
+        Check(!MotionRules.ArmBone(torso),"preserve suit "+torso);
+    float previousFloor=0;
+    for(int i=0;i<60;i++)
     {
-        float lead=MotionRules.BodyLead(true,chest,.1f);
-        Check(Math.Abs(.1f+lead-chest-.50f)<.00001f,"eye follows the final chest pose "+chest);
+        float h=MotionRules.FloorHeight(i*.005f,0);
+        Check(h>=.15f && h>=previousFloor && (i==0 || h-previousFloor<.00501f),"continuous floor "+i);
+        previousFloor=h;
     }
-    Check(MotionRules.BodyLead(false,0,.50f)==0,"never pull camera back from an existing forward offset");
-    Check(MotionRules.BodyLead(true,10,0)==1.1f,"limit invalid chest transforms");
     Check(!MotionRules.EquipmentBone("spine.003") && !MotionRules.Gear("upper_collar"),"preserve upper chest and collar geometry");
     Check(MotionRules.CrawlPitch(90)==78 && MotionRules.CrawlPitch(-90)==-85 &&
         MotionRules.CrawlPitch(45)==45 && MotionRules.CrawlPitch(0)==0,"limit vertical pitch without altering ordinary view");
