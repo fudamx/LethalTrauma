@@ -307,7 +307,7 @@ internal sealed partial class FieldSession
     }
 
     // Only the host creates and changes the inventory attached to a physical game object.
-    partial void InjectSound(ulong actor);
+    partial void CareSound(ulong actor,Care care);
     private void Host(ulong sender, Packet p)
     {
         p.Actor = sender;
@@ -669,7 +669,7 @@ internal sealed partial class FieldSession
                     if(!Forget(p.Arg)) return;
                     if(consume) Native.Consume(healer!);
                 }
-                if((Care)p.Data==Care.Epinephrine) InjectSound(p.Actor);
+                CareSound(p.Actor,(Care)p.Data);
                 if (p.Peer == Id)
                 {
                     body.ApplyCare((Care)p.Data,Medicine.Decode(p.Stock));

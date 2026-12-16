@@ -191,8 +191,6 @@ public sealed partial class Plugin
 {
     GameObject? mist;
     AudioSource? scope;
-    AudioClip? beat,ouch;
-    readonly Dictionary<int,AudioClip> airSounds=new();
     float nextProbe,nextPulse,mistUntil;
     Material? vapour;
     ulong sampled=Cases.NoId;
@@ -313,8 +311,7 @@ public sealed partial class Plugin
                     rig.Recoil(patient,elapsed-.28f);
                     if(!e.touched && InhaleGain>0)
                     {
-                        if(ouch==null) ouch=Clip("LT exam pain",Acoustics.Suit(SuitCue.Pain));
-                        AudioSource.PlayClipAtPoint(ouch,point,.23f*InhaleGain);
+                        SoundBank.At("Pain",point,.23f*InhaleGain);
                     }
                 }
                 if(mine && !e.touched && Examination.Wet(e.site,Medicine.Wound(link.Pose(e.target)),flags)) trails.Gloves(Body.State());
@@ -332,8 +329,7 @@ public sealed partial class Plugin
             if(zone==CheckZone.Chest && bpm>0 && Time.time>=nextPulse)
             {
                 nextPulse=Time.time+60f/bpm;
-                if(beat==null) beat=Clip("LT cardiac",BreathSound.Foley(-1));
-                scope.PlayOneShot(beat,Examination.Strength(value)*BeatGain);
+                SoundBank.One(scope,"Beat",Examination.Strength(value)*BeatGain);
             }
             if(zone==CheckZone.Mask && Time.time<mistUntil && ((value>>22)&127)>=75)
             {
@@ -359,29 +355,20 @@ public sealed partial class Plugin
         if(!fog && mist!=null) mist.SetActive(false);
         if(!listen && scope!=null && scope.isPlaying) scope.Stop();
     }
-    static AudioClip Clip(string name,float[] samples)
-    {
-        var clip=AudioClip.Create(name,samples.Length,1,BreathSound.Rate,false);
-        clip.SetData(samples,0);return clip;
-    }
     internal void ExamBreath(int data)
     {
         if(!physical || scope==null || Examination.Zone(region)!=CheckZone.Mask) return;
         var kind=BreathEvent.Kind(data);
         if(kind>=Breath.Hold) {scope.Stop();return;}
-        int key=data&255;
-        if(!airSounds.TryGetValue(key,out var clip))
-            airSounds[key]=clip=Clip("LT exam "+kind,BreathSound.Airflow(kind,BreathEvent.Force(data)));
-        scope.PlayOneShot(clip,InhaleGain);
+        SoundBank.One(scope,BreathSound.Cue(kind),InhaleGain);
         if(kind!=Breath.Inhale) mistUntil=Time.time+.8f;
     }
     partial void ClearRescueView()=>EndRescue();
     internal void EndRescue()
     {
         if(scope!=null) Object.Destroy(scope.gameObject);
-        Object.Destroy(vapour); Object.Destroy(beat); Object.Destroy(ouch);Object.Destroy(mist);
-        foreach(var clip in airSounds.Values) Object.Destroy(clip);
-        airSounds.Clear();physical=false;focus=Cases.NoId;
+        Object.Destroy(vapour);Object.Destroy(mist);
+        physical=false;focus=Cases.NoId;
     }
 }
 

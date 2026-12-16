@@ -31,34 +31,13 @@ internal static class Acoustics
         return mix+Math.Clamp(target-mix,-step,step);
     }
 
-    internal static float[] Suit(SuitCue cue)
+    internal static string Cue(SuitCue cue)=>cue switch
     {
-        const int rate=BreathSound.Rate;
-        var samples=new float[(int)(rate*(cue==SuitCue.Pain?.52:.32))];
-        var rng=new Random(710+(int)cue);
-        double soft=0,phase=0;
-        for(int i=0;i<samples.Length;i++)
-        {
-            double t=i/(double)rate,x=i/(double)samples.Length,a=2*Math.PI*t;
-            double noise=2*rng.NextDouble()-1;
-            soft+=.13*(noise-soft);
-            phase+=2*Math.PI*(137+38*Math.Sin(Math.PI*x)+6*noise)/rate;
-            double signal=cue switch
-            {
-                SuitCue.MetalStep => Math.Exp(-24*t)*(.45*Math.Sin(715*a)+.24*Math.Sin(1853*a)+.32*noise)
-                    +.29*Math.Exp(-31*t)*Math.Sin(131*a),
-                SuitCue.Tank => Math.Exp(-18*t)*(.44*Math.Sin(391*a)+.24*Math.Sin(987*a)+.19*noise),
-                SuitCue.Limp => Math.Exp(-16*t)*(.64*Math.Sin((108-135*t)*a)+soft),
-                SuitCue.Pain => Math.Sin(Math.PI*x)*(.31*Math.Sin(phase)+.16*Math.Sin(2*phase)+.3*soft),
-                _ => (.38*noise-.26*soft)*Math.Sin(Math.PI*x)*(.7+.3*Math.Cos(17*a))
-            };
-            samples[i]=(float)(Math.Clamp(signal,-.94,.94)*Math.Min(1,t*260)*Math.Min(1,(1-x)*15));
-        }
-        return samples;
-    }
+        SuitCue.Fabric=>"Fabric",SuitCue.Tank=>"Tank",SuitCue.Limp=>"Limp",
+        SuitCue.Pain=>"Pain",SuitCue.MetalStep=>"MetalStep",_=>""
+    };
 }
 
-// One instance per Dissonance playback stream. No Unity calls or allocations on the audio thread.
 internal sealed class VoiceFilter
 {
     internal volatile float Severity;

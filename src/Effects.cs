@@ -35,24 +35,9 @@ internal sealed class Effects
         lowPass.enabled=true;
     }
     readonly Dictionary<PlayerControllerB,AudioSource> mouths=new();
-    readonly Dictionary<(Breath,int),AudioClip> breaths=new();
-    readonly AudioClip?[] valves=new AudioClip?[4];
-    static AudioClip? impact;
     internal static void Fall(Vector3 position)
     {
-        if(impact==null)
-        {
-            var samples=BreathSound.Fall();
-            impact=AudioClip.Create("LT suit impact",samples.Length,1,BreathSound.Rate,false);
-            impact.SetData(samples,0);
-        }
-        var go=new GameObject("LT fall");
-        go.transform.position=position;
-        var source=go.AddComponent<AudioSource>();
-        source.clip=impact; source.spatialBlend=1; source.volume=.74f*Plugin.InhaleGain;
-        source.minDistance=2; source.maxDistance=8; source.rolloffMode=AudioRolloffMode.Linear;
-        source.PlayDelayed(.22f);
-        Object.Destroy(go,1f);
+        SoundBank.At("Fall",position,.74f*Plugin.InhaleGain,.22f);
     }
     public static void Whisper(PlayerControllerB player,int data)
     {
@@ -95,49 +80,30 @@ internal sealed class Effects
         }
         source.Stop();
         float effort=BreathEvent.Force(data);
-        var clipKey=(kind,kind is Breath.Exhale or Breath.Pant?(data>>4)&15:0);
-        if(!breaths.TryGetValue(clipKey,out var clip))
-        {
-            var samples=BreathSound.Airflow(kind,effort);
-            clip=AudioClip.Create("LT "+kind,samples.Length,1,BreathSound.Rate,false);
-            clip.SetData(samples,0);
-            breaths[clipKey]=clip;
-        }
+        var clip=SoundBank.Pick(BreathSound.Cue(kind));
+        if(clip==null) return;
         var listener=StartOfRound.Instance.audioListener;
         bool blocked=!local && listener!=null && Physics.Linecast(source.transform.position,listener.transform.position,
             StartOfRound.Instance.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore);
         var filter=source.GetComponent<AudioLowPassFilter>();
         filter.enabled=local || blocked;
-        if(local) { filter.cutoffFrequency=5100; filter.lowpassResonanceQ=1.4f; }
+        if(local) { filter.cutoffFrequency=4200; filter.lowpassResonanceQ=1; }
         if(blocked) filter.cutoffFrequency=1100;
         source.maxDistance=3+6*effort;
         source.volume=Plugin.InhaleGain*(local?.15f+.4f*effort:.1f+.34f*effort)*(blocked?.32f:1);
-        source.pitch=kind==Breath.Pant?1+.24f*effort:1;
+        source.volume=SoundBank.Vary(source,source.volume);
         source.clip=clip;
         source.Play();
+        if(kind==Breath.Exhale) source.SetScheduledEndTime(AudioSettings.dspTime+BreathSound.Expiration(effort));
         if(!local || pressure<=0 || kind==Breath.Cough || kind==Breath.Choke) return;
-        bool outward=kind==Breath.Exhale,low=pressure<.15f;
-        int index=(outward?1:0)+(low?2:0);
-        var valve=valves[index];
-        if(valve==null)
-        {
-            var signal=BreathSound.Regulator(outward,low);
-            valve=AudioClip.Create(low?"LT low pressure":"LT regulator",signal.Length,1,BreathSound.Rate,false);
-            valve.SetData(signal,0);
-            valves[index]=valve;
-        }
-        source.PlayOneShot(valve);
+        var valve=SoundBank.Pick(pressure<.15f?"Valve":"Click");
+        if(valve!=null) source.PlayOneShot(valve,pressure<.15f?.32f:.16f);
     }
 
     internal void ClearBreaths()
     {
         foreach(var source in mouths.Values) if(source!=null) Object.Destroy(source.gameObject);
         mouths.Clear();
-        for(int i=0;i<valves.Length;i++)
-        {
-            if(valves[i]!=null) Object.Destroy(valves[i]);
-            valves[i]=null;
-        }
     }
 
     AudioSource? tinnitus;
@@ -149,13 +115,8 @@ internal sealed class Effects
             if(tinnitus!=null) { tinnitus.Stop(); Object.Destroy(tinnitus); tinnitus=null; }
             return;
         }
-        if(tone==null)
-        {
-            var data=new float[BreathSound.Rate];
-            for(int i=0;i<data.Length;i++) data[i]=(float)System.Math.Sin(i*(2*System.Math.PI*1450/BreathSound.Rate));
-            tone=AudioClip.Create("LT ringing",data.Length,1,BreathSound.Rate,false);
-            tone.SetData(data,0);
-        }
+        if(tone==null) tone=SoundBank.Pick("Ring");
+        if(tone==null) return;
         if(tinnitus!=null && tinnitus.gameObject!=p.gameplayCamera.gameObject)
         {
             tinnitus.Stop();
@@ -181,7 +142,6 @@ internal sealed class Effects
         hearing=Mathf.Max(hearing,life?.Acoustic??0);
 
         Ring(p,down?0:Mathf.Max(life?.Ringing??0,Mathf.Max(hearing,distress+.65f*(life?.Gasp??0)))*Plugin.RingGain);
-        if(tinnitus!=null) tinnitus.pitch=1+.56f*(life?.Panic??0)-.26f*(life?.ShockFade??0);
         float recovery=Mathf.Max(Mathf.Max(distress,life?.Tension??0),hearing*.74f);
         recovery=Mathf.Max(Mathf.Max(recovery,life?.Muffling??0),life?.Acoustic??0);
         float target=Mathf.Clamp01(Mathf.Max(recovery,life?.Collapse??0))*Plugin.RingGain;
@@ -236,15 +196,8 @@ internal sealed class Effects
         ClearFilters();
         ClearPeers();
         ClearBreaths();
-        foreach(var cue in cues.Values) Object.Destroy(cue);
-        cues.Clear();
         Ring(null,0);
-        if(tone!=null) Object.Destroy(tone);
         tone=null;
-        if(impact!=null) Object.Destroy(impact);
-        impact=null;
-        foreach(var clip in breaths.Values) if(clip!=null) Object.Destroy(clip);
-        breaths.Clear();
     }
 
     sealed class Peer
@@ -268,7 +221,6 @@ internal sealed class Effects
     }
 
     readonly Dictionary<PlayerControllerB,Peer> peers=new();
-    readonly Dictionary<SuitCue,AudioClip> cues=new();
     readonly List<PlayerControllerB> stale=new();
     readonly Peer ownFoot=new();
     internal void MetalFoot(PlayerControllerB player)=>Play(ownFoot,player,SuitCue.MetalStep,.55f);
@@ -293,14 +245,7 @@ internal sealed class Effects
             source.minDistance=1;
             source.maxDistance=7;
         }
-        if(!cues.TryGetValue(cue,out var clip))
-        {
-            var samples=Acoustics.Suit(cue);
-            clip=AudioClip.Create("LT "+cue,samples.Length,1,BreathSound.Rate,false);
-            clip.SetData(samples,0);
-            cues[cue]=clip;
-        }
-        peer.suit.PlayOneShot(clip,gain*Plugin.InhaleGain);
+        SoundBank.One(peer.suit,Acoustics.Cue(cue),gain*Plugin.InhaleGain);
     }
 
     internal void UpdatePeers(PlayerControllerB local,FieldSession link)

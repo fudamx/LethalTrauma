@@ -64,8 +64,7 @@ internal sealed class Atmosphere
     float nextDiagnostic;
     internal string Performance=>frames.Summary;
     internal bool Diagnostic;
-    internal string Status="LT 0.42.3 | Waiting for player";
-    readonly Dictionary<int,AudioClip> sounds=new();
+    internal string Status="LT 0.42.4 | Waiting for player";
     AudioSource? heartbeat;
     readonly HashSet<PlayerControllerB> visible=new(), mourned=new();
     float nextBeat,scan,threat,noiseDue;
@@ -113,14 +112,6 @@ internal sealed class Atmosphere
                 threat=Mathf.Max(threat,Mathf.InverseLerp(13,2,Vector3.Distance(origin,enemy.transform.position)));
     }
     bool alone;
-    AudioClip Sound(int id)
-    {
-        if(sounds.TryGetValue(id,out var clip)) return clip;
-        var samples=BreathSound.Foley(id);
-        clip=AudioClip.Create("LT foley "+id,samples.Length,1,BreathSound.Rate,false);
-        clip.SetData(samples,0);
-        return sounds[id]=clip;
-    }
     void Sample(Camera cam)
     {
         if(pending || Time.unscaledTime<next) return;
@@ -180,10 +171,10 @@ internal sealed class Atmosphere
             (.26f*life.ShockFade+.44f*life.Panic)*Plugin.BeatGain)+.3f*life.Tension*Plugin.BeatGain;
         if(life.Acute) gain=Mathf.Max(gain,.78f*Plugin.BeatGain);
         beat=Mathf.Max(0,beat-Time.deltaTime*life.Pulse/16);
-        if(heartbeat!=null && heartbeat.gameObject!=cam.gameObject)
+        if(heartbeat!=null && heartbeat.transform.parent!=cam.transform)
         {
             heartbeat.Stop();
-            Object.Destroy(heartbeat);
+            Object.Destroy(heartbeat.gameObject);
             heartbeat=null;
         }
         if(life.Down || (gain<=0 && life.Distress<=0))
@@ -196,14 +187,17 @@ internal sealed class Atmosphere
             nextBeat=Time.time+60/life.Pulse;
             if(heartbeat==null)
             {
-                heartbeat=cam.gameObject.AddComponent<AudioSource>();
+                var chamber=new GameObject("LT heartbeat");
+                chamber.transform.SetParent(cam.transform,false);
+                heartbeat=chamber.AddComponent<AudioSource>();
+                chamber.AddComponent<AudioLowPassFilter>().cutoffFrequency=4200;
                 heartbeat.playOnAwake=false;
                 heartbeat.spatialBlend=0;
                 heartbeat.bypassListenerEffects=true;
                 heartbeat.dopplerLevel=0;
                 heartbeat.reverbZoneMix=0;
             }
-            if(gain>0) heartbeat.PlayOneShot(Sound(-1),Mathf.Min(1,1.28f*gain));
+            SoundBank.One(heartbeat,"Beat",1.28f*gain);
         }
         eyes.Update(life.EyesClosed && !life.Down?0:Time.deltaTime,luminance,!life.Down && !body.Terminal,Plugin.GlareScale,Torch(player));
         if(eyes.Flash) life.Flash();
@@ -286,12 +280,13 @@ internal sealed class Atmosphere
         string tag=surfaces[idx]?.surfaceTag?.ToLowerInvariant()??"";
         int type=tag.Contains("metal")?2:tag.Contains("grass") || tag.Contains("snow")?0:
             tag.Contains("gravel") || tag.Contains("rock")?3:1;
-        var clip=Sound(type);
+        var clip=SoundBank.Pick(type==2?"MetalStep":"Fabric");
+        if(clip==null) return;
         var go=new GameObject("LT fabric drag");
         go.transform.position=p.transform.position+Vector3.up*.18f;
         var audio=go.AddComponent<AudioSource>();
         audio.spatialBlend=1;audio.minDistance=1.2f;audio.maxDistance=8;
-        audio.pitch=Random.Range(.91f,1.08f);audio.volume=.28f*RespiratoryRig.StepGain(p);
+        audio.volume=SoundBank.Vary(audio,.28f*RespiratoryRig.StepGain(p));
         go.AddComponent<AudioLowPassFilter>().cutoffFrequency=2450;
         audio.clip=clip; audio.Play();
         Object.Destroy(go,clip.length/audio.pitch+.1f);
@@ -308,7 +303,7 @@ internal sealed class Atmosphere
         if(Diagnostic && Time.unscaledTime>=nextDiagnostic)
         {
             nextDiagnostic=Time.unscaledTime+.25f;
-            Status=$"LT 0.42.3 | {Native.BodyStatus} | stress {body.Life.StressLevel:F0}% {body.Life.Stage} | glass {Visor.GlassStatus} | fog {body.Life.Fog:P0} | blood {Plugin.Instance?.trails.glass:P0}";
+            Status=$"LT 0.42.4 | {Native.BodyStatus} | stress {body.Life.StressLevel:F0}% {body.Life.Stage} | glass {Visor.GlassStatus} | fog {body.Life.Fog:P0} | blood {Plugin.Instance?.trails.glass:P0}";
         }
         foreach(var p in StartOfRound.Instance.allPlayerScripts)
         {
@@ -336,10 +331,9 @@ internal sealed class Atmosphere
         if(profile!=null) Object.Destroy(profile);
         if(probe!=null) Object.Destroy(probe);
         Diagnostic=false;frames.Reset();nextDiagnostic=0;
-        foreach(var clip in sounds.Values) if(clip!=null) Object.Destroy(clip);
-        if(heartbeat!=null) { heartbeat.Stop(); Object.Destroy(heartbeat); heartbeat=null; }
+        if(heartbeat!=null) { heartbeat.Stop(); Object.Destroy(heartbeat.gameObject); heartbeat=null; }
         visible.Clear();mourned.Clear();noiseDue=0;
-        sounds.Clear();scan=nextBeat=threat=0;
+        scan=nextBeat=threat=0;
         tracks.Clear();volume=null;profile=null;probe=null;color=null;
     }
 }

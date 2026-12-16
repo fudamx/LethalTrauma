@@ -15,7 +15,8 @@ panel.svg
 /BepInEx/
 /MonoBleedingEdge/
 /ExportedProject/
-/Assets/
+/Assets/*
+!/assets/sounds/
 *.assets
 *.assets.resS
 *.resource

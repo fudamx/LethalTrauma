@@ -10,7 +10,6 @@ namespace LethalTrauma;
 public sealed partial class Plugin
 {
     readonly RadarECG radar=new();
-    AudioClip? injector;
     partial void UpdateResponse(PlayerControllerB p, FieldSession link)
     {
         var life=Body.Life;
@@ -28,27 +27,14 @@ public sealed partial class Plugin
     partial void ClearTelemetry()
     {
         radar.Clear();
-        if(injector!=null) Object.Destroy(injector);
-        injector=null;
     }
     internal void Click(ulong id)
     {
         var p=World.Player(id);
         if(p==null || InhaleGain<=0) return;
-        if(injector==null)
-        {
-            var samples=new float[BreathSound.Rate/3];
-            var random=new System.Random(38);
-            for(int i=0;i<samples.Length;i++)
-            {
-                float t=i/(float)BreathSound.Rate;
-                float noise=(float)(random.NextDouble()*2-1);
-                float hiss=t<.028f?0:.19f*Mathf.Exp(-11*(t-.028f));
-                samples[i]=.6f*Mathf.Sin(11000*t)*Mathf.Exp(-160*t)+noise*(hiss+.36f*Mathf.Exp(-230*t));
-            }
-            injector=Clip("LT auto-injector",samples);
-        }
-        AudioSource.PlayClipAtPoint(injector,p.transform.position+Vector3.up*1.25f,.65f*InhaleGain);
+        var point=p.transform.position+Vector3.up*1.25f;
+        SoundBank.At("Click",point,.65f*InhaleGain);
+        SoundBank.At("Valve",point,.4f*InhaleGain,.05f);
     }
     static void ShockWave(Vector3 origin,bool lightning,float scale)
     {
@@ -82,7 +68,18 @@ public sealed partial class Plugin
 
 internal sealed partial class FieldSession
 {
-    partial void InjectSound(ulong actor)=>Plugin.Instance?.Click(actor);
+    partial void CareSound(ulong actor,Care care)
+    {
+        if(care==Care.Epinephrine) {Plugin.Instance?.Click(actor);return;}
+        string key=care switch
+        {
+            Care.Bandage or Care.Pressure=>"Wrap",
+            Care.Leg or Care.Arm or Care.LeftLeg or Care.RightLeg or Care.LeftArm or Care.RightArm=>"Snap",
+            Care.Prosthetic or Care.Bionic=>"Click", _=>""
+        };
+        if(key!="" && World.Player(actor) is PlayerControllerB player)
+            SoundBank.At(key,player.transform.position+Vector3.up,.5f*Plugin.InhaleGain);
+    }
 }
 
 internal sealed class RadarECG
@@ -93,7 +90,7 @@ internal sealed class RadarECG
     TextMeshProUGUI? label;
     Texture2D? texture;
     AudioSource? speaker;
-    AudioClip? tone;
+    float nextTone;
     PlayerControllerB? previous;
     double beat;
     float last,due;
@@ -127,12 +124,6 @@ internal sealed class RadarECG
         speaker.minDistance=.5f;
         speaker.maxDistance=5;
         speaker.rolloffMode=AudioRolloffMode.Linear;
-        speaker.loop=true;
-        var samples=new float[12000];
-        for(int i=0;i<samples.Length;i++) samples[i]=Mathf.Sin(2*Mathf.PI*880*i/samples.Length);
-        tone=AudioClip.Create("LT telemetry",samples.Length,1,12000,false);
-        tone.SetData(samples,0);
-        speaker.clip=tone;
     }
     internal void Update(StartOfRound round,FieldSession link)
     {
@@ -169,9 +160,12 @@ internal sealed class RadarECG
                 _=>$"{bpm} BPM"};
             lastBpm=bpm;state=next;
         }
-        speaker!.volume=.055f*Plugin.BeatGain;
-        if(state==TraceState.Flat && !speaker.isPlaying) speaker.Play();
-        if(state!=TraceState.Flat && speaker.isPlaying) speaker.Stop();
+        if(state==TraceState.Flat && Time.time>=nextTone)
+        {
+            SoundBank.One(speaker!,"ECG",.12f*Plugin.BeatGain);
+            nextTone=Time.time+1;
+        }
+        if(state!=TraceState.Flat && speaker!.isPlaying) speaker.Stop();
         beat+=(now-last)*bpm/60.0;last=now;
         Color colour=state switch {
             TraceState.Normal=>new Color(.14f,1,.76f),
@@ -199,7 +193,6 @@ internal sealed class RadarECG
         if(trace!=null) Object.Destroy(trace.gameObject);
         if(speaker!=null) {speaker.Stop();Object.Destroy(speaker);}
         if(texture!=null) Object.Destroy(texture);
-        if(tone!=null) Object.Destroy(tone);
-        previous=null;trace=null;speaker=null;texture=null;tone=null;
+        previous=null;trace=null;speaker=null;texture=null;nextTone=0;
     }
 }

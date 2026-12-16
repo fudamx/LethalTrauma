@@ -319,10 +319,18 @@ Check(SeverRules.Contact(1,false,true,2)==0,"rinse palm");
 Check(SeverRules.Masked(3,1) && !SeverRules.Masked(2,1) && !SeverRules.Masked(4,0),"masked surviving heavy blow");
 var cutVector=SeverRules.Decode(SeverRules.Encode(new UnityEngine.Vector3{x=-.71f,y=.62f,z=float.NaN}));
 Check(Math.Abs(cutVector.x+.71f)<.001f && Math.Abs(cutVector.y-.62f)<.001f && cutVector.z==0,"signed cut direction");
-foreach(bool cry271 in new[]{true,false})
 {
-    var clip271=BreathSound.Sever(cry271);
-    Check(Array.TrueForAll(clip271,x=>Math.Abs(x)<=1) && Array.Exists(clip271,x=>Math.Abs(x)>.01f),"audible bounded sever clip "+cry271);
+    var assembly=typeof(BreathSound).Assembly;
+    foreach(var key in new[]{"Inhale1","Inhale2","Inhale3","Exhale1","Exhale2","Pant1","Pant2","Cough1","Cough2"})
+    {
+        using var stream=assembly.GetManifestResourceStream("LethalTrauma.Sounds."+key+".wav");
+        var pcm=BreathSound.Read(stream);
+        Check(pcm!=null && pcm.Length>BreathSound.Rate/3,"embedded mono PCM "+key);
+        Check(Array.Exists(pcm!,x=>Math.Abs(x)>.2f) && Array.TrueForAll(pcm!,x=>float.IsFinite(x)&&Math.Abs(x)<.9f),"audible unclipped "+key);
+        Check(pcm![0]==0 && pcm[^1]==0,"clean clip edges "+key);
+        if(key.StartsWith("Inhale")) Check(pcm.Length>=BreathSound.Rate*Vitals.FillSeconds,"full breath "+key);
+    }
+    Check(BreathSound.Read(null)==null && BreathSound.Read(new System.IO.MemoryStream(new byte[50]))==null,"missing and invalid PCM are silent");
 }
 {
     int[] costs={60,8,14,20,12,30,16,35,120,50,75,45,40,110};
@@ -481,8 +489,7 @@ foreach(var kind in new[]{Supply.Monitor,Supply.Oxygen,Supply.Relief,Supply.Spli
     Check(!Acoustics.Audible(BreathEvent.Pack(Breath.Pant,.7f,1),false),"moderate exertion quiet");
     foreach(SuitCue cue in Enum.GetValues(typeof(SuitCue)))
     {
-        var signal=Acoustics.Suit(cue);
-        Check(Array.TrueForAll(signal,x=>Math.Abs(x)<=1) && Array.Exists(signal,x=>x>.04f),"bounded "+cue);
+        Check(Acoustics.Cue(cue)==cue.ToString(),"suit cue "+cue);
     }
     byte weakVoice=Acoustics.Status(StressStage.Nervous,1,.749f);
     Check(Acoustics.Stage(weakVoice)==StressStage.Nervous && Acoustics.Voice(Report.Active,weakVoice)==.65f,"low oxygen preserves stage");
@@ -511,10 +518,6 @@ foreach(var kind in new[]{Supply.Monitor,Supply.Oxygen,Supply.Relief,Supply.Spli
     float damp=Acoustics.Hearing(0,1,.1f);
     Check(damp>0 && damp<1 && Acoustics.Hearing(damp,1,1)==1,"hearing fades");
     Check(Acoustics.Hearing(1,0,1)>.6f && Acoustics.Hearing(1,0,4)==0,"slow hearing recovery");
-    var metal=BreathSound.Foley(2);
-    var cloth=BreathSound.Foley(0);
-    Check(metal.Length==cloth.Length && Math.Abs(metal[400]-cloth[400])>.0001f,"different fabric on metal and snow");
-    Check(BreathSound.Foley(-1)[80]!=0,"heartbeat signal");
 }
 var body = new TraumaState();
 Check(!body.Kit.Available && body.Kit.Count(Supply.Empty)==4, "no personal medical slots");
@@ -764,8 +767,6 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
     Check(Step(.02f,true) && !warning.GaspStarted,"new press does not cause a cooldown cough");
     warning.Reset();
     Check(warning.Gasp==0 && warning.Relief==0 && warning.Distress==0,"reset clears warning cues");
-    var gasp=BreathSound.Make(4);
-    Check(gasp.Length<BreathSound.Rate/2 && Array.TrueForAll(gasp,x=>float.IsFinite(x) && Math.Abs(x)<.9f),"short gasp stays below clipping");
 }
 {
     var model=new TraumaState();
@@ -807,8 +808,7 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
     }
     float brief=Expiration(.2f,0),longer=Expiration(.8f,0);
     Check(brief<longer && Expiration(1.2f,0)==Expiration(1.2f,8),"exhale scales only with inhalation time");
-    Check(BreathSound.Airflow(Breath.Exhale,brief).Length<BreathSound.Airflow(Breath.Exhale,longer).Length &&
-        BreathSound.Airflow(Breath.Inhale).Length>=BreathSound.Rate*Vitals.FillSeconds,"audio matches manual phases");
+    Check(BreathSound.Expiration(brief)<BreathSound.Expiration(longer),"audio matches manual phases");
     gas.RespiratoryEvent=data=>events.Add(BreathEvent.Kind(data));
     foreach(bool sprint in new[]{false,true})
     {
@@ -867,9 +867,7 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
             Math.Abs(BreathEvent.Force(packedBreath)-.72f)<.034f &&
             Math.Abs(BreathEvent.Volume(packedBreath)-.42f)<.002f,"breath packet round trip "+kind);
         if(kind>=Breath.Hold) continue;
-        var samples=BreathSound.Airflow(kind);
-        Check(Array.Exists(samples,x=>Math.Abs(x)>.01f) && Array.TrueForAll(samples,x=>float.IsFinite(x) && Math.Abs(x)<1),
-            "audible unclipped "+kind);
+        Check(BreathSound.Cue(kind)!="","recorded respiratory cue "+kind);
     }
     Check(!BreathEvent.Valid(15) && !BreathEvent.Valid(-1) && !BreathEvent.Valid(65536),"reject invalid respiratory events");
 }
@@ -907,12 +905,7 @@ Breathe(.34f,key:true);
 Check(life.HeadTilt>.45f && life.HeadTilt<.55f,"head recovers smoothly");
 Breathe(.35f,key:true);
 Check(life.HeadTilt==0,"camera returns to neutral");
-for(int i=0;i<4;i++)
-{
-    var sample=BreathSound.Make(i);
-    Check(sample.Length>16000 && System.Math.Abs(sample[0])<.001f && System.Math.Abs(sample[^1])<.001f &&
-        Array.TrueForAll(sample,x=>float.IsFinite(x) && System.Math.Abs(x)<.9f),"inhale audio fades and does not clip "+i);
-}
+Check(BreathSound.Cue(Breath.Hold)=="" && BreathSound.Cue(Breath.Release)=="","hold and stop are silent");
 life.Reset();
 Breathe(22f);
 Check(!life.Down && System.Math.Abs(life.Hypoxia-.5f)<.001f,"only time beyond depletion darkens vision");
@@ -1712,10 +1705,6 @@ local.isUnderwater=false;
 local.ItemSlots=savedSlots;
 World.lookingAt=other;
 Check(StockCode.Valid(-10001) && StockCode.Valid(-1) && !StockCode.Valid(-10002),"cargo bounds for physical tanks");
-var regulator=BreathSound.Regulator(false,false);
-var whistle=BreathSound.Regulator(false,true);
-Check(!regulator.AsSpan().SequenceEqual(whistle) && Array.TrueForAll(whistle,x=>Math.Abs(x)<=1) &&
-    BreathSound.Regulator(true,false).Length>regulator.Length,"valve whistle and longer expiration are distinct");
 var goggles=new Vitals();
 goggles.Tick(.4f,false,false,false,true,20,0,0);
 goggles.Irritant=true;
@@ -2262,8 +2251,6 @@ Check(Native.third,"third person test toggles in orbit");
     var sales=ShopPrices.Expand(new[]{60,90,45,75},2,7,2);
     Check(sales.Length==9 && sales[7]==45 && sales[8]==75 && sales[0]==60 && sales[2]==100 && sales[6]==100,"store retains both vehicle prices after medical additions");
     Check(ShopPrices.Expand(null,0,6,1)[6]==100,"vehicle stock before first sale");
-    var thump=BreathSound.Fall();
-    Check(Array.TrueForAll(thump,x=>float.IsFinite(x)&&Math.Abs(x)<1)&&Array.Exists(thump,x=>Math.Abs(x)>.4),"fall sound has audible unclipped impact");
     Hold(local,null);
     keys[Key.LeftAlt].isPressed=true;
     keys[Key.T].wasPressedThisFrame=true; Tick(); keys[Key.T].wasPressedThisFrame=false;

@@ -62,7 +62,6 @@ internal sealed class Imitation:MonoBehaviour
     EnemyAI? actor;
     TraumaVoice? rasp;
     AudioSource? source;
-    AudioClip? cough,air;
     float next;
     internal void Sync(EnemyAI enemy,PlayerControllerB p,Report flags,ulong blood,AudioSource? playback,float severity)
     {
@@ -81,14 +80,7 @@ internal sealed class Imitation:MonoBehaviour
         rasp.Filter.Severity=Mathf.Clamp(Mathf.Max(.55f,severity)*Plugin.InhaleGain,0,.92f);
         if(!source.isPlaying || Time.time<next || Plugin.InhaleGain<=0) return;
         bool coughing=(state&(Report.Lung|Report.Heavy))!=0;
-        ref var clip=ref (coughing?ref cough:ref air);
-        if(clip==null)
-        {
-            var samples=BreathSound.Airflow(coughing?Breath.Cough:Breath.Pant,.85f);
-            clip=AudioClip.Create("LT imitation",samples.Length,1,BreathSound.Rate,false);
-            clip.SetData(samples,0);
-        }
-        source.PlayOneShot(clip,.23f*Plugin.InhaleGain);
+        SoundBank.At(coughing?"Cough":"Pant",source.transform.position,.23f*Plugin.InhaleGain);
         next=Time.time+(coughing?7:4);
     }
     void Detach()
@@ -104,8 +96,6 @@ internal sealed class Imitation:MonoBehaviour
     {
         Detach();
         suit.Close();
-        if(cough!=null) Destroy(cough);
-        if(air!=null) Destroy(air);
     }
 }
 

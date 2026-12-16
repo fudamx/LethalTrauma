@@ -3,7 +3,7 @@
     <TargetFramework>netstandard2.1</TargetFramework>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
-    <Version>0.42.3</Version>
+    <Version>0.42.4</Version>
     <Deterministic>true</Deterministic>
     <PathMap>$(MSBuildProjectDirectory)=/_/src</PathMap>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
@@ -26,4 +26,7 @@
   <Target Name="CheckLocalGame" BeforeTargets="ResolveReferences" Condition="'$(ManagedDir)' != '' and !Exists('$(ManagedDir)/Assembly-CSharp.dll')">
     <Error Text="Specify the full path to Lethal Company_Data/Managed with -p:ManagedDir." />
   </Target>
+  <ItemGroup>
+    <EmbeddedResource Include="../assets/sounds/*.wav" LogicalName="LethalTrauma.Sounds.%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>

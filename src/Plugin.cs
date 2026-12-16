@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.42.3")]
+[BepInPlugin(Id, "Lethal Trauma", "0.42.4")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -77,8 +77,12 @@ public sealed partial class Plugin : BaseUnityPlugin
     private readonly SlotHud slotHud=new();
 
     internal static float GlareScale=1, InhaleGain=1, BeatGain=1, RingGain=1;
+    partial void LoadAudio();
+    partial void BindAudio(bool active);
+    partial void ReleaseAudio();
     private void Awake()
     {
+        LoadAudio();
         Body.Life.RespiratoryEvent=OnBreath;
         float LocalVolume(string name)=>Config.Bind("Comfort",name,1f,
             new ConfigDescription("Local helmet volume. Does not change AI or teammate hearing.",new AcceptableValueRange<float>(0,1))).Value;
@@ -128,7 +132,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             InstallLatePose();
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.42.3 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.42.4 loaded.");
         }
         catch (Exception ex)
         {
@@ -144,6 +148,7 @@ public sealed partial class Plugin : BaseUnityPlugin
 
     private void OnDestroy()
     {
+        ReleaseAudio();
         if (ReferenceEquals(Instance, this)) Instance = null;
         ReleaseStainAtlas();
         ClearRescueView();
@@ -190,6 +195,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         Crawl(null);
         Training.Clear();
         owner = player;
+        BindAudio(player!=null);
         pendingDeath = null;
         atmosphere.Clear();
 

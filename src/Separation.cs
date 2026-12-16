@@ -46,7 +46,6 @@ internal sealed partial class Trails
     readonly List<Jet> jets=new();
     readonly List<Drop> spray=new(384);
     Mesh? bead;
-    AudioClip? cry,crack;
 
     internal static Vector3 Socket(GameObject model)
     {
@@ -79,21 +78,13 @@ internal sealed partial class Trails
         jets.Add(j);
         SoundAt(j.Stump,j.limb!=Limb.Head);
     }
-    static AudioClip Clip(bool voice)
-    {
-        var data=BreathSound.Sever(voice);
-        var clip=AudioClip.Create(voice?"LT shock cry":"LT snap",data.Length,1,BreathSound.Rate,false);
-        clip.SetData(data,0);return clip;
-    }
     void SoundAt(Vector3 pos,bool voice)
     {
-        if(crack==null) crack=Clip(false);
-        AudioSource.PlayClipAtPoint(crack,pos,.8f);
+        SoundBank.At("Break",pos,.8f*Plugin.InhaleGain);
         var gore=StartOfRound.Instance.bloodGoreSFX;
-        if(gore!=null) AudioSource.PlayClipAtPoint(gore,pos,.72f);
+        if(gore!=null) AudioSource.PlayClipAtPoint(gore,pos,.72f*Plugin.InhaleGain);
         if(!voice) return;
-        if(cry==null) cry=Clip(true);
-        AudioSource.PlayClipAtPoint(cry,pos,.62f);
+        SoundBank.At("Pain",pos,.62f*Plugin.InhaleGain);
     }
     internal void Forget(Transform model)
     {
@@ -104,8 +95,6 @@ internal sealed partial class Trails
         foreach(var j in jets) RemoveEnemyPart(j);
         jets.Clear();spray.Clear();
         if(bead!=null) Object.Destroy(bead);
-        if(cry!=null) Object.Destroy(cry);
-        if(crack!=null) Object.Destroy(crack);
     }
     static Transform?[] Hands(SkinnedMeshRenderer skin)
     {
@@ -233,8 +222,6 @@ internal sealed partial class Trails
             if(warm==5) Shape(Print.Tear);
         }
         else if(warm==6) PrepareBead();
-        else if(warm==7 && crack==null) crack=Clip(false);
-        else if(warm==8 && cry==null) cry=Clip(true);
         else if(warm==9) BloodArt.Cap();
         else if(warm>=10 && warm<15)
         {
