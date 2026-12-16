@@ -169,7 +169,7 @@ internal sealed class MedicineView
             seal=strip.transform;
             float width=kind switch
             {
-                Supply.Relief=>.09f,Supply.Tank=>.149f,Supply.BloodBag=>.16f,
+                Supply.Epinephrine=>.052f,Supply.Relief=>.09f,Supply.Tank=>.149f,Supply.BloodBag=>.16f,
                 Supply.Oxygen=>.19f,Supply.Splint=>.18f,_=>.225f
             };
             float depth=kind==Supply.BloodBag?.06f:kind==Supply.Pressure?.14f:width;

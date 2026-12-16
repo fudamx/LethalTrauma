@@ -140,9 +140,9 @@ internal sealed partial class FieldSession
         byte stress=Acoustics.Status(body.Life.Stage,body.Blood,body.Life.SpO2);
         if(body.Web>0) stress|=32;
         if(body.Life.Scuffs>0) stress|=64;
-        if (stress==lastStress && report == last && lastPose==pose && lastReserve==(body.Monitor&TraumaState.ReserveBit) && previous.Low==anatomy.Low && previous.High==anatomy.High && Time.time < heartbeat && lastHeld == held) return;
+        if (stress==lastStress && report == last && lastPose==pose && lastReserve==(body.Monitor&(TraumaState.ReserveBit|TraumaState.DoseBit)) && previous.Low==anatomy.Low && previous.High==anatomy.High && Time.time < heartbeat && lastHeld == held) return;
         previous=anatomy; lastPose=pose;
-        lastReserve=body.Monitor&TraumaState.ReserveBit;
+        lastReserve=body.Monitor&(TraumaState.ReserveBit|TraumaState.DoseBit);
         lastHeld = held;
         lastStress=stress;
         last = report;
@@ -245,6 +245,7 @@ internal sealed partial class FieldSession
     }
 
     // Only the host creates and changes the inventory attached to a physical game object.
+    partial void InjectSound(ulong actor);
     private void Host(ulong sender, Packet p)
     {
         p.Actor = sender;
@@ -367,6 +368,9 @@ internal sealed partial class FieldSession
         bool free = (p.Op == Op.Begin || p.Op == Op.Complete) &&
             (p.Data == (int)Care.Wake || p.Data == (int)Care.Ship);
         bool treating=p.Op==Op.Begin || p.Op==Op.Complete;
+        if(treating && (Care)p.Data==Care.Epinephrine && sender!=p.Peer && p.Peer!=Training.Id &&
+            (!World.InjectionRange(sender,p.Peer) || !Medicine.InjectionSite(Medicine.Decode(p.Stock))))
+        { Reject(sender); return; }
         if(treating && p.Peer!=Training.Id && ((Care)p.Data==Care.Tank || (Care)p.Data==Care.Oxygen))
         { Reject(sender); return; }
         if(treating && !free && (!drops.TryGetValue(p.Arg,out var supply) ||
@@ -437,7 +441,8 @@ internal sealed partial class FieldSession
                 }
                 if(c==Care.Bandage && (recipient.State&Report.Heavy)!=0) needed|=Report.Heavy;
                 // Reserve and transfusion use telemetry, never mask the Active flag.
-                if(c==Care.Transfusion || c==Care.Tank)
+                if(c==Care.Epinephrine) recipient.Reading|=TraumaState.DoseBit;
+                else if(c==Care.Transfusion || c==Care.Tank)
                 {
                     if(c==Care.Tank) recipient.Reading|=TraumaState.ReserveBit;
                     else recipient.Reading|=127<<8;
@@ -549,6 +554,7 @@ internal sealed partial class FieldSession
                 note("Check distance and equipment");
                 break;
             case Op.Treated:
+                if((Care)p.Data==Care.Epinephrine) InjectSound(p.Actor);
                 if(p.Arg>0)
                 {
                     var healer=World.Player(p.Actor);

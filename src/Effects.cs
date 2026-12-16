@@ -177,11 +177,12 @@ internal sealed class Effects
         float hearing=state?.Hearing??0;
         var life=state?.Life;
         float distress=life?.Distress??0;
+        hearing=Mathf.Max(hearing,life?.Acoustic??0);
 
         Ring(p,down?0:Mathf.Max(hearing,distress+.65f*(life?.Gasp??0))*Plugin.RingGain);
         if(tinnitus!=null) tinnitus.pitch=1+.56f*(life?.Panic??0)-.26f*(life?.ShockFade??0);
         float recovery=Mathf.Max(Mathf.Max(distress,life?.Tension??0),Mathf.Max(life?.Recovery??0,hearing*.74f));
-        recovery=Mathf.Max(recovery,life?.Muffling??0);
+        recovery=Mathf.Max(Mathf.Max(recovery,life?.Muffling??0),life?.Acoustic??0);
         float target=Mathf.Clamp01(Mathf.Max(recovery,life?.Collapse??0))*Plugin.RingGain;
         hearingMix=p==null?0:Acoustics.Hearing(hearingMix,down?Plugin.RingGain:target,Time.deltaTime);
         if(p==null) ClearPeers();
@@ -307,7 +308,7 @@ internal sealed class Effects
             // Dissonance changes mixer settings on this same stream for walkie-talkies.
             var stream=player.currentVoiceChatAudioSource;
             if(peer.voice!=null && (stream==null || peer.voice.gameObject!=stream.gameObject)) peer.Detach();
-            float severity=link.Voice(id);
+            float severity=Mathf.Max(link.Voice(id),(Plugin.StateFor(local)?.Life.Acoustic??0)*Plugin.RingGain*.64f);
             if(severity>0 && stream!=null && peer.voice==null) peer.voice=stream.gameObject.AddComponent<TraumaVoice>();
             if(peer.voice!=null) peer.voice.Filter.Severity=severity>=1?1:severity*Plugin.InhaleGain;
 

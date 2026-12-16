@@ -930,7 +930,7 @@ Check(life.Pulse<75 && life.AirMultiplier==1,"pulse recovers at rest");
 life.Reset();
 var bag = Stocked(2);
 Check(bag.Pounds == 6 && MedicalKit.BasePounds(Supply.Bandage)==2 && MedicalKit.BasePounds(Supply.Splint)==4, "initial 12 lb reduce to 6 lb");
-Check(!bag.Replace(0,Supply.Bandage,(Supply)11), "unrecognized supply rejected");
+Check(!bag.Replace(0,Supply.Bandage,(Supply)12), "unrecognized supply rejected");
 var originalStock = bag.Pack();
 bag.Load(255);
 Check(bag.Pack()==originalStock, "bad encoded stock rejected");
@@ -1075,6 +1075,15 @@ keys[Key.J].isPressed=true;
 Tick(2.2f);
 Check(plugin.Body.Kit.Pounds==6 && plugin.Body.Bleeding>0,"J cannot use bag supplies");
 keys[Key.J].isPressed=false;
+{
+    var pen38=Give(local,Supply.Epinephrine);
+    local.ActivateItem_performed();
+    Tick(.4f);plugin.ReleaseSupply(local);Tick();
+    Check(pen38.IsSpawned && !plugin.Body.Life.Stimulated,"cancel injection retains unit");
+    local.ActivateItem_performed();Tick(plugin.Body.Duration+.1f);
+    Check(!pen38.IsSpawned && plugin.Body.Life.Stimulated,"self injection consumes one device");
+    plugin.Body.Life.Reset(); Tick();
+}
 var heldBandage=Give(local,Supply.Bandage);
 local.thisController.velocity=new Vector3{x=1};
 local.ActivateItem_performed();
@@ -1546,6 +1555,15 @@ Tick();
     Check(plugin.Body.ExamDetails[Site.LeftShin]==Lesion.Fracture && plugin.Body.ExamDetails[Site.Chest]==Lesion.Fracture,"remote chart survives v10 wire");
     patient.Detail(Site.LeftShin,Lesion.Shattered);patientLink.Publish(patient.State());Tick();
     Check(plugin.Body.ExamDetails[Site.LeftShin]==Lesion.Shattered,"detail refresh without report change");
+    var pen38=Give(local,Supply.Epinephrine);
+    World.aimedSite=Site.Head;local.ActivateItem_performed();Tick();
+    Check(plugin.Body.Treatment==Care.None && pen38.IsSpawned,"head excluded from injection");
+    World.aimedSite=Site.Chest;local.ActivateItem_performed();Tick(.35f);
+    World.injectionNear=false;Tick();World.injectionNear=true;
+    Check(plugin.Body.Treatment==Care.None && pen38.IsSpawned,"stepping out of injection range cancels");
+    World.aimedSite=Site.RightForearm;patientLink.Publish(patient.State());local.ActivateItem_performed();Tick(1.3f);
+    Check(patient.Life.Stimulated && !pen38.IsSpawned && !plugin.Body.Life.Stimulated,"remote arm injection applies only to patient");
+    World.aimedSite=Site.None;patient.Life.Reset();patientLink.Publish(patient.State());Tick();
     var stock=Give(local,Supply.Splint);
     local.ActivateItem_performed();
     Tick(.5f);
@@ -2243,4 +2261,39 @@ Check(Plugin.Instance == null, "unload");
     }
 }
 if (args.Length != 0) new SvgPanel().Save(args[0]);
+{
+    var dose=new TraumaState();
+    dose.Hit(Impact.Fall|Impact.Wound,32,true,20,25,15);
+    dose.ApplyCare(Care.Epinephrine);
+    Check(dose.FeltPain==0 && dose.CanRun && dose.Speed==1 && dose.Legs>0,"surge masks pain without healing");
+    Check(!TraumaState.Indicated(Care.Epinephrine,dose.State(),dose.Monitor),"monitor prevents stacking");
+    Check(!dose.Circulate(66,false) && dose.Blood<.45f,"low blood deferred");
+    dose.Life.Tick(34.99f,false,false,false,false,200,1,2);
+    dose.ApplyCare(Care.Epinephrine);
+    Check(dose.Life.Stimulated && dose.Life.Surge<.02f,"repeated injection cannot extend surge");
+    dose.Life.Tick(.02f,false,false,false,false,200,1,2);
+    Check(dose.Life.Rebound && dose.Life.Pulse>=170 && !dose.CanRun && dose.Circulate(.01f,false),"crash restores blood loss threshold");
+    dose.Life.Tick(22,false,false,false,false,200,1,2);
+    Check(!dose.Life.Rebound,"crash ends");
+    dose.Reset();dose.Sever(Limb.LeftLeg);dose.Life.Inject();
+    Check(!dose.CanRun && dose.Speed<.25f,"no sprint on missing leg");
+    dose.Life.Obstructed=true;dose.Life.Tick(34,false,false,false,false,18,0,0);
+    Check(!dose.Life.Down && dose.Life.DeferAir,"deferred air blackout");
+    dose.Life.Tick(1,false,false,false,false,18,0,0);
+    Check(dose.Life.Down,"air blackout at expiry");
+    var near38=new Vitals();var far38=new Vitals();var wall38=new Vitals();
+    near38.FlashTrauma(1,1,true,false);far38.FlashTrauma(16,-1,true,false);wall38.FlashTrauma(1,1,false,false);
+    Check(near38.Bleach>wall38.Bleach && near38.Acoustic>far38.Acoustic && near38.Diplopia>0 && wall38.Diplopia==0,"blast attenuation");
+    near38.Tick(8,false,false,false,false,30,0,0);
+    Check(near38.Bleach==0 && near38.Acoustic>0 && near38.Diplopia==0,"hearing recovers after sight");
+    near38.Tick(4,false,false,false,false,30,0,0);
+    Check(near38.Acoustic==0,"ringing clears");
+    int signal=75|(100<<8)|(99<<22);
+    Check(Cardiac.Classify(Report.Active,signal,0,false)==TraceState.Normal && Cardiac.Classify(0,0,0,false)==TraceState.NoSignal,"monitor availability");
+    Check(Cardiac.Classify(Report.Active,signal,StressStage.Panic,false)==TraceState.Fast &&
+        Cardiac.Classify(Report.Active,170|(51<<8)|(89<<22),0,false)==TraceState.Critical,"critical priority");
+    Check(Cardiac.Classify(Report.Active|Report.Down,signal,0,false)==TraceState.Flat &&
+        Cardiac.Classify(0,0,0,true)==TraceState.Flat && Cardiac.Wave(TraceState.Flat,.33)==0,"flatline states");
+    Check(Cardiac.Wave(TraceState.Normal,.33)>Cardiac.Wave(TraceState.Critical,.33),"QRS amplitude");
+}
 Console.WriteLine($"{count} checks passed");

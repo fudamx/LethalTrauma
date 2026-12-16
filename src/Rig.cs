@@ -1019,7 +1019,7 @@ internal sealed partial class Rig
         bool face=care==Care.Relief || care==Care.Oxygen;
         bool low=care==Care.LeftLeg || care==Care.RightLeg ||
             (self && (int)Medicine.Wound(pose)<6);
-        float wave=Mathf.Sin(Time.time*7f);
+        float wave=care==Care.Epinephrine?Mathf.SmoothStep(0,1,Mathf.InverseLerp(.46f,.55f,progress)):Mathf.Sin(Time.time*7f);
         float reachWeight=progress<0?1:Mathf.SmoothStep(0,1,Mathf.Clamp01(progress*5))*
             Mathf.SmoothStep(0,1,Mathf.Clamp01((1-progress)*6));
         if(first)
@@ -1033,6 +1033,7 @@ internal sealed partial class Rig
             float inward=(report&Report.LostRightArm)!=0?1:-1;
             var shift=self?cam.right*(inward*.112f)+cam.up*(face?.155f:low?-.093f:.02f)-cam.forward*(face?.12f:.045f)
                 :cam.forward*.105f+cam.up*.036f;
+            if(care==Care.Epinephrine) shift+=(self?-cam.forward:cam.forward)*(.105f*wave)-cam.up*.05f;
             frame.position+=(shift+cam.up*(.017f*wave))*reachWeight;
             frame.rotation=Quaternion.AngleAxis((5*wave+(self?inward*12:0))*reachWeight,cam.forward)*frame.rotation;
             return;

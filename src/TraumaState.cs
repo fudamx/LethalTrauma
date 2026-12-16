@@ -6,7 +6,7 @@ internal enum Limb { LeftLeg, RightLeg, LeftArm, RightArm, Head }
 internal enum Condition { Healthy, Broken, Splinted, Missing }
 [Flags]
 internal enum Impact { None = 0, Fall = 1, Blow = 2, Wound = 4 }
-internal enum Care { None, Bandage, Leg, Arm, Ship, Wake, LeftLeg, RightLeg, LeftArm, RightArm, Oxygen, Relief, Pressure, Tank, Transfusion }
+internal enum Care { None, Bandage, Leg, Arm, Ship, Wake, LeftLeg, RightLeg, LeftArm, RightArm, Oxygen, Relief, Pressure, Tank, Transfusion, Epinephrine }
 
 // Pure game rules. A single instance belongs to the local player for one outing.
 internal sealed partial class TraumaState
@@ -44,7 +44,7 @@ internal sealed partial class TraumaState
     public float Blood {get; private set;}=1;
     public float Pain {get; private set;}
     internal float ReliefSeconds {get;private set;}
-    public float FeltPain=>Pain*(1-.55f*Life.Adrenaline)*(ReliefSeconds>0?.25f:1);
+    public float FeltPain=>Life.Stimulated?0:Pain*(1-.55f*Life.Adrenaline)*(ReliefSeconds>0?.25f:1);
     internal Care Focus;
     internal Report Exam;
     internal int Reading;
@@ -70,10 +70,11 @@ internal sealed partial class TraumaState
     internal static Limb Area(Care c)=>(Limb)(c-Care.LeftLeg);
     internal static Report Need(Care c)=>Specific(c)?FractureBit(Area(c)):c switch
     {
-        Care.Leg=>Report.Leg, Care.Arm=>Report.Arm, Care.Bandage or Care.Pressure=>Report.Blood, Care.Tank or Care.Transfusion=>Report.Active,
+        Care.Leg=>Report.Leg, Care.Arm=>Report.Arm, Care.Bandage or Care.Pressure=>Report.Blood, Care.Tank or Care.Transfusion or Care.Epinephrine=>Report.Active,
         Care.Ship=>Report.Ship|Report.Injured, Care.Wake=>Report.Down,
         Care.Oxygen=>Report.LowAir, Care.Relief=>Report.Hurting, _=>Report.None
     };
+    internal const int DoseBit=1<<30;
     internal const int ReserveBit=1<<29;
     internal bool Reserve {get;private set;}
     internal static bool Indicated(Care care,Report report,int reading)
@@ -81,6 +82,7 @@ internal sealed partial class TraumaState
         var required=Need(care);
         if(required==0 || (report&(Report.Active|Report.Head))!=Report.Active ||
            (report&required)!=required) return false;
+        if(care==Care.Epinephrine) return reading!=0 && (reading&DoseBit)==0;
         if(care==Care.Transfusion) return reading!=0 && ((reading>>8)&127)<100;
         if(care==Care.Tank) return reading!=0 && (reading&ReserveBit)==0;
         return true;
@@ -113,7 +115,7 @@ internal sealed partial class TraumaState
         Seconds(c)*(self && c!=Care.Ship && (state&Report.LostArms)!=0?1.5f:1);
     internal static bool Hands(Report state,Care c)=>c==Care.Ship || (state&Report.LostArms)!=Report.LostArms;
     internal int Monitor=>(int)Math.Round(Life.Pulse) | ((int)Math.Round(Blood*100)<<8) |
-        ((int)Math.Round(FeltPain*100)<<15) | ((int)Math.Round(Life.SpO2*100)<<22) | (Reserve?ReserveBit:0);
+        ((int)Math.Round(FeltPain*100)<<15) | ((int)Math.Round(Life.SpO2*100)<<22) | (Reserve?ReserveBit:0) | (Life.Stimulated || Life.Rebound?DoseBit:0);
     public float Shock=>Math.Min(1,Math.Max(0,.84f-Blood)*2+.22f*FeltPain);
     internal static float Roll(Report state)
     {
@@ -147,7 +149,7 @@ internal sealed partial class TraumaState
     public readonly Vitals Life = new();
     public Care Treatment { get; private set; }
     public static float Seconds(Care action) => action == Care.Ship ? 6f :
-        action == Care.Pressure ? 3f : action == Care.Transfusion ? 5f :
+        action == Care.Epinephrine ? 1.25f : action == Care.Pressure ? 3f : action == Care.Transfusion ? 5f :
         action == Care.Bandage ? 2f : action == Care.Wake ? 2.5f : 4f;
     private bool helping;
     public float Duration => TimeFor(Treatment,State(),!helping)/
@@ -168,7 +170,7 @@ internal sealed partial class TraumaState
     public int LostLegs => Lost(Limb.LeftLeg) + Lost(Limb.RightLeg);
     internal bool Prone;
     public bool Crawling => Prone || LostLegs > 0;
-    public bool CanRun => (Regional&Report.Pelvis)==0 && !Crawling && !Immobile && Legs == 0 && !Carrying;
+    public bool CanRun => !Crawling && !Immobile && !Carrying && (Life.Stimulated || ((Regional&Report.Pelvis)==0 && Legs==0));
     public bool Utility => LostArms < 2;
     public int Slots(int count) => Utility ? Math.Max(0, count - LostArms * 2) : 0;
     public int Lost(Limb limb) => this[limb] == Condition.Missing ? 1 : 0;
@@ -217,7 +219,7 @@ internal sealed partial class TraumaState
     private bool NeedsSplint(Limb first, Limb second) => IsBroken(first) || IsBroken(second);
     private bool Fixed(Limb a, Limb b) => this[a] == Condition.Splinted || this[b] == Condition.Splinted;
 
-    public float Speed=>BaseSpeed*GaitScale*((Regional&Report.Pelvis)!=0 && !Crawling?.52f:1f)*(1-.35f*Math.Max(0,Shock-.25f)-.2f*Life.Recovery);
+    public float Speed=>Life.Stimulated && !Immobile && !Crawling && !Occupied?1f:BaseSpeed*GaitScale*((Regional&Report.Pelvis)!=0 && !Crawling?.52f:1f)*(1-.35f*Math.Max(0,Shock-.25f)-.2f*Life.Recovery);
     internal readonly CrawlMotor Motor=new();
     private float CrawlSpeed()
     {
@@ -374,7 +376,7 @@ internal sealed partial class TraumaState
         if(Bleeding>0) drain+=Bleeding==1?.0035f:.0085f;
         if(Bleeding==2) drain+=SeverRules.Drain(LostLegs+LostArms,cutAge);
         Life.Circulation(Blood,drain,fainted || Blood<=.45f);
-        if(Blood>.45f || fainted) return false;
+        if(Life.Stimulated || Blood>.45f || fainted) return false;
         fainted=true;
         return true;
     }
@@ -437,6 +439,7 @@ internal sealed partial class TraumaState
             case Care.Ship: Heal(); break;
             case Care.Wake: Life.Wake(); break;
             case Care.Tank: Reserve=true; break;
+            case Care.Epinephrine: Life.Inject(); break;
             case Care.Transfusion: Blood=Math.Min(1,Blood+.35f); break;
             case Care.Bandage when Bleeding==2:
                 Bleeding=1;

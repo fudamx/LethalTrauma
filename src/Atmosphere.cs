@@ -65,7 +65,7 @@ internal sealed class Atmosphere
     float nextDiagnostic;
     internal string Performance=>frames.Summary;
     internal bool Diagnostic;
-    internal string Status="LT 0.36.0 | Waiting for player";
+    internal string Status="LT 0.38.0 | Waiting for player";
     readonly Dictionary<int,AudioClip> sounds=new();
     AudioSource? heartbeat;
     readonly HashSet<PlayerControllerB> visible=new(), mourned=new();
@@ -207,12 +207,13 @@ internal sealed class Atmosphere
         eyes.Update(life.EyesClosed && !life.Down?0:Time.deltaTime,luminance,!life.Down && !body.Terminal,Plugin.GlareScale,Torch(player));
         if(eyes.Flash) life.Flash();
         adapt=Mathf.SmoothDamp(adapt,eyes.EV,ref exposureSpeed,.12f,2,Time.deltaTime);
-        float fade=life.Down?0:life.Distress;
+        float bleach=life.Down?0:life.Bleach*Plugin.GlareScale;
+        float fade=life.Down || life.Stimulated?0:life.Distress;
         float smooth=1-Mathf.Exp(-6*Time.deltaTime);
-        narrow+=((life.Down?0:life.Stage==StressStage.Panic?.98f:Mathf.Max(life.Tunnel(beat),.58f*life.Strain))*Plugin.GlareScale-narrow)*smooth;
-        defocus+=(Mathf.Max(life.Hypoxia,life.ShockFade)*Plugin.GlareScale-defocus)*smooth;
+        narrow+=((life.Down?0:life.Stimulated?.05f:life.Stage==StressStage.Panic?.98f:Mathf.Max(life.Tunnel(beat),.58f*life.Strain))*Plugin.GlareScale-narrow)*smooth;
+        defocus+=(Mathf.Max(life.Rebound?.18f:0,Mathf.Max(life.Hypoxia,life.ShockFade))*Plugin.GlareScale-defocus)*smooth;
         if(narrow<.001f) narrow=0;
-        if(volume==null && (Mathf.Abs(adapt)>.001f || body.Sight>0 || narrow>0 || fade>0 || defocus>.002f))
+        if(volume==null && (bleach>.001f || Mathf.Abs(adapt)>.001f || body.Sight>0 || narrow>0 || fade>0 || defocus>.002f))
         {
             var obj=new GameObject("LT Human Vision");
             var hd=cam.GetComponent<HDAdditionalCameraData>();
@@ -247,6 +248,7 @@ internal sealed class Atmosphere
             float normal=Mathf.Clamp01(adapt/(adapt<0?-.42f:.9f));
             float visual=life.Down?0:body.Sight;
             volume.weight=Mathf.Max(Mathf.Max(normal,visual),Mathf.Max(defocus,Mathf.Max(fade,narrow)));
+            volume.weight=Mathf.Max(volume.weight,bleach);
             float weight=Mathf.Max(.001f,volume.weight);
             float strength=fade/weight;
             color.saturation.Override(-90*strength);
@@ -282,8 +284,8 @@ internal sealed class Atmosphere
                 aberration.active=visual>0;
                 if(visual>0) aberration.intensity.Override(.52f*visual/volume.weight);
             }
-            color.postExposure.overrideState=normal>.0001f;
-            if(volume.weight>normal) color.postExposure.Override(adapt/weight);
+            if(normal>.0001f || bleach>.0001f) color.postExposure.Override((adapt+5.5f*bleach)/weight);
+            else color.postExposure.overrideState=false;
         }
     }
 
@@ -328,7 +330,7 @@ internal sealed class Atmosphere
         if(Diagnostic && Time.unscaledTime>=nextDiagnostic)
         {
             nextDiagnostic=Time.unscaledTime+.25f;
-            Status=$"LT 0.36.0 | {Native.BodyStatus} | stress {body.Life.StressLevel:F0}% {body.Life.Stage} | glass {Visor.GlassStatus} | fog {body.Life.Fog:P0} | blood {Plugin.Instance?.trails.glass:P0}";
+            Status=$"LT 0.38.0 | {Native.BodyStatus} | stress {body.Life.StressLevel:F0}% {body.Life.Stage} | glass {Visor.GlassStatus} | fog {body.Life.Fog:P0} | blood {Plugin.Instance?.trails.glass:P0}";
         }
         foreach(var p in StartOfRound.Instance.allPlayerScripts)
         {

@@ -21,9 +21,12 @@ internal static class Medicine
         return t*t*(3-2*t);
     }
 
+    internal static bool InjectionSite(Site s)=>s is Site.Chest or Site.Abdomen or Site.Pelvis or Site.Lung ||
+        s>=Site.LeftShoulder && s<=Site.RightHand;
     internal static bool Targets(Care care,Site aimed,Site wound)
     {
         if(aimed==Site.None) return true;
+        if(care==Care.Epinephrine) return InjectionSite(aimed);
         if(TraumaState.Specific(care)) return (int)aimed/3==(int)TraumaState.Area(care);
         if(care!=Care.Pressure && care!=Care.Bandage || wound==Site.None) return true;
         if((int)wound<12) return (int)aimed/3==(int)wound/3;

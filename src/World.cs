@@ -68,6 +68,12 @@ internal static partial class World
     }
 
     // Precise skin intersection only on the initial press, never in the per-frame aim test.
+    internal static bool InjectionRange(ulong a,ulong b)
+    {
+        var p=Player(a);var q=Player(b);
+        return p!=null && q!=null && (p.transform.position-q.transform.position).sqrMagnitude<=2.2f*2.2f && WithinReach(a,b);
+    }
+
     internal static Site AimSite(PlayerControllerB player,PlayerControllerB target)
     {
         if(player.gameplayCamera==null) return Site.None;
@@ -171,6 +177,18 @@ internal static partial class World
             Part(model,PrimitiveType.Cube,Vector3.up*.015f,new Vector3(.085f,.06f,.051f),0xEAE6D3);
             foreach(float side in new[]{-.034f,.034f})
                 Part(model,PrimitiveType.Cylinder,new Vector3(side,-.125f,0),new Vector3(.019f,.017f,.019f),0xF3EBD7);
+        }
+        else if(kind==Supply.Epinephrine)
+        {
+            Part(model,PrimitiveType.Cylinder,Vector3.zero,new Vector3(.047f,.088f,.047f),0xE9AF29);
+            Part(model,PrimitiveType.Cylinder,Vector3.up*.015f,new Vector3(.048f,.044f,.048f),0xEAE5CE);
+            Part(model,PrimitiveType.Cylinder,Vector3.up*.094f,new Vector3(.051f,.016f,.051f),0x31679F);
+            Part(model,PrimitiveType.Cylinder,Vector3.down*.087f,new Vector3(.054f,.021f,.054f),0xDD4823);
+            for(int i=-1;i<=1;i+=2)
+            {
+                Part(model,PrimitiveType.Cube,new Vector3(0,.015f,.024f*i),new Vector3(.028f,.009f,.003f),0xBC3128);
+                Part(model,PrimitiveType.Cube,new Vector3(0,.015f,.024f*i),new Vector3(.009f,.028f,.003f),0xBC3128);
+            }
         }
         else if(kind==Supply.Stretcher)
         {

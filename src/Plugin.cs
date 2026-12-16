@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.36.0")]
+[BepInPlugin(Id, "Lethal Trauma", "0.38.0")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -122,7 +122,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             InstallLatePose();
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.36.0 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.38.0 loaded.");
         }
         catch (Exception ex)
         {
@@ -141,6 +141,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         if (ReferenceEquals(Instance, this)) Instance = null;
         ReleaseStainAtlas();
         ClearRescueView();
+        ClearTelemetry();
         grid.Close();
         atmosphere.Clear();
         ClearStains();
@@ -531,6 +532,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         if (p.isPlayerDead) { BindPlayer(null); field.Publish(Report.None); return; }
         effects.Sound(p, life.Down);
         UpdateAcoustics(p,field);
+        UpdateResponse(p,field);
         field.Publish(Body.State(p.isInHangarShipRoom && !p.isInsideFactory),open:grid.Open && !busy);
         if(Body.Carrying && p.fallValue < -8f) field.PutDown();
         if (Body.Carried && field.Passenger(field.Id,out var carrier) && !TraumaWorld.Follow(p,carrier,field.Mode(field.Id),field.Partner(carrier)))
@@ -590,6 +592,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         field?.Breathe(data);
     }
     internal void NearbyBreath(PlayerControllerB p,int data)=>effects.Respire(p,data,false,field?.SupplyPressure(p.actualClientId)??-1);
+    partial void UpdateResponse(PlayerControllerB p, FieldSession link);
     partial void UpdateAcoustics(PlayerControllerB player,FieldSession link);
     partial void RestoreChest();
     partial void ClearChest();
@@ -629,16 +632,18 @@ public sealed partial class Plugin : BaseUnityPlugin
             Measurement=Medicine.Readout(kind,reading,state,chart);
             return;
         }
-        aimedSite=target!=null && !practice && (kind==Supply.Bandage || kind==Supply.Pressure || kind==Supply.Splint)
+        aimedSite=target!=null && !practice && (kind==Supply.Bandage || kind==Supply.Pressure || kind==Supply.Splint || kind==Supply.Epinephrine)
             ?World.AimSite(p,target):Site.None;
         var c=kind switch
         {
-            Supply.Pressure=>Care.Pressure, Supply.Tank=>Care.Tank, Supply.BloodBag=>Care.Transfusion,
+            Supply.Epinephrine=>Care.Epinephrine, Supply.Pressure=>Care.Pressure, Supply.Tank=>Care.Tank, Supply.BloodBag=>Care.Transfusion,
             Supply.Bandage=>Care.Bandage, Supply.Oxygen=>Care.Oxygen, Supply.Relief=>Care.Relief,
             Supply.Splint=>Medicine.Splint(state,aimedSite),
             _=>Care.None
         };
         var wound=practice?Training.Patient.Wound:target==null?Body.Wound:Medicine.Wound(link.Pose(id));
+        if(c==Care.Epinephrine && target!=null && !practice && (!Medicine.InjectionSite(aimedSite) || !World.InjectionRange(link.Id,id)))
+        { Notify("Aim at torso or arm / 2.2 m"); return; }
         if(!Medicine.Targets(c,aimedSite,wound)) {Notify("Aim at the injured area");return;}
         if(!TraumaState.Indicated(c,state,reading)){Notify("Not needed");return;}
         patientId=id;
@@ -822,7 +827,8 @@ public sealed partial class Plugin : BaseUnityPlugin
         {
             bool other=patientId!=link.Id;
             var velocity=p.thisController?.velocity??Vector3.zero;
-            if(Body.Treatment!=procedure || applying!=Cases.Id(Cases.Held(p)) ||
+            if(procedure==Care.Epinephrine && other && !practice && !World.InjectionRange(link.Id,patientId) ||
+                Body.Treatment!=procedure || applying!=Cases.Id(Cases.Held(p)) ||
                 other && (practice?patientId!=Training.Id:target==null || patientId!=target.actualClientId) ||
                 !TraumaState.Indicated(procedure,other?report:Body.State(),
                     !other?Body.Monitor:practice?Training.Patient.Monitor:link.Reading(patientId)) ||
@@ -914,8 +920,11 @@ public sealed partial class Plugin : BaseUnityPlugin
     partial void DrawMedicine(FieldSession session);
     partial void ClearMedicine();
 
+    partial void DrawTelemetry();
+    partial void ClearTelemetry();
     internal void RenderFrame()
     {
+        DrawTelemetry();
         if(nativeHud.Value && field!=null && owner!=null && showHud && !Body.Terminal && !Body.Life.Down && (grid.Open || showPanel))
             Visor.Menu(Body,owner,grid,careKey.Value.ToString());
         else Visor.EndMenu();

@@ -308,6 +308,8 @@ namespace LethalTrauma
         public static GrabbableObject? ObjectById(ulong id) => items.TryGetValue(id, out var i) ? i : null;
         internal static bool Alive(ulong id) => true;
         internal static bool OnShip(ulong id) => GameNetworkManager.Instance.localPlayerController?.isInHangarShipRoom == true;
+        internal static bool injectionNear=true;
+        internal static bool InjectionRange(ulong a,ulong b)=>near && injectionNear;
         internal static bool WithinReach(ulong a, ulong b) => near;
         internal static bool WithinReach(ulong a, Vector3 b) => near;
         internal static PlayerControllerB? lookingAt;

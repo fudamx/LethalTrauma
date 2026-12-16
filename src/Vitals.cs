@@ -54,6 +54,7 @@ internal sealed partial class Vitals
         Adrenaline=Step(Adrenaline,bpm/88,Fear>Adrenaline?1.5f:.13f);
         float target=Math.Min(195f,72f+88f*Adrenaline+(sprint?48:0)+effort+injury+Math.Max(0,.3f-Air)*80f);
         Pulse=Step(Pulse,target,target>Pulse?.85f:.26f);
+        if(Rebound) Pulse=Math.Max(174,Pulse);
     }
     internal float Fog {get;private set;}
     float drySeconds,exhale;
@@ -110,7 +111,7 @@ internal sealed partial class Vitals
     internal float Relief { get; private set; }
     static float Unit(float value)=>Math.Clamp(value,0,1);
     float Remaining=>Math.Min(bloodDeadline,GraceSeconds-emptySeconds);
-    internal float Collapse=>Down?0:Unit((1.45f-Remaining)/.85f);
+    internal float Collapse=>Down || Stimulated?0:Unit((1.45f-Remaining)/.85f);
     internal float Struggle
     {
         get
@@ -146,7 +147,7 @@ internal sealed partial class Vitals
 
     public void Reset()
     {
-        flash=Sealed=false; reflexCooldown=doubleTime=0;
+        ResetResponse(); flash=Sealed=false; reflexCooldown=doubleTime=0;
         drySeconds=exhale=Fog=Scuffs=Muffling=Pressure=Recovery=Debt=Fear=Adrenaline=Light=0; Pulse=72; Missing=0;
         Circulation(1,0,false);
         ResetRespiration();
@@ -158,6 +159,8 @@ internal sealed partial class Vitals
 
     public void KnockOut(Blackout cause, int damage, int fractures, int bleeding)
     {
+        if(Stimulated && (cause==Blackout.Air || cause==Blackout.Bleeding))
+        { if(cause==Blackout.Air) DeferAir=true; return; }
         float duration=BaseBlackout+ExtraBlackout*Math.Max(0,Math.Min(4,Missing));
         if(cause==Blackout.Bleeding) duration+=5f;
         if(Down && duration<TimeLeft) return;
@@ -202,7 +205,9 @@ internal sealed partial class Vitals
         Gasp=Math.Max(0,Gasp-dt*3);
         Relief=Math.Max(0,Relief-dt*1.6f);
         if (dt <= 0f) return false;
+        ResponseStep(dt,fractures,bleeding);
         Recovery=Math.Max(0,Recovery-dt/3);
+        doubleTime=Math.Max(0,doubleTime-dt);
         if (Down)
         {
             RespiratoryTick(Math.Min(dt,TimeLeft),false,false,false,submerged,airSeconds,fractures,bleeding);
@@ -212,7 +217,6 @@ internal sealed partial class Vitals
         }
         recoil=Math.Max(0,recoil-dt/.68f);
         closed = Math.Max(0, closed - dt);
-        doubleTime=Math.Max(0,doubleTime-dt);
         reflexCooldown=Math.Max(0,reflexCooldown-dt);
         bool exhausted=Debt>=.9f || ShockFade>=.7f;
         bool reflex=flash || (exhausted && reflexCooldown<=0);
@@ -227,7 +231,7 @@ internal sealed partial class Vitals
     }
 }
 
-internal enum Supply { Empty, Bandage, Splint, Oxygen, Relief, Monitor, Pressure, Tank, Scanner, BloodBag, Stretcher }
+internal enum Supply { Empty, Bandage, Splint, Oxygen, Relief, Monitor, Pressure, Tank, Scanner, BloodBag, Stretcher, Epinephrine }
 
 internal sealed class MedicalKit
 {
@@ -243,23 +247,23 @@ internal sealed class MedicalKit
         Id = id;
     }
     internal static bool Instant(Supply item)=>item==Supply.Monitor || item==Supply.Scanner || item==Supply.Stretcher;
-    public static bool Accepts(Supply value)=>value>=Supply.Bandage && value<=Supply.Stretcher;
+    public static bool Accepts(Supply value)=>value>=Supply.Bandage && value<=Supply.Epinephrine;
     public static string Name(Supply value)=>value switch
     {
         Supply.Bandage=>"Sterile Bandage", Supply.Pressure=>"Pressure Bandage",
         Supply.Oxygen=>"Oxygen Mask", Supply.Relief=>"Painkillers", Supply.Monitor=>"Pulse Oximeter",
-        Supply.Tank=>"Oxygen Tank", Supply.Scanner=>"Medical Scanner", Supply.BloodBag=>"Blood Bag",
+        Supply.Epinephrine=>"Epinephrine Auto-Injector", Supply.Tank=>"Oxygen Tank", Supply.Scanner=>"Medical Scanner", Supply.BloodBag=>"Blood Bag",
         _=>value.ToString()
     };
     public static int Price(Supply value)=>value switch
     {
         Supply.Bandage=>8, Supply.Splint=>14, Supply.Oxygen=>20, Supply.Relief=>12, Supply.Monitor=>30,
-        Supply.Pressure=>16, Supply.Tank=>35, Supply.Scanner=>120, Supply.BloodBag=>50, Supply.Stretcher=>75, _=>60
+        Supply.Pressure=>16, Supply.Tank=>35, Supply.Scanner=>120, Supply.BloodBag=>50, Supply.Epinephrine=>45, Supply.Stretcher=>75, _=>60
     };
     public static int BasePounds(Supply value)=>value switch
     {
         Supply.Bandage=>2, Supply.Splint=>4, Supply.Oxygen=>6, Supply.Relief=>1, Supply.Monitor=>2,
-        Supply.Pressure=>3, Supply.Tank=>15, Supply.Scanner=>6, Supply.BloodBag=>3, Supply.Stretcher=>18, _=>0
+        Supply.Pressure=>3, Supply.Tank=>15, Supply.Scanner=>6, Supply.BloodBag=>3, Supply.Epinephrine=>1, Supply.Stretcher=>18, _=>0
     };
     public float Pounds
     {
@@ -320,7 +324,7 @@ internal sealed class MedicalKit
         bool extended=(packed&Extended)!=0;
         int bits=extended?4:3;
         if(packed<0 || packed>=(extended?Extended*2:4096)) return false;
-        int limit=(int)(extended?Supply.Stretcher:Supply.Monitor);
+        int limit=(int)(extended?Supply.Epinephrine:Supply.Monitor);
         for(int i=0;i<Size;i++) if(((packed>>(bits*i))&((1<<bits)-1))>limit) return false;
         return true;
     }
@@ -334,7 +338,7 @@ internal sealed class MedicalKit
 
     public static Supply Required(Care care) => care switch
     {
-        Care.Pressure=>Supply.Pressure, Care.Tank=>Supply.Tank, Care.Transfusion=>Supply.BloodBag,
+        Care.Pressure=>Supply.Pressure, Care.Tank=>Supply.Tank, Care.Transfusion=>Supply.BloodBag, Care.Epinephrine=>Supply.Epinephrine,
         Care.Oxygen=>Supply.Oxygen, Care.Relief=>Supply.Relief, Care.Bandage => Supply.Bandage, Care.Leg or Care.Arm or Care.LeftLeg or Care.RightLeg or Care.LeftArm or Care.RightArm => Supply.Splint, _ => Supply.Empty
     };
 

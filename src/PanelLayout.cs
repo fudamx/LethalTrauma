@@ -43,7 +43,7 @@ internal abstract class PanelLayout
     internal static string Completed(Care care) => care switch
     {
         Care.Oxygen=>"Air restored", Care.Relief=>"Pain relief / 45 s",
-        Care.Pressure=>"Bleeding stopped", Care.Tank=>"Oxygen reserve ready", Care.Transfusion=>"Blood restored",
+        Care.Pressure=>"Bleeding stopped", Care.Tank=>"Oxygen reserve ready", Care.Epinephrine=>"Epinephrine / 35 s", Care.Transfusion=>"Blood restored",
         Care.Bandage => "Dressing applied", Care.Ship => "Wounds and fractures treated",
         Care.Wake => "Conscious again", _ => "Splint applied"
     };
@@ -60,7 +60,7 @@ internal abstract class PanelLayout
         Care.LeftArm=>"Splint left arm", Care.RightArm=>"Splint right arm",
         Care.LeftLeg=>"Splint left leg", Care.RightLeg=>"Splint right leg",
         Care.Oxygen=>"Oxygen", Care.Relief=>"Pain relief",
-        Care.Pressure=>"Pressure dressing", Care.Tank=>"Connect tank", Care.Transfusion=>"Transfusion",
+        Care.Pressure=>"Pressure dressing", Care.Tank=>"Connect tank", Care.Epinephrine=>"Inject", Care.Transfusion=>"Transfusion",
         Care.Bandage => "Bandage", Care.Leg => "Splint leg", Care.Arm => "Splint arm",
         Care.Wake => "Revive", Care.Ship => "Ship treatment", _ => ""
     };

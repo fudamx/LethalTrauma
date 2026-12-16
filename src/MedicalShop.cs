@@ -15,7 +15,7 @@ internal static class MedicalShop
 {
     static readonly Dictionary<Item,Supply> products=new();
     static readonly string[] words={"medicbag","bandage","splint","oxygen","painrelief","pulse",
-        "pressure","airtank","medscanner","bloodbag","stretcher"};
+        "pressure","airtank","medscanner","bloodbag","stretcher","epinephrine"};
     [HarmonyPriority(Priority.Last)]
     static void Postfix(Terminal __instance)=>Install(__instance);
 
@@ -105,6 +105,14 @@ internal static class MedicalShop
             }).ToArray();
             nouns.Add(new CompatibleNoun(keyword,query));
             keywords.Add(keyword);
+            if(kind==Supply.Epinephrine && !nouns.Any(n=>n.noun?.word=="adrenaline"))
+            {
+                var alias=Object.Instantiate(keyword);
+                alias.name="LT adrenaline";
+                alias.word="adrenaline";
+                keywords.Add(alias);
+                nouns.Add(new CompatibleNoun(alias,query));
+            }
         }
         buy.compatibleNouns=nouns.ToArray();
         t.terminalNodes.allKeywords=keywords.ToArray();
