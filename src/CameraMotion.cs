@@ -22,6 +22,8 @@ public sealed partial class Plugin
         if(owner==null || !owner.IsOwner || !owner.isPlayerControlled || owner.isPlayerDead ||
             owner.gameplayCamera==null) return;
         var view=owner.gameplayCamera.transform;
+        if(!Native.Third && !owner.inTerminalMenu && !owner.inSpecialInteractAnimation && !owner.IsInspectingItem)
+            HeadMotion.FrameView(owner);
         var at=view.position;
         float height=GlassRules.CameraHeight(at.y,owner.transform.position.y);
         // Allow for world/local roundoff in the animated parent chain.
@@ -54,10 +56,36 @@ internal static class HeadMotion
     static Vector3 position;
     static Quaternion rotation;
     static float baseFov;
+    static Camera? projected;
+    static Matrix4x4 adjusted;
+    internal static void FrameView(PlayerControllerB player)
+    {
+        var cam=player.gameplayCamera;
+        if(!cam.enabled || cam.orthographic || cam.stereoEnabled || cam.usePhysicalProperties) return;
+        var f=GlassRules.ViewFov(cam.fieldOfView,0);
+        if(cam.fieldOfView>71 || (cam.fieldOfView<66 && cam.fieldOfView>65.95f)) cam.fieldOfView=f;
+        // The game stretches its 4:3 buffer to the entire display. Keep the
+        // buffer and Camera.aspect intact. Only correct a stock perspective.
+        if(cam.targetTexture!=null && Screen.width>0 && Screen.height>0)
+        {
+            var m=cam.projectionMatrix;
+            float x=GlassRules.HorizontalProjection(m.m11,Screen.width,Screen.height);
+            if(m.m00>0 && m.m11>0 && Mathf.Abs(m.m11/m.m00-cam.aspect)<.001f &&
+                Mathf.Abs(m.m00-x)>.001f && m.m02==0 && m.m12==0)
+            {
+                m.m00=x;
+                projected=cam;
+                cam.projectionMatrix=adjusted=m;
+            }
+        }
+        Visor.FrameRim(player,cam);
+    }
     internal static bool Applied=>camera!=null;
 
     internal static void Restore()
     {
+        if(projected!=null && projected.projectionMatrix==adjusted) projected.ResetProjectionMatrix();
+        projected=null;
         Visor.RestoreRim();
         if(camera==null) return;
         camera.transform.localPosition=position;
@@ -139,14 +167,14 @@ internal static class HeadMotion
         camera.transform.localPosition=position+Vector3.up*((bob+vertical)*Gain);
         if(External) return;
         camera.transform.localRotation=rotation*Quaternion.Euler(0,0,Mathf.Clamp(roll+stride,-2.5f,2.5f)*Gain);
-        camera.fieldOfView=Mathf.Clamp(baseFov+fov*Gain,1,179);
+        camera.fieldOfView=baseFov<66?baseFov:GlassRules.ViewFov(baseFov,fov*Gain);
     }
 
     internal static void Advance(float dt,Vector3 velocity,bool contact,bool sprint,float mobility)
     {
         float bank=-2.25f*Mathf.Clamp(velocity.x/3,-1,1);
         roll=Mathf.SmoothDamp(roll,contact?bank:0,ref rollSpeed,.115f,35,dt);
-        float zoom=sprint?6*Mathf.Clamp01(velocity.z/4):0;
+        float zoom=sprint?3*Mathf.Clamp01(velocity.z/4):0;
         fov=Mathf.SmoothDamp(fov,zoom,ref zoomSpeed,.25f,40,dt);
         if(!contact) fall=Mathf.Max(fall,-velocity.y);
         else

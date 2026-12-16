@@ -15,6 +15,32 @@ internal sealed class Atmosphere
 {
     internal float GlassLight=>Mathf.InverseLerp(.035f,.7f,luminance);
     readonly EyeAdaptation eyes=new();
+    Volume? optics;
+    VolumeProfile? neutral;
+    LensDistortion? lens;
+
+    // Separate from the fading trauma volume so intensity stays zero at rest.
+    void NeutralLens(Camera cam)
+    {
+        if(optics!=null) return;
+        var hd=cam.GetComponent<HDAdditionalCameraData>();
+        if(hd==null || hd.volumeLayerMask.value==0) return;
+        var go=new GameObject("LT Neutral Lens");
+        for(int i=0;i<32;i++)
+            if((hd.volumeLayerMask.value&(1<<i))!=0){go.layer=i;break;}
+        neutral=ScriptableObject.CreateInstance<VolumeProfile>();
+        lens=neutral.Add<LensDistortion>(false);
+        lens.intensity.Override(0f);
+        lens.xMultiplier.Override(1f);
+        lens.yMultiplier.Override(1f);
+        lens.scale.Override(1f);
+        optics=go.AddComponent<Volume>();
+        optics.isGlobal=true;
+        optics.priority=1001;
+        optics.weight=1;
+        optics.sharedProfile=neutral;
+    }
+
     Volume? volume;
     VolumeProfile? profile;
     ColorAdjustments? color;
@@ -38,7 +64,7 @@ internal sealed class Atmosphere
     float nextDiagnostic;
     internal string Performance=>frames.Summary;
     internal bool Diagnostic;
-    internal string Status="LT 0.42.2 | Waiting for player";
+    internal string Status="LT 0.42.3 | Waiting for player";
     readonly Dictionary<int,AudioClip> sounds=new();
     AudioSource? heartbeat;
     readonly HashSet<PlayerControllerB> visible=new(), mourned=new();
@@ -135,6 +161,7 @@ internal sealed class Atmosphere
         var life=body.Life;
         var cam=player.gameplayCamera;
         if(cam==null || !(Time.deltaTime>0)) return;
+        NeutralLens(cam);
         if(!life.EyesClosed && !body.Terminal && cam.enabled) Sample(cam);
         float bright=Mathf.InverseLerp(.48f,.9f,luminance);
         bool moving=player.moveInputVector.sqrMagnitude>.01f && !life.Down;
@@ -281,7 +308,7 @@ internal sealed class Atmosphere
         if(Diagnostic && Time.unscaledTime>=nextDiagnostic)
         {
             nextDiagnostic=Time.unscaledTime+.25f;
-            Status=$"LT 0.42.2 | {Native.BodyStatus} | stress {body.Life.StressLevel:F0}% {body.Life.Stage} | glass {Visor.GlassStatus} | fog {body.Life.Fog:P0} | blood {Plugin.Instance?.trails.glass:P0}";
+            Status=$"LT 0.42.3 | {Native.BodyStatus} | stress {body.Life.StressLevel:F0}% {body.Life.Stage} | glass {Visor.GlassStatus} | fog {body.Life.Fog:P0} | blood {Plugin.Instance?.trails.glass:P0}";
         }
         foreach(var p in StartOfRound.Instance.allPlayerScripts)
         {
@@ -295,6 +322,10 @@ internal sealed class Atmosphere
     internal void Clear()
     {
         eyes.Update(0,0,false);generation++;onRead=null;pending=false;adapt=next=0;luminance=.35f;
+        if(optics!=null) Object.Destroy(optics.gameObject);
+        if(lens!=null) Object.Destroy(lens);
+        if(neutral!=null) Object.Destroy(neutral);
+        optics=null;lens=null;neutral=null;
         if(volume!=null) Object.Destroy(volume.gameObject);
         if(aberration!=null) Object.Destroy(aberration);
         aberration=null;

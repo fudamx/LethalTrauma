@@ -17,6 +17,8 @@ internal static partial class Visor
 
     internal static void RestoreRim()
     {
+        RestorePosition();
+        renderRim=rimAnchor=null;
         if(shellRim!=null) shellRim.localRotation=shellBase;
         shellRim=null;
     }
@@ -32,6 +34,9 @@ internal static partial class Visor
     static void ClearOptics()
     {
         RestoreRim();
+        UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering-=BeginRim;
+        UnityEngine.Rendering.RenderPipelineManager.endCameraRendering-=EndRim;
+        rimCamera=null;
         immersed=false;
         vapor=wet=doubleSight=0;
         if(edgeMask!=null) Object.Destroy(edgeMask);

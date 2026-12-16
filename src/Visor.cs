@@ -180,6 +180,45 @@ internal static partial class Visor
         BuildOptics(root);
     }
 
+    static Camera? rimCamera;
+    static Transform? rimAnchor,renderRim;
+    static Vector3 savedRim;
+    static bool drawingRim;
+
+    internal static void FrameRim(PlayerControllerB player,Camera cam)
+    {
+        var rim=player.localVisor;
+        var anchor=player.localVisorTargetPoint;
+        if(rim==null || anchor==null || rim==anchor || anchor.IsChildOf(rim) ||
+            !anchor.IsChildOf(cam.transform) || cam.transform.IsChildOf(rim)) return;
+        if(rimCamera is null)
+        {
+            UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering+=BeginRim;
+            UnityEngine.Rendering.RenderPipelineManager.endCameraRendering+=EndRim;
+        }
+        rimCamera=cam;rimAnchor=anchor;renderRim=rim;
+    }
+
+    static void BeginRim(UnityEngine.Rendering.ScriptableRenderContext context,Camera cam)
+    {
+        if(cam!=rimCamera || rimAnchor==null || renderRim==null || drawingRim) return;
+        savedRim=renderRim.localPosition;
+        drawingRim=true;
+        // Open the rim at the vanilla 66-degree FOV without moving the anchor.
+        renderRim.position=rimAnchor.position-cam.transform.forward*.022f;
+    }
+
+    static void EndRim(UnityEngine.Rendering.ScriptableRenderContext context,Camera cam)
+    {
+        if(cam==rimCamera) RestorePosition();
+    }
+
+    static void RestorePosition()
+    {
+        if(drawingRim && renderRim!=null) renderRim.localPosition=savedRim;
+        drawingRim=false;
+    }
+
     static void Follow(PlayerControllerB player,Camera cam)
     {
         var target=player.localVisorTargetPoint!=null?player.localVisorTargetPoint:cam.transform;
@@ -204,7 +243,7 @@ internal static partial class Visor
         // The fast spring tracks head motion without modifying the aim ray.
         head=Vector3.SmoothDamp(head,velocity*.006f,ref headSpeed,.045f,140,dt);
         lag=Vector3.SmoothDamp(lag,head+velocity*.004f,ref speed,.115f,100,dt);
-        var shell=Vector3.ClampMagnitude(lag,3)*HeadMotion.Gain;
+        var shell=Vector3.ClampMagnitude(lag,.45f)*HeadMotion.Gain;
         if(rim!=null && rim!=target && !target.IsChildOf(rim) && !cam.transform.IsChildOf(rim))
         {
             shellRim=rim;

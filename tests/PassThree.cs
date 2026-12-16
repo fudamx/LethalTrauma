@@ -283,6 +283,10 @@ internal static class PassThree
         foreach(var (world,feet,expected) in new[]{(-20f,3f,3.15f),(-4f,-5f,-4f),(0f,0f,.15f),
             (float.NaN,-2f,-1.85f),(float.PositiveInfinity,9f,9.15f),(2f,1f,2f)})
             check(Near(GlassRules.CameraHeight(world,feet),expected),$"VIS-02 floor clamp {world} {feet}");
+        check(GlassRules.ViewFov(66,0)==66 && GlassRules.ViewFov(68,3)==71 &&
+            GlassRules.ViewFov(71,5)==71 && GlassRules.ViewFov(float.NaN,0)==66,"VIS-02 normal and sprint FOV");
+        foreach(var (w,h) in new[]{(640,480),(2560,1440),(3440,1440),(1280,1024)})
+            check(Near(GlassRules.HorizontalProjection(1.54f,w,h)*w/h,1.54f),$"VIS-02 square display pixels {w} {h}");
         float prior=0;
         for(int i=0;i<=100;i++)
         {

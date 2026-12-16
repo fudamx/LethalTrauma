@@ -4,6 +4,12 @@ namespace LethalTrauma;
 
 internal static class GlassRules
 {
+    internal static float ViewFov(float current,float extra) =>
+        Math.Clamp(float.IsFinite(current)?current+extra:66f,66f,71f);
+
+    internal static float HorizontalProjection(float vertical,int width,int height) =>
+        vertical*height/width;
+
     internal static float CameraHeight(float worldY,float playerY)
     {
         float floor=playerY+.15f;
