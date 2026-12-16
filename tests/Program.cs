@@ -2434,6 +2434,37 @@ if (args.Length != 0) new SvgPanel().Save(args[0]);
     near38.Tick(4,false,false,false,false,30,0,0);
     Check(near38.Acoustic==0,"ringing clears");
     int signal=75|(100<<8)|(99<<22);
+    foreach(var surface in new[]{CotSurface.Vinyl,CotSurface.Plastic,CotSurface.Film,
+        CotSurface.Chrome,CotSurface.Enamel,CotSurface.Steel})
+    {
+        bool valid=true;
+        float gloss=0,minRelief=1,maxRelief=-1,minMetal=1,maxMetal=0;
+        const int n=64;
+        for(int i=0;i<n*n;i++)
+        {
+            var px=CotPattern.Sample(surface,0x193E5E,i%n,i/n,n);
+            valid&=px.ao>=0 && px.ao<=1 && px.metal>=0 && px.metal<=1 && px.smooth>=0 && px.smooth<=1;
+            gloss+=px.smooth;
+            minRelief=Math.Min(minRelief,px.height);maxRelief=Math.Max(maxRelief,px.height);
+            minMetal=Math.Min(minMetal,px.metal);maxMetal=Math.Max(maxMetal,px.metal);
+        }
+        Check(valid && maxRelief>minRelief,"cot HDRP mask range and relief "+surface);
+        if(surface==CotSurface.Vinyl)
+            Check(Math.Abs(gloss/(n*n)-.32f)<.025f && maxMetal==0,"matte nonmetallic vinyl");
+        if(surface==CotSurface.Enamel)
+            Check(maxMetal-minMetal>.6f,"exposed metal in chipped paint");
+    }
+    var edge42=CotPattern.Sample(CotSurface.Vinyl,0x193E5E,0,256,512);
+    var mid42=CotPattern.Sample(CotSurface.Vinyl,0x193E5E,256,256,512);
+    Check(edge42.ao<mid42.ao && mid42==CotPattern.Sample(CotSurface.Vinyl,0x193E5E,256,256,512),
+        "vinyl folds darken without changing between builds");
+    foreach(int id in new[]{CotPrint.Bay,CotPrint.Pump,CotPrint.Blood})
+    {
+        var print=CotPrint.Draw(id);
+        Check(print.pixels.Length==print.width*print.height &&
+            Array.Exists(print.pixels,p=>p>0xD00000) && Array.Exists(print.pixels,p=>p<0x200000),
+            "complete high contrast print "+id);
+    }
     var screen=new BedsideSignal();
     screen.Update(Cases.NoId,signal,3,1);
     Check(!screen.Live && screen.Bpm==0 && screen.Charges==3,"empty bed ignores stale patient");

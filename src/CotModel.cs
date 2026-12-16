@@ -9,60 +9,82 @@ namespace LethalTrauma;
 internal sealed class CotModel
 {
     readonly List<Vector3> vertices=new();
+    readonly List<Vector2> uv=new();
     readonly List<Material> materials=new();
     readonly List<List<int>> faces=new();
     readonly Dictionary<int,int> finishes=new();
     readonly Shader shader=Shader.Find("HDRP/Lit");
-    const int Steel=0x343E49, Chrome=0xB4C0CA, Nylon=0x15191D, Vinyl=0x1C4E78,
+    const int Steel=0x343E49, Chrome=0xB4C0CA, Nylon=0x15191D, Vinyl=0x193E5E,
         Paint=0x9BA2A8, White=0xDCE2E4, Wear=0x596068, Insert=0x1E4D7B, Navy=0x1A2B52,
-        Seam=0x629BBA, Amber=0xFFA222, Green=0x39FF97, Cyan=0x22D9FF, Fluid=0xB12735;
+        Seam=0x629BBA, Amber=0xFFA222, Green=0x39FF97, Cyan=0x22D9FF, Fluid=0x4A0507, Film=0xE2EAEA;
 
     int Finish(int rgb)
     {
         if(finishes.TryGetValue(rgb,out int index)) return index;
-        Color color=new Color32((byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb,255);
         var mat=new Material(shader){name="LT cot "+rgb.ToString("X6")};
-        mat.SetColor("_BaseColor",color);
-        mat.SetFloat("_Metallic",rgb==Chrome?.87f:rgb==Steel?.62f:rgb==Paint?.27f:.04f);
-        mat.SetFloat("_Smoothness",rgb==Chrome?.67f:rgb==Nylon?.14f:rgb==Vinyl?.25f:rgb==Paint?.22f:.36f);
-        if(rgb==Green || rgb==Amber || rgb==Cyan)
+        var finish=rgb switch
         {
-            mat.SetColor("_EmissiveColor",color.linear*6);
-            mat.SetColor("_EmissiveColorLDR",color);
-        }
-        if(rgb==Fluid)
-        {
-            color.a=.72f;
-            mat.SetColor("_BaseColor",color);
-            mat.SetFloat("_SurfaceType",1);
-            mat.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-            mat.SetFloat("_SrcBlend",(float)BlendMode.One);
-            mat.SetFloat("_DstBlend",(float)BlendMode.OneMinusSrcAlpha);
-            mat.SetFloat("_ZWrite",0);
-            mat.renderQueue=(int)RenderQueue.Transparent;
-        }
+            Vinyl=>CotSurface.Vinyl, Steel=>CotSurface.Steel, Chrome=>CotSurface.Chrome,
+            Paint=>CotSurface.Enamel, White or Insert or Navy or Wear=>CotSurface.Plastic,
+            Film=>CotSurface.Film, _=>CotSurface.Plain
+        };
+        CotFinish.Apply(mat,rgb,finish,rgb==Green || rgb==Amber || rgb==Cyan,rgb==Nylon);
         index=materials.Count;
         materials.Add(mat); faces.Add(new List<int>()); finishes.Add(rgb,index);
         return index;
     }
 
     // Rings are clockwise when viewed from above (+X towards +Z).
-    void Skin(int first,int sides,int rings,int rgb)
+    void Skin(int first,int sides,int rings,int rgb,Vector3 u,Vector3 v)
     {
         var t=faces[Finish(rgb)];
         void Tri(int a,int b,int c){ t.Add(a); t.Add(b); t.Add(c); }
-        int last=first+sides*(rings-1);
-        for(int i=1;i<sides-1;i++)
+        // Unwrap along the perimeter. Duplicate the join and the caps so tangents
+        // never interpolate through a UV discontinuity or across a hard rim.
+        var ring=vertices.GetRange(first,sides*rings);
+        vertices.RemoveRange(first,ring.Count);
+        var arc=new float[sides+1];
+        for(int i=1;i<=sides;i++)
+            arc[i]=arc[i-1]+Vector3.Distance(ring[i-1],ring[i%sides]);
+        for(int j=0;j<rings;j++)
+        for(int i=0;i<=sides;i++)
         {
-            Tri(first,first+i,first+i+1);
-            Tri(last,last+i+1,last+i);
+            vertices.Add(ring[j*sides+i%sides]);
+            float height=rings==4?(j==1?.1f:j==2?.9f:j/3f):j/(rings-1f);
+            uv.Add(new Vector2(arc[i]/arc[sides],height));
+            if(i==sides || j==0) continue;
+            int a=first+(j-1)*(sides+1)+i,b=a+sides+1;
+            Tri(a,b,a+1); Tri(a+1,b,b+1);
         }
-        for(int j=0;j<rings-1;j++)
-        for(int i=0;i<sides;i++)
+        for(int cap=0;cap<2;cap++)
         {
-            int a=first+j*sides+i,b=first+j*sides+(i+1)%sides;
-            Tri(a,a+sides,b); Tri(b,a+sides,b+sides);
+            int start=vertices.Count;
+            var min=Vector2.positiveInfinity;
+            var max=Vector2.negativeInfinity;
+            for(int i=0;i<sides;i++)
+            {
+                var point=ring[cap*(rings-1)*sides+i];
+                vertices.Add(point);
+                var p=new Vector2(Vector3.Dot(point,u),Vector3.Dot(point,v));
+                min=Vector2.Min(min,p); max=Vector2.Max(max,p);
+                uv.Add(p);
+            }
+            for(int i=start;i<start+sides;i++)
+                uv[i]=new Vector2(Mathf.InverseLerp(min.x,max.x,uv[i].x),Mathf.InverseLerp(min.y,max.y,uv[i].y));
+            for(int i=1;i<sides-1;i++)
+                if(cap==0) Tri(start,start+i,start+i+1);
+                else Tri(start,start+i+1,start+i);
         }
+    }
+
+    void Label(Vector3 centre,Vector3 width,Vector3 height,int id)
+    {
+        int start=vertices.Count;
+        vertices.Add(centre-width/2-height/2); uv.Add(Vector2.zero);
+        vertices.Add(centre-width/2+height/2); uv.Add(Vector2.up);
+        vertices.Add(centre+width/2+height/2); uv.Add(Vector2.one);
+        vertices.Add(centre+width/2-height/2); uv.Add(Vector2.right);
+        faces[Finish(id)].AddRange(new[]{start,start+1,start+2,start,start+2,start+3});
     }
 
     void Tube(Vector3 a,Vector3 b,float radius,int rgb)
@@ -75,7 +97,7 @@ internal sealed class CotModel
             float angle=i*Mathf.PI/5;
             vertices.Add(end+q*new Vector3(Mathf.Cos(angle),0,Mathf.Sin(angle))*radius);
         }
-        Skin(start,10,2,rgb);
+        Skin(start,10,2,rgb,q*Vector3.right,q*Vector3.forward);
     }
 
     void Box(float x,float y,float z,float w,float h,float d,int rgb,float bevel=.003f,float tilt=0)
@@ -92,16 +114,17 @@ internal sealed class CotModel
             Point(a,-c+r);Point(a,c-r);Point(a-r,c);Point(-a+r,c);
             Point(-a,c-r);Point(-a,-c+r);Point(-a+r,-c);Point(a-r,-c);
         }
-        Skin(start,8,4,rgb);
+        Skin(start,8,4,rgb,q*Vector3.right,q*Vector3.forward);
     }
 
     Mesh Mesh(string name)
     {
         var mesh=new Mesh{name=name};
         mesh.SetVertices(vertices);
+        mesh.SetUVs(0,uv);
         mesh.subMeshCount=faces.Count;
         for(int i=0;i<faces.Count;i++) mesh.SetTriangles(faces[i],i);
-        mesh.RecalculateNormals();mesh.RecalculateBounds();
+        mesh.RecalculateNormals();mesh.RecalculateTangents();mesh.RecalculateBounds();
         return mesh;
     }
 
@@ -122,7 +145,7 @@ internal sealed class CotModel
                 vertices.Add(centre+rotation*new Vector3(x+(radius-inset)*Mathf.Cos(a),y+(radius-inset)*Mathf.Sin(a),depth));
             }
         }
-        Skin(start,20,4,color);
+        Skin(start,20,4,color,rotation*Vector3.right,rotation*Vector3.up);
     }
 
     void Cable(Vector3 a,Vector3 b,Vector3 c,Vector3 d,float width,int color)
@@ -208,8 +231,13 @@ internal sealed class CotModel
             for(int sign=-1;sign<=1;sign+=2)
             {
                 Rounded(new(x+sign*.036f,(top+bottom)*.5f,0),new(.787f,.202f,.015f),.052f,Insert,facing);
-                Box(x+sign*.045f,(top+bottom)*.5f,0,.005f,.124f,.032f,White);
-                Box(x+sign*.045f,(top+bottom)*.5f,0,.005f,.032f,.124f,White);
+                if(end==1 && sign==1)
+                    Label(new(x+.045f,(top+bottom)*.5f,0),Vector3.forward*.688f,Vector3.up*.172f,CotPrint.Bay);
+                else
+                {
+                    Box(x+sign*.045f,(top+bottom)*.5f,0,.005f,.124f,.032f,White);
+                    Box(x+sign*.045f,(top+bottom)*.5f,0,.005f,.032f,.124f,White);
+                }
                 foreach(int pin in new[]{-1,1})
                     Tube(new(x,(top+bottom)*.5f,pin*.465f),new(x+sign*.036f,(top+bottom)*.5f,pin*.465f),.012f,Steel);
             }
@@ -230,7 +258,7 @@ internal sealed class CotModel
             Point(b,-c+.036f);Point(b,c-.036f);Point(b-.036f,c);Point(a+.036f,c);
             Point(a,c-.036f);Point(a,-c+.036f);Point(a+.036f,-c);Point(b-.036f,-c);
         }
-        Skin(first,8,4,Vinyl);
+        Skin(first,8,4,Vinyl,Vector3.right,Vector3.forward);
         float angle=Mathf.Atan2(BedProfile.Height(hi)-BedProfile.Height(lo),hi-lo);
         float mid=(lo+hi)*.5f;
         Box(mid,BedProfile.Height(mid)-.167f,0,(hi-lo-.024f)/Mathf.Cos(angle),.031f,.942f,Paint,.006f,angle*Mathf.Rad2Deg);
@@ -239,6 +267,29 @@ internal sealed class CotModel
             float z=s*.498f;
             Tube(new(lo+.037f,BedProfile.Height(lo+.037f)-.051f,z),new(hi-.037f,BedProfile.Height(hi-.037f)-.051f,z),.004f,Seam);
         }
+    }
+
+    void Pouch(int material,float bottom,float top,float width,float depth)
+    {
+        // Pinched welded ends, filled belly and a flat liquid level.
+        int start=vertices.Count;
+        const int sides=24;
+        var levels=new[]{0f,.07f,.18f,.5f,.8f,.93f,1f};
+        foreach(float t in levels)
+        {
+            float fullness=Mathf.Min(1,Mathf.Min(t,material==Film?1-t:1)*5.5f);
+            for(int i=0;i<sides;i++)
+            {
+                float a=i*2*Mathf.PI/sides;
+                float x=Mathf.Cos(a),z=Mathf.Sin(a);
+                float y=bottom+(top-bottom)*t;
+                // Both layers taper toward the same lower seal.
+                float taper=Mathf.Clamp01(Mathf.Min(y-1.661f,1.948f-y)*18);
+                vertices.Add(new Vector3(-1.03f+width*x*(.76f+.24f*taper),
+                    y,-.417f+depth*z*(1+.44f*x*x)*(.12f+.88f*fullness)));
+            }
+        }
+        Skin(start,sides,levels.Length,material,Vector3.right,Vector3.forward);
     }
 
     void HeadUnit()
@@ -260,10 +311,11 @@ internal sealed class CotModel
         Tube(new(-1.252f,.456f,-.417f),new(-1.252f,1.378f,-.417f),.024f,Steel);
         Tube(new(-1.252f,2.04f,-.417f),new(-.914f,2.04f,-.417f),.012f,Chrome);
         Tube(new(-1.03f,2.04f,-.417f),new(-1.03f,1.955f,-.417f),.008f,Steel);
-        Rounded(new(-1.03f,1.807f,-.417f),new(.176f,.297f,.05f),.023f,Fluid,Quaternion.identity);
-        Box(-1.03f,1.943f,-.417f,.172f,.03f,.056f,White);
-        Box(-1.03f,1.821f,-.446f,.123f,.083f,.005f,White);
-        Box(-1.03f,1.821f,-.45f,.064f,.013f,.004f,Fluid);
+        Pouch(Film,1.661f,1.948f,.089f,.032f);
+        Pouch(Fluid,1.674f,1.906f,.083f,.028f);
+        Box(-1.03f,1.951f,-.417f,.15f,.015f,.012f,White);
+        Box(-1.03f,1.665f,-.417f,.131f,.011f,.013f,White);
+        Label(new(-1.03f,1.81f,-.450f),Vector3.right*.119f,Vector3.up*.119f,CotPrint.Blood);
         Tube(new(-1.03f,1.67f,-.417f),new(-1.03f,1.589f,-.417f),.014f,Seam);
         Cable(new(-1.03f,1.589f,-.417f),new(-1.03f,1.51f,-.417f),new(-.905f,1.58f,-.56f),new(-.905f,1.463f,-.56f),.006f,Seam);
         Tube(new(-.905f,1.418f,-.56f),new(-.905f,1.47f,-.56f),.016f,Chrome);
@@ -271,6 +323,7 @@ internal sealed class CotModel
 
     void Monitor()
     {
+        Label(new(-.5615f,1.242f,-.552f),Vector3.up*.18f,Vector3.back*.09f,CotPrint.Pump);
         Box(-1.065f,.782f,-.534f,.044f,.672f,.044f,Steel);
         Box(-.918f,1.166f,-.534f,.35f,.036f,.058f,Chrome);
         Rounded(new(-.844f,1.242f,-.552f),new(.562f,.393f,.146f),.044f,White,Quaternion.identity);
