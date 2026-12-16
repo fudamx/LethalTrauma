@@ -4,13 +4,26 @@ namespace LethalTrauma;
 
 internal static class GlassRules
 {
+    internal static float CameraHeight(float worldY,float playerY)
+    {
+        float floor=playerY+.15f;
+        return float.IsFinite(worldY)?Math.Max(floor,worldY):floor;
+    }
+
+    // Screen coordinates are centred on the reticle, with each axis in [-1,1].
+    internal static float PeripheralAlpha(float x,float y)
+    {
+        float t=Math.Clamp((x*x+y*y-.09f)/.91f,0,1);
+        return t*t*(3-2*t);
+    }
+
     internal static float Opening(float x,float y)
     {
         float r=x*x/(.95f*.95f)+y*y/(.86f*.86f);
         return Math.Clamp((.96f-r)*16,0,1);
     }
 
-    // The texture peaks at 31.4% alpha. Cap visible mist at 3.2% even at peak exertion.
+    // The texture peaks at 31.4% alpha. Cap visible mist at 4.4% even at peak exertion.
     internal static float FogOpacity(float fog)=>float.IsFinite(fog)?Math.Clamp(fog,0,1)*.14f:0;
 
     internal static float BlackoutStep(float value,bool down,float dt) =>

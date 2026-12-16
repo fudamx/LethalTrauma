@@ -72,7 +72,15 @@ internal sealed partial class FieldSession
     {
         if (to == Id) return;
         foreach (var x in members)
-            Reply(to,new Packet { Op=Op.Status, Stress=x.Value.Stress, Actor=x.Key, Peer=x.Value.Pose, Data=(int)x.Value.State, Arg=x.Value.Reading, Detail=x.Value.Detail });
+        {
+            // A snapshot must not renew an expired status or replay a finished blink.
+            if(x.Key==to || !reports.TryGetValue(x.Key,out var status)) continue;
+            var state=Read(x.Key);
+            if((state&Report.Active)==0) continue;
+            appearance.TryGetValue(x.Key,out var view);
+            Reply(to,new Packet { Op=Op.Status, Stress=status.statusByte, Actor=x.Key,
+                Peer=view.pose, CaseId=view.bag, Data=(int)state, Arg=x.Value.Reading, Detail=x.Value.Detail });
+        }
         foreach (var item in parts.Values)
         {
             var snapshot = item;
@@ -231,7 +239,8 @@ internal sealed partial class FieldSession
     private void ClearTransfers()
     {
         helpers.Clear();body.Transport=Rescue.None;loads.Clear(); riders.Clear(); parts.Clear(); losses.Clear();
-        body.Carried = body.Carrying = body.HoldingPart = false;
+        releaseQueue.Clear();
+        body.Tactical = body.Carried = body.Carrying = body.HoldingPart = false;
         TraumaWorld.Clear();
     }
 }

@@ -28,7 +28,8 @@ public sealed partial class Plugin
     partial void ClearTelemetry()
     {
         radar.Clear();
-        Object.Destroy(injector);
+        if(injector!=null) Object.Destroy(injector);
+        injector=null;
     }
     internal void Click(ulong id)
     {
@@ -53,13 +54,15 @@ public sealed partial class Plugin
     {
         var mod=Instance;
         var p=mod?.owner;
-        if(mod==null || p==null || p.isPlayerDead || p.gameplayCamera==null ||
+        var round=StartOfRound.Instance;
+        if(round==null || round.shipIsLeaving || mod==null || p==null || !p.isPlayerControlled ||
+            p.isPlayerDead || p.gameplayCamera==null || !float.IsFinite(scale) ||
             lightning && (p.isInsideFactory || p.isInHangarShipRoom)) return;
         var cam=p.gameplayCamera.transform;
         var delta=origin-cam.position;
-        if(delta.sqrMagnitude>(lightning?2304:400)) return;
+        if(!float.IsFinite(delta.sqrMagnitude) || delta.sqrMagnitude>(lightning?2304:400)) return;
         float facing=delta.sqrMagnitude<.01f?1:Vector3.Dot(cam.forward,delta.normalized);
-        bool clear=!Physics.Linecast(cam.position,origin,StartOfRound.Instance.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore);
+        bool clear=!Physics.Linecast(cam.position,origin,round.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore);
         mod.Body.Life.FlashTrauma(delta.magnitude,facing,clear,lightning,scale);
     }
 

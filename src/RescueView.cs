@@ -29,7 +29,7 @@ internal sealed partial class FieldSession
     partial void HandleRescue(ulong sender,Packet p)
     {
         var who=World.Player(sender);
-        if(who==null || !members.TryGetValue(sender,out var m) || (m.State&Report.Active)==0) return;
+        if(who==null || (Read(sender)&Report.Active)==0 || !members.TryGetValue(sender,out var m) || (m.State&Report.Active)==0) return;
         var action=(RescueAction)p.Data;
         if(action==RescueAction.Leave && cot==sender && (m.State&Report.Down)==0){EndBed(false);return;}
         if((m.State&(Report.Down|Report.Head))!=0 || Webbed(sender)) return;
@@ -55,7 +55,7 @@ internal sealed partial class FieldSession
         }
         else if(action==RescueAction.Admit && MedicalCot.Available && cot==Cases.NoId && stock>0 && World.OnShip(sender)
             && World.WithinReach(sender,Bed) && World.OnShip(p.Peer) && World.WithinReach(p.Peer,Bed)
-            && members.TryGetValue(p.Peer,out var patient) && (patient.State&(Report.Injured|Report.Loss|Report.Down|Report.LowAir|Report.Blood))!=0
+            && (Read(p.Peer)&Report.Active)!=0 && members.TryGetValue(p.Peer,out var patient) && (patient.State&(Report.Injured|Report.Loss|Report.Down|Report.LowAir|Report.Blood))!=0
             && (sender==p.Peer && !BusyWithCarry(sender) || (riders.TryGetValue(p.Peer,out var lead) && lead==sender) ||
                 (sender!=p.Peer && !BusyWithCarry(p.Peer) && !BusyWithCarry(sender) && World.WithinReach(sender,p.Peer))))
         {
@@ -119,6 +119,16 @@ internal sealed partial class FieldSession
     }
     internal static ulong BoardKey(ulong id)=>ulong.MaxValue-100-id;
     readonly List<ulong> folding=new();
+    partial void ForgetRescuer(ulong id)
+    {
+        exams.Remove(id);
+        folding.Clear();
+        foreach(var pair in exams) if(pair.Value.target==id) folding.Add(pair.Key);
+        foreach(var actor in folding) exams.Remove(actor);
+        if(!wire.Server) return;
+        if(boards.ContainsKey(id)) Announce(new Packet{Op=Op.RescueAction,Data=(int)RescueAction.Fold,Actor=id});
+        if(cot==id) EndBed(false);
+    }
     partial void ReplayBay(ulong id)
     {
         foreach(var board in boards.Values) Reply(id,board);

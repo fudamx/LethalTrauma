@@ -16,6 +16,18 @@ public sealed partial class Plugin
             new AcceptableValueRange<float>(0,1))).Value;
     }
 
+    // Last writer after third-person, rescue, crawling and first-person body offsets.
+    internal void ClampView()
+    {
+        if(owner==null || !owner.IsOwner || !owner.isPlayerControlled || owner.isPlayerDead ||
+            owner.gameplayCamera==null) return;
+        var view=owner.gameplayCamera.transform;
+        var at=view.position;
+        float height=GlassRules.CameraHeight(at.y,owner.transform.position.y);
+        // Allow for world/local roundoff in the animated parent chain.
+        if(height!=at.y) view.position=new Vector3(at.x,height+.001f,at.z);
+    }
+
     partial void ClearMotion()=>HeadMotion.Reset();
 
     // Remove offsets in reverse render order, before vanilla integrates FOV and look input.

@@ -1120,7 +1120,7 @@ internal sealed class SuitAlbedo
         if(surface!=null) Object.Destroy(surface);
         if(blend!=null) Object.Destroy(blend);
         if(mask!=null) Object.Destroy(mask);
-        if(composite!=null) Object.Destroy(composite);
+        if(composite!=null) { composite.Release(); Object.Destroy(composite); }
         bound=null;root=null;target=null;surface=null;mask=null;
         original=null;clean=null;blend=null;composite=null;
     }

@@ -8,13 +8,19 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.42.1")]
+[BepInPlugin(Id, "Lethal Trauma", "0.42.2")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
     internal static Plugin? Instance;
     internal readonly TraumaState Body = new();
     private readonly System.Random random = new();
+    private readonly System.Collections.Generic.Dictionary<Key,string> labels=new();
+    private string KeyLabel(Key key)
+    {
+        if(!labels.TryGetValue(key,out var text)) labels[key]=text=key.ToString();
+        return text;
+    }
     private readonly TraumaHud panel = new();
     private readonly Effects effects = new();
     internal Cases Storage { get; private set; } = new();
@@ -80,7 +86,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         BeatGain=LocalVolume("HeartbeatVolume");
         RingGain=LocalVolume("RingingVolume");
         ConfigureMotion();
-        GlareScale=Config.Bind("Comfort","Glare",1f,new ConfigDescription("Light reflex, pre-faint defocus and double vision. Also scales bloom and motion blur before blackout.",new AcceptableValueRange<float>(0,1))).Value;
+        GlareScale=Config.Bind("Comfort","Glare",1f,new ConfigDescription("Light reflex, peripheral dimming and double vision.",new AcceptableValueRange<float>(0,1))).Value;
         SetupStains();
         nativeHud=Config.Bind("Interface","NativePanels",true,"Use the game HUD for inspection and the medical bag. Set false for the overlay.");
         liftKey = Config.Bind("Controls", "Carry", Key.Y, "Lift or put down a casualty or separated part.");
@@ -122,7 +128,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             InstallLatePose();
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.42.1 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.42.2 loaded.");
         }
         catch (Exception ex)
         {
@@ -449,11 +455,18 @@ public sealed partial class Plugin : BaseUnityPlugin
         RestoreChest();
 
         var round = StartOfRound.Instance;
-        if (round == null || !Wire.Ready || !ReferenceEquals(round,lobby))
+        if (round == null || !Wire.Ready || !ReferenceEquals(round,lobby) || field?.Connected == false)
         {
             BindPlayer(null);
-            field?.Close();
-            field = null;
+            if(field!=null)
+            {
+                field.Close();
+                ClearRescueView();
+                ClearTelemetry();
+                Visor.Close();
+                effects.Close();
+                field=null;
+            }
             ClearStains();
             Storage.Clear();
             lobby = round;
@@ -475,9 +488,9 @@ public sealed partial class Plugin : BaseUnityPlugin
             grid.Close();
             BindPlayer(null);
             inOrbit = false;
+            return;
         }
         BindPlayer(p);
-        if (round.shipIsLeaving) return;
         // Late-registered items can appear after the first frame in the ship.
         if (p != null && round.allItemsList != null && round.allItemsList.itemsList != null &&
             catalogCount != round.allItemsList.itemsList.Count)
@@ -542,9 +555,10 @@ public sealed partial class Plugin : BaseUnityPlugin
         if(cardiacDamage>0)
         {
             // Cardiac damage must not generate a second, external impact injury.
+            bool previous=mauling;
             mauling=true;
             try { p.DamagePlayer(cardiacDamage,true,true,CauseOfDeath.Unknown); }
-            finally { mauling=false; }
+            finally { mauling=previous; }
         }
         if (life.Down) Body.Cancel();
         if(Body.Circulate(Time.deltaTime,p.isSprinting)) PassOut(Blackout.Bleeding,0);
@@ -851,7 +865,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         Body.ExamDetails=remote?practice?Training.Patient.Details:link.Details(target!.actualClientId):Body.Details;
         Body.ExamHealth=remote?practice?Training.Health:target!.health:p.health;
         Body.Reading=remote?practice?Training.Patient.Monitor:link.Reading(target!.actualClientId):Body.Monitor;
-        Body.ExamKey=(remote?otherKey.Value:careKey.Value).ToString();
+        Body.ExamKey=KeyLabel(remote?otherKey.Value:careKey.Value);
         var offer = (report&Report.Down)!=0?Care.Wake:Care.None;
         if(applying!=Cases.NoId)
         {
@@ -968,7 +982,7 @@ public sealed partial class Plugin : BaseUnityPlugin
     {
         DrawTelemetry();
         if(nativeHud.Value && field!=null && owner!=null && showHud && !Body.Terminal && !Body.Life.Down && (grid.Open || showPanel))
-            Visor.Menu(Body,owner,grid,careKey.Value.ToString());
+            Visor.Menu(Body,owner,grid,KeyLabel(careKey.Value));
         else Visor.EndMenu();
         slotHud.Refresh(Body,owner);
         grid.FreeCursor();
@@ -986,7 +1000,7 @@ public sealed partial class Plugin : BaseUnityPlugin
                 Visor.DrawGlass(owner,Body);
             else Visor.HideGlass();
             if(owner!=null && showHud && !Body.Terminal && !Body.Life.Down)
-                Visor.Show(Body, Time.time<noticeUntil ? message : prompt, breatheKey.Value.ToString(),blinkKey.Value.ToString());
+                Visor.Show(Body, Time.time<noticeUntil ? message : prompt, KeyLabel(breatheKey.Value),KeyLabel(blinkKey.Value));
         }
         else Visor.HideGlass();
     }
@@ -997,8 +1011,6 @@ public sealed partial class Plugin : BaseUnityPlugin
         if (Body.Terminal) { panel.FinalSeconds(Body.HeadTime); return; }
         if (Body.Life.Darkness>0 && !Busy(owner)) panel.Blackout(Body.Life.Darkness);
         if (Body.Life.Down) { panel.Unconscious(Body.Life); return; }
-        float dim=Math.Max(Body.Life.Hypoxia,Body.Life.Recovery*.58f);
-        if(dim>0) panel.Dim(dim);
         if(Body.Sight>0) panel.Impaired(Body.Sight,Body.Blur>0);
         if(atmosphere.Diagnostic)
         {
@@ -1008,9 +1020,9 @@ public sealed partial class Plugin : BaseUnityPlugin
         if (!Visor.MenuVisible && showHud && (!inOrbit || !Visor.Visible || showPanel || grid.Open || Time.time < noticeUntil))
         {
             panel.Draw(Body, owner.health, owner.isInHangarShipRoom && !owner.isInsideFactory,
-                showPanel, Time.time < noticeUntil ? message : prompt, statusKey.Value.ToString(),
-                careKey.Value.ToString(), breatheKey.Value.ToString(), blinkKey.Value.ToString(), slotKey.Value.ToString(),
-                grid, pickupKey.Value.ToString(), dropKey.Value.ToString(), menuKey.Value.ToString(), inOrbit);
+                showPanel, Time.time < noticeUntil ? message : prompt, KeyLabel(statusKey.Value),
+                KeyLabel(careKey.Value), KeyLabel(breatheKey.Value), KeyLabel(blinkKey.Value), KeyLabel(slotKey.Value),
+                grid, KeyLabel(pickupKey.Value), KeyLabel(dropKey.Value), KeyLabel(menuKey.Value), inOrbit);
         }
 
         if(showHud && !grid.Open && !showPanel && Body.Treatment!=Care.None)

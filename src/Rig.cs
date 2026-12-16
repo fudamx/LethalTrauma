@@ -12,7 +12,9 @@ internal sealed class LatePoseDriver : MonoBehaviour
     internal Plugin? plugin;
     void LateUpdate()
     {
-        if(plugin!=null && plugin.isActiveAndEnabled) plugin.RenderFrame();
+        if(plugin==null || !plugin.isActiveAndEnabled) return;
+        plugin.RenderFrame();
+        plugin.ClampView();
     }
 }
 

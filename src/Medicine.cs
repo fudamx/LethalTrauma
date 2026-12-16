@@ -2,6 +2,8 @@ namespace LethalTrauma;
 
 internal static class Medicine
 {
+    internal static bool InRange(float squared)=>squared>=0 && squared<=2.2f*2.2f;
+
     // Status.Peer is unused for addressing. The bottom three bits advertise a bag slot.
     // The following bits describe the wound, dressing sites and current gesture.
     internal static ulong Pose(TraumaState body)=>

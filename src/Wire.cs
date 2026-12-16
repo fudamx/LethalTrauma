@@ -15,21 +15,36 @@ internal sealed class Wire
     private readonly NetworkManager? net = NetworkManager.Singleton;
     private CustomMessagingManager? manager;
     private Action<ulong, Packet>? deliver;
+    private Action<ulong>? disconnected;
+    internal bool IsCurrent => net != null && net.IsListening && ReferenceEquals(net,NetworkManager.Singleton)
+        && manager != null && ReferenceEquals(manager,net.CustomMessagingManager);
     public bool Server => net == null || net.IsServer;
     public ulong Id => net == null ? 0 : net.LocalClientId;
     public static bool Ready => NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening
         && NetworkManager.Singleton.CustomMessagingManager != null;
-    public void Bind(Action<ulong, Packet> receiver)
+    public void Bind(Action<ulong, Packet> receiver, Action<ulong>? onDisconnect=null)
     {
+        Close();
         deliver = receiver;
-        manager = net?.CustomMessagingManager;
-        manager?.RegisterNamedMessageHandler(Channel, Receive);
+        if(net==null) return;
+        manager = net.CustomMessagingManager;
+        if(manager==null) return;
+        manager.RegisterNamedMessageHandler(Channel, Receive);
+        disconnected=onDisconnect;
+        net.OnClientDisconnectCallback+=Disconnect;
+    }
+    private void Disconnect(ulong id)
+    {
+        if(id==Id || id==NetworkManager.ServerClientId) Close();
+        else disconnected?.Invoke(id);
     }
     public void Close()
     {
+        if(manager!=null && net!=null) net.OnClientDisconnectCallback-=Disconnect;
         manager?.UnregisterNamedMessageHandler(Channel);
         manager = null;
         deliver = null;
+        disconnected = null;
     }
     public void ToHost(Packet packet) => To(NetworkManager.ServerClientId, packet);
     public void To(ulong receiver, Packet packet)
@@ -76,6 +91,7 @@ internal sealed class Wire
     }
     private void Receive(ulong sender, FastBufferReader buffer)
     {
+        if(manager==null || net==null || !net.IsListening) return;
         if(!Server && sender!=NetworkManager.ServerClientId) return;
         if(buffer.Length-buffer.Position==BreathBytes)
         {
@@ -105,6 +121,7 @@ internal sealed class Wire
         int length=buffer.Length-buffer.Position;
         if(length!=Bytes && length!=Bytes+1) return;
         buffer.ReadValueSafe(out int op);
+        if((uint)op>(uint)Op.RescueAction) return;
         if(length!=Bytes+(op==(int)Op.Status?1:0)) return;
         if(op==(int)Op.Stain || op==(int)Op.Inhale) return;
         var packet = new Packet { Op = (Op)op };

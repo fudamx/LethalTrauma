@@ -331,7 +331,13 @@ internal static partial class Visor
         float h=((RectTransform)root).rect.height;
         rect.sizeDelta=new Vector2(.19f*h,.06f*h);
         readout.fontSize=h*.015f;readout.color=new Color32(237,172,78,225);
-        readout.text=$"SpO2 {b.Life.SpO2:P0}";readout.enabled=true;
+        int oxygen=Mathf.RoundToInt(b.Life.SpO2*100);
+        if(oxygen!=lastOxygen || string.IsNullOrEmpty(readout.text))
+        {
+            readout.text=$"SpO2 {b.Life.SpO2:P0}";
+            lastOxygen=oxygen;
+        }
+        readout.enabled=true;
     }
     static GameObject? proxy;
     static SkinnedMeshRenderer? suit;
@@ -350,6 +356,7 @@ internal static partial class Visor
         EndMenu();
         ClearOptics();
         if(glassCanvas!=null) Object.Destroy(glassCanvas.gameObject);
+        displayed=default;lastOxygen=-1;
         glassCanvas=null;dome=null;haze=drops=streak=null;tracked=null;
         lights.Clear();brightness=desired=lightDue=0;
         if(spatter!=null) Object.Destroy(spatter);
@@ -362,6 +369,8 @@ internal static partial class Visor
         if(line!=null) Object.Destroy(line.gameObject);
         if(proxy!=null) Object.Destroy(proxy);
     }
+    static int lastOxygen=-1;
+    static (bool hold,int air,bool closed,int pulse,string inhale,string blink,string hint) displayed;
     internal static void Show(TraumaState b,string message,string inhale,string blink)
     {
         var hud=HUDManager.Instance;
@@ -379,6 +388,7 @@ internal static partial class Visor
             obj.layer=root.gameObject.layer;
             obj.transform.SetParent(root,false);
             line=obj.AddComponent<TextMeshProUGUI>();
+            displayed=default;
             line.font=source.font;
             line.fontSharedMaterial=source.fontSharedMaterial;
             line.raycastTarget=false;
@@ -409,7 +419,13 @@ internal static partial class Visor
         line.color=b.Life.Air<.25f || b.Bleeding>0 ? new Color32(255,73,30,222):new Color32(255,132,48,192);
         var hint=b.Treatment!=Care.None ? "" :
             message!="" ? message : (b.Regional&Report.Internal)!=0?"Internal bleeding":b.Bleeding>0 ? "Bleeding" : "";
-        line.text=$"{(b.Life.Holding?"HOLD":"Air")} {b.Life.AirGauge} [{inhale}]    Blink {b.Life.EyeCue} [{blink}]\n{b.Life.PulseText}\n{hint}";
+        var next=(b.Life.Holding,(int)System.Math.Ceiling(b.Life.Air*8),b.Life.EyesClosed,
+            (int)System.Math.Round(b.Life.Pulse),inhale,blink,hint);
+        if(displayed!=next)
+        {
+            displayed=next;
+            line.text=$"{(b.Life.Holding?"HOLD":"Air")} {b.Life.AirGauge} [{inhale}]    Blink {b.Life.EyeCue} [{blink}]\n{b.Life.PulseText}\n{hint}";
+        }
         Visible=true;
     }
     internal static void Body(PlayerControllerB p)

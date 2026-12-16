@@ -110,7 +110,9 @@ internal sealed partial class Vitals
                 if(Acute && !Down && pantDelay<=0)
                 {
                     Emit(Critical?Breath.Gasp:Breath.Pant,1);
-                    pantDelay=Critical?.62f:1.15f;
+                    // Retain the fraction of a frame past the deadline, without replaying missed cues.
+                    float period=Critical?.62f:1.15f;
+                    pantDelay=period+pantDelay%period;
                 }
                 return;
             }
@@ -140,7 +142,7 @@ internal sealed partial class Vitals
         if(!Down && !Holding && !Inhaling && pantDelay<=0 && Rebound)
         {
             Emit(Breath.Pant,.74f);
-            pantDelay=1.35f;
+            pantDelay=1.35f+pantDelay%1.35f;
         }
     }
 }

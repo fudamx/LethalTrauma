@@ -71,7 +71,7 @@ internal static partial class World
     internal static bool InjectionRange(ulong a,ulong b)
     {
         var p=Player(a);var q=Player(b);
-        return p!=null && q!=null && (p.transform.position-q.transform.position).sqrMagnitude<=2.2f*2.2f && WithinReach(a,b);
+        return p!=null && q!=null && Medicine.InRange((p.transform.position-q.transform.position).sqrMagnitude) && WithinReach(a,b);
     }
 
     internal static Site Stump(PlayerControllerB player,PlayerControllerB? patient,Report state)

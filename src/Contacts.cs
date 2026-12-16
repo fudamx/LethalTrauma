@@ -53,11 +53,14 @@ internal static class Contacts
             }
             DamageContext.Current=new DamageContext("Blunt");
             int id=(int)__args[2];
-            var players=StartOfRound.Instance.allPlayerScripts;
-            if(id<0 || id>=players.Length) return;
+            var round=StartOfRound.Instance;
+            if(round==null) return;
+            var players=round.allPlayerScripts;
+            if(players==null || id<0 || id>=players.Length) return;
             var actor=players[id];
             if(actor==null || actor==victim || actor.currentlyHeldObjectServer==null ||
                 actor.currentlyHeldObjectServer.GetType().Name!="KnifeItem") return;
+            if(actor.playerEye==null && actor.gameplayCamera==null) return;
             Vector3 eye=actor.playerEye!=null?actor.playerEye.position:actor.gameplayCamera.transform.position;
             SetHit(Region("Blade",victim,eye,(Vector3)__args[1]),(Vector3)__args[1]);
         }

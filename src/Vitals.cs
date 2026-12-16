@@ -15,6 +15,7 @@ internal enum Report { None=0, Blood=1, Leg=2, Arm=4, Down=8, Eyes=16, Active=32
 
 internal sealed partial class Vitals
 {
+    internal static bool Nearby(float squared)=>squared>=0 && squared<=225;
     internal float BaseBlackout=18f,ExtraBlackout=3f;
     internal int Missing;
     internal float Fear,Adrenaline,Light;
@@ -205,10 +206,10 @@ internal sealed partial class Vitals
     public bool Tick(float dt, bool inhale, bool blink, bool running, bool submerged,
         float airSeconds, int fractures, int bleeding, bool holding=false)
     {
+        if (!float.IsFinite(dt) || dt<=0f) return false;
         GaspStarted=false;
         Gasp=Math.Max(0,Gasp-dt*3);
         Relief=Math.Max(0,Relief-dt*1.6f);
-        if (dt <= 0f) return false;
         BlackoutProgress=GlassRules.BlackoutStep(BlackoutProgress,Down,dt);
         ResponseStep(dt,fractures,bleeding);
         Recovery=Math.Max(0,Recovery-dt/3);

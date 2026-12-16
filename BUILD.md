@@ -1,12 +1,14 @@
-# Сборка Lethal Trauma 0.29.0
+# Сборка Lethal Trauma 0.42.2
 
-Нужны .NET SDK 8 и доступ к NuGet.org и nuget.bepinex.dev. Выполните в каталоге с NuGet.Config следующие команды для сборки со справочными библиотеками Steam v81 и запуска тестов.
+Нужны .NET SDK 8.0.428 из `global.json` и доступ к NuGet.org и nuget.bepinex.dev. Выполните в каталоге с NuGet.Config следующие команды для сборки со справочными библиотеками Steam v81 и запуска тестов.
 
 ```sh
-dotnet restore src --locked-mode
-dotnet build src --configuration Release --no-restore
 dotnet restore tests --locked-mode
-dotnet run --project tests --configuration Release --no-restore
+dotnet run --project tests -c Release --no-restore
+dotnet restore src --locked-mode
+dotnet build src -c Release --no-restore
+dotnet restore compat --locked-mode
+dotnet run --project compat -c Release --no-restore -- "$HOME/.nuget/packages/lethalcompany.gamelibs.steam/81.0.5-ngd.0/ref/netstandard2.1" --metadata-only
 ```
 
 ## Сборка с локальной копией игры
@@ -20,7 +22,7 @@ dotnet restore compat --locked-mode
 dotnet run --project compat -c Release --no-restore -- "$managed"
 ```
 
-Проект compat читает метаданные Assembly-CSharp.dll через Mono.Cecil и находит цели Harmony по объявлениям в src/GameHooks.cs. Он проверяет наличие 37 основных методов и 37 обработчиков событий урона из src/Contacts.cs, типы используемых аргументов и результатов, чтение полей движения и веса, обе проверки взгляда Coil-Head, открытие и дополнительное действие сумки. При изменении синтаксиса регистрации обработчиков обновите разбор объявлений и ожидаемое количество методов в compat/Program.cs. Запуск Lethal Company и установка обработчиков в Unity в эту проверку не входят.
+Проект compat читает через Mono.Cecil скомпилированный плагин и Assembly-CSharp.dll. Сначала соберите Release. Проверка охватывает статические и динамические цели Harmony, типы аргументов и результатов. Режим `--metadata-only` используется в CI на справочных библиотеках без тел методов. Для проверки инструкций транспайлеров запустите compat без этого флага с реальными Managed. Локальная пересборка с `ManagedDir` заменяет файл в каталоге Release и может дать другой хеш. Для публикации повторите основной блок с `-t:Rebuild` у команды сборки src.
 
 Устанавливайте только src/bin/Release/netstandard2.1/LethalTrauma.dll. Справочные библиотеки игры и Unity используются при компиляции. Не копируйте их в игру. Инструкции для игрока и сценарии ручного тестирования находятся в README.md.
 

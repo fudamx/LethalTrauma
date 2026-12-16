@@ -9,7 +9,8 @@ internal static partial class Visor
     static Transform? shellRim;
     static Quaternion shellBase;
     static GlassImage rain=null!,steam=null!,marks=null!;
-    static RawImage ghost=null!, upper=null!, lower=null!;
+    static RawImage ghost=null!, upper=null!, lower=null!, periphery=null!;
+    static Texture2D? edgeMask;
     static Texture2D? beads;
     static float wet, vapor, doubleSight;
     static bool immersed;
@@ -20,14 +21,24 @@ internal static partial class Visor
         shellRim=null;
     }
 
+    static void ReleaseFrame()
+    {
+        if(previousFrame==null) return;
+        previousFrame.Release();
+        Object.Destroy(previousFrame);
+        previousFrame=null;
+    }
+
     static void ClearOptics()
     {
         RestoreRim();
         immersed=false;
         vapor=wet=doubleSight=0;
+        if(edgeMask!=null) Object.Destroy(edgeMask);
+        edgeMask=null;
         if(beads!=null) Object.Destroy(beads);
         if(lid!=null) Object.Destroy(lid);
-        if(previousFrame!=null) Object.Destroy(previousFrame);
+        ReleaseFrame();
         nextDrop=0;
     }
 
@@ -46,6 +57,17 @@ internal static partial class Visor
         marks=ImageLayer("Fractures");
         ghost=Layer("Diplopia",root);
         ghost.transform.SetAsFirstSibling();
+        periphery=Layer("Peripheral vision",root);
+        edgeMask=new Texture2D(256,256,TextureFormat.RGBA32,false){wrapMode=TextureWrapMode.Clamp};
+        var edge=new Color32[256*256];
+        for(int i=0;i<edge.Length;i++)
+        {
+            float a=GlassRules.PeripheralAlpha(i%256/127.5f-1,i/256/127.5f-1);
+            edge[i]=new Color32(0,0,0,(byte)(255*a));
+        }
+        edgeMask.SetPixels32(edge);
+        edgeMask.Apply(false,true);
+        periphery.texture=edgeMask;
         upper=Layer("Upper lid",root);
         lower=Layer("Lower lid",root);
         lid=new Texture2D(512,192,TextureFormat.RGBA32,false){wrapMode=TextureWrapMode.Clamp,filterMode=FilterMode.Bilinear};
@@ -140,7 +162,10 @@ internal static partial class Visor
             marks.texture=scratches;
             marks.color=new Color(1,1,1,life.Scuffs);
         }
-        doubleSight=Mathf.Max(life.Diplopia,life.Glitch*(.5f+.45f*Mathf.Sin(Time.time*49)))*Plugin.GlareScale;
+        float opacity=Plugin.Instance?.Psychology.Peripheral??0;
+        periphery.enabled=opacity>.001f;
+        if(periphery.enabled) periphery.color=new Color(0,0,0,.98f*opacity);
+        doubleSight=life.Down || life.Darkness>0 || life.Critical?0:Mathf.Max(life.Diplopia,life.Glitch*(.5f+.45f*Mathf.Sin(Time.time*49)))*Plugin.GlareScale;
         ghost.enabled=doubleSight>.003f && cam.targetTexture!=null;
         if(ghost.enabled)
         {
@@ -148,10 +173,12 @@ internal static partial class Visor
             var rt=cam.targetTexture!;
             if(previousFrame==null || previousFrame.width!=rt.width || previousFrame.height!=rt.height)
             {
-                if(previousFrame!=null) Object.Destroy(previousFrame);
+                ReleaseFrame();
                 previousFrame=new RenderTexture(rt.width,rt.height,0);
             }
-            Graphics.Blit(rt,previousFrame);
+            var active=RenderTexture.active;
+            try { Graphics.Blit(rt,previousFrame); }
+            finally { RenderTexture.active=active; }
             ghost.texture=previousFrame;
             float t=Time.time;
             ghost.uvRect=new Rect(.008f+doubleSight*(.006f+.002f*Mathf.Sin(t*1.55f)),
@@ -159,7 +186,7 @@ internal static partial class Visor
             ghost.color=new Color(1,1,1,.29f*doubleSight);
         }
         if(life.Down || life.Darkness>0) ghost.enabled=steam.enabled=rain.enabled=marks.enabled=false;
-        float close=life.Down?life.Darkness:Mathf.Max(life.Darkness,Mathf.Max(life.Struggle,life.Lid));
+        float close=life.Down?life.Darkness:Mathf.Max(life.Darkness,Mathf.Max(.49f*life.Struggle,life.Lid));
         upper.enabled=lower.enabled=close>.002f;
         if(upper.enabled)
         {

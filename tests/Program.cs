@@ -709,6 +709,7 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
         smooth &= a>=0 && a<=peak && peak-a<.003f;
         peak=a;
     }
+    Check(TraceRules.Condensation(.5f,.5f,1)==0 && TraceRules.Condensation(.5f,.41f,1)==0,"VIS-04 clear reticle at maximum condensation");
     Check(smooth && peak<.00001f,"condensation fades smoothly to clear glass");
     float beforeWipe=helmet.Fog;
         helmet.WipeGlass();
@@ -1293,12 +1294,15 @@ patientLink.Aid(true,0,Care.Leg,-1);
 Check(stick.IsSpawned && plugin.Body.Speed==.4f,"reject immediate physical treatment");
 patientLink.Aid(false,0,Care.Leg,-1);
 Tick(4);
+// The fake client has no Update loop. Keep its report current over the 4s action.
+patientLink.Publish(patient.State());
 World.near=false;
 patientLink.Aid(true,0,Care.Leg,-1);
 Check(stick.IsSpawned && plugin.Body.Speed==.4f,"reject out of range");
 World.near=true;
 patientLink.Aid(false,0,Care.Leg,-1);
 Tick(4);
+patientLink.Publish(patient.State());
 patientLink.Aid(true,0,Care.Leg,-1);
 Check(!stick.IsSpawned && plugin.Body.Speed==.7f,"client spends one held splint");
 Hold(other,patientKit);
@@ -2542,4 +2546,6 @@ if (args.Length != 0) new SvgPanel().Save(args[0]);
     Check(!v.Down && v.AdrenalineLoad==0 && v.TakeStrain()==0 && v.Toxicity==0,"new day clears overdose");
 }
 
+PassOne.Run(Check);
+PassThree.Run(Check);
 Console.WriteLine($"{count} checks passed");

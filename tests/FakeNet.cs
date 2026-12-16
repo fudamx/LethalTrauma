@@ -46,6 +46,11 @@ namespace Unity.Netcode
         public ulong LocalClientId;
         public bool IsServer => LocalClientId == ServerClientId;
         public bool IsListening => true;
+        public event Action<ulong>? OnClientDisconnectCallback;
+        internal void Disconnect(ulong id)
+        {
+            if (clients.Remove(id)) OnClientDisconnectCallback?.Invoke(id);
+        }
         public IEnumerable<ulong> ConnectedClientsIds => clients.Keys;
         public CustomMessagingManager CustomMessagingManager;
         public NetworkManager(ulong id)

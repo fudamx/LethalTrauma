@@ -37,7 +37,9 @@ internal sealed partial class Vitals
     double remainder,holdProgress;
     bool ignoreHeld,expired;
 
-    float fillTime=FillSeconds,cycle,fullTime;
+    float fillTime=FillSeconds;
+    // Measure both inclusive windows in the same 10 ms ticks as gas exchange.
+    int cycleTicks,holdTicks;
     bool previousBreath;
     int pattern;
     float CarbonRate=>Stage>=StressStage.Terrified?1.35f:1;
@@ -49,7 +51,7 @@ internal sealed partial class Vitals
         remainder=holdProgress=0;
         previousBreath=false;
         pattern=0;
-        cycle=fullTime=0;
+        cycleTicks=holdTicks=0;
         Obstructed=false; Haunt=Glitch=0;
         fillTime=FillSeconds;
         ignoreHeld=expired=Irritant=Aspiration=false;
@@ -82,7 +84,7 @@ internal sealed partial class Vitals
 
     void BeginInhale()
     {
-        fullTime=0;
+        holdTicks=0;
         fillTime=FillSeconds*(Stage==StressStage.Panic
             ? ((pattern++ & 3) switch {0=>.55f,1=>.81f,2=>.64f,_=>.74f})
             : Stage>=StressStage.Afraid?.84f:1);
@@ -155,11 +157,11 @@ internal sealed partial class Vitals
         {
             if(Inhaling && inhaled==0) Fill();
             // Only deliberate manual cycles count. Tapping at full air and reflexes never calm.
-            bool paced=Holding && inhaled>=.06f && fullTime<=(Haunt>0?.16f:Stage==StressStage.Panic?.28f:1.2f);
-            if(paced && previousBreath && cycle>=2.5f && cycle<=7f)
+            bool paced=Holding && inhaled>=.06f && holdTicks<=(Haunt>0?16:Stage==StressStage.Panic?28:120);
+            if(paced && previousBreath && cycleTicks>=250 && cycleTicks<=700)
                 Pressure=Unit(Pressure-.14f);
             previousBreath=paced;
-            cycle=0;
+            cycleTicks=0;
             Exhale(inhaled/fillTime,run && Pulse>=140 && !Sealed);
         }
 
@@ -168,7 +170,7 @@ internal sealed partial class Vitals
         while(remainder>=.01-2e-6)
         {
             remainder-=.01;
-            cycle=Math.Min(8,cycle+Step);
+            if(cycleTicks<=700) cycleTicks++;
             drySeconds=Math.Max(0,drySeconds-Step);
             oxygenSeconds=Math.Max(0,oxygenSeconds-Step);
             reflexDelay=Math.Max(0,reflexDelay-Step);
@@ -201,7 +203,7 @@ internal sealed partial class Vitals
             {
                 // Each second spends a fraction of the same budget, even across sprint changes.
                 double cost=.01/(run?SprintHoldSeconds:RestHoldSeconds);
-                fullTime+=Step;
+                holdTicks++;
                 holdProgress+=cost;
                 CO2=Unit(CO2+(float)cost*CarbonRate);
                 if(holdProgress>=1-1e-9)
