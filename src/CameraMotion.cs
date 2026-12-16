@@ -80,6 +80,9 @@ internal static class HeadMotion
         float elapsed=Time.time-lastStep;
         interval=elapsed<.85f?Mathf.Clamp(elapsed,.22f,.72f):__instance.isSprinting?.29f:.46f;
         side=-side;
+        var body=Plugin.StateFor(__instance);
+        if(body!=null && !body.Crawling && !body.Immobile && TraumaState.MetalStep(body.Prosthetics,side<0))
+            Plugin.Instance?.MetalFoot(__instance);
         lastStep=Time.time;
     }
 
@@ -106,7 +109,7 @@ internal static class HeadMotion
         frame=Time.frameCount;
         var velocity=p.transform.InverseTransformDirection(p.thisController.velocity);
         Advance(Mathf.Min(Time.deltaTime,.06f),velocity,p.thisController.isGrounded,
-            p.isSprinting,body.Crawling?.14f:1-.65f*Mathf.Clamp01(MotionRules.Limp(body.State())));
+            p.isSprinting,body.Crawling?.14f:1-.65f*Mathf.Abs(MotionRules.Limp(body.State(),body.Prosthetics)));
         camera=p.gameplayCamera;
         position=camera.transform.localPosition;
         rotation=camera.transform.localRotation;

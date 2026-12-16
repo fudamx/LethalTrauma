@@ -419,7 +419,8 @@ internal sealed partial class FieldSession
                 if((Care)p.Data!=c && !((Care)p.Data==Care.Leg && (c==Care.LeftLeg || c==Care.RightLeg)) &&
                    !((Care)p.Data==Care.Arm && (c==Care.LeftArm || c==Care.RightArm))) break;
                 var needed = TraumaState.Need(c);
-                float duration=TraumaState.TimeFor(c,actor.State,sender==p.Peer)/
+                float duration=TraumaState.TimeFor(c,actor.State,sender==p.Peer)*
+                    (c==Care.Ship?1:TraumaState.UseFactor((byte)(Pose(sender)>>56)))/
                     (c==Care.Ship?1:1-TraumaState.HandDelay(actor.Detail,actor.State));
                 var use = MedicalKit.Required(c);
                 var begin = actor.Begin;

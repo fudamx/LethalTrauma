@@ -34,7 +34,7 @@ void Check(bool valid, string description)
 
 const string player = "PlayerControllerB", coil = "SpringManAI", bag = "BeltBagItem", grab = "GrabbableObject";
 var methods = new Dictionary<(string type, string name), MethodDefinition>();
-Check(hooks.Count == 43, $"unique game methods targeted by this release: {hooks.Count}");
+Check(hooks.Count == 44, $"unique game methods targeted by this release: {hooks.Count}");
 foreach (var key in hooks.OrderBy(h => h.type).ThenBy(h => h.name))
 {
     var hits = game.Types.Where(t => t.Name == key.type).SelectMany(t => t.Methods)

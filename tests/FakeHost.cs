@@ -141,7 +141,12 @@ public class GrabbableObject
     public PlayerControllerB? playerHeldBy;
     public int uses;
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public void UseItemOnClient(bool down = true) => uses++;
+    public void UseItemOnClient(bool down = true)
+    {
+        uses++;
+        if(down && currentUseCooldown<=0) currentUseCooldown=useCooldown;
+    }
+    public float currentUseCooldown,useCooldown;
     [MethodImpl(MethodImplOptions.NoInlining)]
     public void ItemInteractLeftRightOnClient(bool right) => uses++;
 }
@@ -181,6 +186,8 @@ public class GameNetworkManager
 public class StartOfRound
 {
     public static StartOfRound Instance = new();
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void PassTimeToNextDay(int players=0) { }
     public AllItemsList allItemsList = new();
     public float drowningTimer=1;
     public bool shipHasLanded = true, inShipPhase, shipIsLeaving;

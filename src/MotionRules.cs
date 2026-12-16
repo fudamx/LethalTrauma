@@ -16,11 +16,13 @@ internal static class MotionRules
 
     internal static float Approach(float current,float target,float rate,float dt) =>
         current+(target-current)*(1f-(float)Math.Exp(-rate*Math.Max(0,dt)));
-    internal static float Limp(Report state)
+    internal static float Limp(Report state,byte fittings=0)
     {
         float Severity(Limb side)=>(state&TraumaState.FractureBit(side))!=0?1:
             (state&TraumaState.SupportBit(side))!=0?.42f:0;
-        return Severity(Limb.LeftLeg)-Severity(Limb.RightLeg);
+        float injury=Severity(Limb.LeftLeg)-Severity(Limb.RightLeg);
+        if(injury!=0) return injury;
+        return TraumaState.MetalStep(fittings,true)?.55f:TraumaState.MetalStep(fittings,false)?-.55f:0;
     }
     internal static float Plant(float lift)=>1-Math.Clamp((lift-.035f)/.15f,0,1);
     internal static bool Gear(string key)=>key.Contains("backpack") || key.Contains("tank") ||

@@ -262,8 +262,11 @@ internal sealed class Effects
     readonly Dictionary<PlayerControllerB,Peer> peers=new();
     readonly Dictionary<SuitCue,AudioClip> cues=new();
     readonly List<PlayerControllerB> stale=new();
+    readonly Peer ownFoot=new();
+    internal void MetalFoot(PlayerControllerB player)=>Play(ownFoot,player,SuitCue.MetalStep,.55f);
     void ClearPeers()
     {
+        ownFoot.Stop();
         foreach(var peer in peers.Values) peer.Stop();
         peers.Clear();
     }
@@ -327,6 +330,9 @@ internal sealed class Effects
             bool limp=(state&(Report.Leg|Report.LostLegs|Report.BrokenLL|Report.BrokenRL))!=0 &&
                       (state&Report.Prone)==0;
             peer.left=!peer.left;
+            byte fittings=(byte)(link.Pose(id)>>56);
+            if((state&(Report.LostLegs|Report.Prone))==0 && TraumaState.MetalStep(fittings,peer.left))
+                Play(peer,player,SuitCue.MetalStep,.55f);
             peer.next=Time.time+(limp?(peer.left?.32f:.64f):sprint?.29f:.49f);
             Play(peer,player,SuitCue.Fabric,sprint?.32f:.18f);
             if(sprint && peer.left) Play(peer,player,SuitCue.Tank,.48f);
@@ -351,5 +357,6 @@ public sealed partial class Plugin
         static void Postfix()=>Instance?.effects.ApplyListener(true);
     }
 
+    internal void MetalFoot(PlayerControllerB player)=>effects.MetalFoot(player);
     partial void UpdateAcoustics(PlayerControllerB player,FieldSession link)=>effects.UpdatePeers(player,link);
 }

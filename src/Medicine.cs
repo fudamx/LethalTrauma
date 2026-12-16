@@ -7,7 +7,7 @@ internal static class Medicine
     internal static ulong Pose(TraumaState body)=>
         ((ulong)(body.Wound==Site.None?0:1+(int)body.Wound)<<3) |
         ((ulong)body.Dressings<<8) | ((ulong)body.Compression<<28) |
-        ((ulong)body.Treatment<<48) | (body.SelfCare?1UL<<53:0);
+        ((ulong)body.Treatment<<48) | (body.SelfCare?1UL<<53:0) | ((ulong)body.Prosthetics<<56);
     internal static Site Wound(ulong pose)=>Decode((int)((pose>>3)&31));
     internal static Site Decode(int code)=>code>0 && code<=(int)Site.None?(Site)(code-1):Site.None;
     internal static int Dressings(ulong pose)=>(int)((pose>>8)&0xfffff);

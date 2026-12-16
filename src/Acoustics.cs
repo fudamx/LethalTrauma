@@ -2,7 +2,7 @@ using System;
 
 namespace LethalTrauma;
 
-internal enum SuitCue { Fabric, Tank, Limp, Pain }
+internal enum SuitCue { Fabric, Tank, Limp, Pain, MetalStep }
 
 internal static class Acoustics
 {
@@ -45,6 +45,8 @@ internal static class Acoustics
             phase+=2*Math.PI*(137+38*Math.Sin(Math.PI*x)+6*noise)/rate;
             double signal=cue switch
             {
+                SuitCue.MetalStep => Math.Exp(-24*t)*(.45*Math.Sin(715*a)+.24*Math.Sin(1853*a)+.32*noise)
+                    +.29*Math.Exp(-31*t)*Math.Sin(131*a),
                 SuitCue.Tank => Math.Exp(-18*t)*(.44*Math.Sin(391*a)+.24*Math.Sin(987*a)+.19*noise),
                 SuitCue.Limp => Math.Exp(-16*t)*(.64*Math.Sin((108-135*t)*a)+soft),
                 SuitCue.Pain => Math.Sin(Math.PI*x)*(.31*Math.Sin(phase)+.16*Math.Sin(2*phase)+.3*soft),

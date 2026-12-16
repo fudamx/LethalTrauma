@@ -162,7 +162,7 @@ internal sealed partial class TraumaState
         action == Care.Epinephrine ? 1.25f : action == Care.Pressure ? 3f : action == Care.Transfusion ? 5f :
         action == Care.Bandage ? 2f : action == Care.Wake ? 2.5f : 4f;
     private bool helping;
-    public float Duration => TimeFor(Treatment,State(),!helping)/
+    public float Duration => TimeFor(Treatment,State(),!helping)*(Treatment==Care.Ship?1:UseTime)/
         (Treatment==Care.Ship?1:1-GripPenalty);
     public float Progress => elapsed / Duration;
     public int Legs => Hurt(Limb.LeftLeg) + Hurt(Limb.RightLeg);
@@ -176,13 +176,13 @@ internal sealed partial class TraumaState
     public float HeadTime { get; private set; }
     public bool Immobile => OnCot || Web>0 || Life.Collapse>0 || Life.Down || Carried || Terminal;
     public bool Occupied => Carrying || HoldingPart;
-    public int LostArms => Lost(Limb.LeftArm) + Lost(Limb.RightArm);
-    public int LostLegs => Lost(Limb.LeftLeg) + Lost(Limb.RightLeg);
+    public int LostArms => Unsupported(Limb.LeftArm) + Unsupported(Limb.RightArm);
+    public int LostLegs => Unsupported(Limb.LeftLeg) + Unsupported(Limb.RightLeg);
     internal bool Prone;
     public bool Crawling => Prone || LostLegs > 0;
     public bool CanRun => !Crawling && !Immobile && !Carrying && (Life.Stimulated || ((Regional&Report.Pelvis)==0 && Legs==0));
     public bool Utility => LostArms < 2;
-    public int Slots(int count) => Utility ? Math.Max(0, count - LostArms * 2) : 0;
+    public int Slots(int count) => Utility ? Math.Max(0, count - SlotPenalty) : 0;
     public int Lost(Limb limb) => this[limb] == Condition.Missing ? 1 : 0;
     internal static Report Flag(Limb limb) => (Report)(256 << (int)limb);
 
@@ -200,7 +200,7 @@ internal sealed partial class TraumaState
             HeadTime = seconds;
         }
         else {
-            Life.Missing=LostLegs+LostArms;
+            Life.Missing=Amputations;
             int removed=7<<(3*(int)limb);
             Dressings&=~removed; Compression&=~removed;
             Wound=limb<=Limb.RightLeg?Site.Pelvis:Site.Chest;
@@ -224,17 +224,18 @@ internal sealed partial class TraumaState
         }
         return null;
     }
-    private int Hurt(Limb limb) => this[limb] == Condition.Healthy ? 0 : 1;
+    private int Hurt(Limb limb) => this[limb] == Condition.Healthy || Fitted(limb)!=Prosthesis.None ? 0 : 1;
     private bool IsBroken(Limb limb) => this[limb] == Condition.Broken;
     private bool NeedsSplint(Limb first, Limb second) => IsBroken(first) || IsBroken(second);
     private bool Fixed(Limb a, Limb b) => this[a] == Condition.Splinted || this[b] == Condition.Splinted;
 
-    public float Speed=>Life.Stimulated && !Immobile && !Crawling && !Occupied?1f:BaseSpeed*GaitScale*((Regional&Report.Pelvis)!=0 && !Crawling?.52f:1f)*(1-.35f*Math.Max(0,Shock-.25f)-.2f*Life.Recovery);
+    public float Speed=>BasicLeg && !Crawling ? Math.Min(.75f,WalkingSpeed) : WalkingSpeed;
+    private float WalkingSpeed=>Life.Stimulated && !Immobile && !Crawling && !Occupied?1f:BaseSpeed*GaitScale*((Regional&Report.Pelvis)!=0 && !Crawling?.52f:1f)*(1-.35f*Math.Max(0,Shock-.25f)-.2f*Life.Recovery);
     internal readonly CrawlMotor Motor=new();
     private float CrawlSpeed()
     {
         if(LostLegs+LostArms==4) return .026f;
-        float SupportOf(Limb side)=>this[side] switch
+        float SupportOf(Limb side)=>Fitted(side)!=Prosthesis.None?1:this[side] switch
         {
             Condition.Missing=>0, Condition.Broken=>.35f, Condition.Splinted=>.75f, _=>1
         };
@@ -261,7 +262,8 @@ internal sealed partial class TraumaState
     }
 
     // Existing pocketed items stay in place. Never resize or reorder the game's slots.
-    public int Capacity => LostArms == 2 ? 0 :
+    public int Capacity => BasicArms==0?HandCapacity:Math.Min(HandCapacity,Slots(4));
+    private int HandCapacity => LostArms == 2 ? 0 :
         LostArms == 1 ? (Arms == 1 ? 2 : Fixed(Limb.LeftArm,Limb.RightArm) ? 1 : 0) :
         Arms == 0 ? int.MaxValue : Arms == 1 ?
         (Fixed(Limb.LeftArm, Limb.RightArm) ? 3 : 2) :
@@ -272,6 +274,7 @@ internal sealed partial class TraumaState
     public void Reset()
     {
         Web=WebGrace=StrikeGrace=Escape=0; Survived=0;
+        Prosthetics=0;
         Motor.Reset();
         Array.Clear(limbs, 0, limbs.Length);
         Prone=false;
@@ -369,9 +372,9 @@ internal sealed partial class TraumaState
         if(Bleeding==0 && !internalLoss) Blood=Math.Min(1,Blood+dt*.002f);
         if(Bleeding!=0)
         {
-            if(Bleeding==2 && (LostArms+LostLegs)>0)
+            if(Bleeding==2 && Amputations>0)
             {
-                Blood=Math.Max(0,Blood-dt*SeverRules.Drain(LostLegs+LostArms,cutAge+dt*.5f));
+                Blood=Math.Max(0,Blood-dt*SeverRules.Drain(Amputations,cutAge+dt*.5f));
                 cutAge+=dt;
             }
             float open=Bleeding==1?Math.Min(dt,60-bleedingTimer):dt;
@@ -384,7 +387,7 @@ internal sealed partial class TraumaState
         float drain=internalLoss?.003f:0;
         // Project at rest. Buckling ends sprint, so sprint rate would toggle the lock.
         if(Bleeding>0) drain+=Bleeding==1?.0035f:.0085f;
-        if(Bleeding==2) drain+=SeverRules.Drain(LostLegs+LostArms,cutAge);
+        if(Bleeding==2) drain+=SeverRules.Drain(Amputations,cutAge);
         Life.Circulation(Blood,drain,fainted || Blood<=.45f);
         if(Life.Stimulated || Blood>.45f || fainted) return false;
         fainted=true;
@@ -412,7 +415,8 @@ internal sealed partial class TraumaState
         if (NeedsSplint(Limb.LeftArm, Limb.RightArm)) r |= Report.Arm;
         if (Bleeding > 0 || Legs > LostLegs || Arms > LostArms) r |= Report.Injured;
         for (int i = 0; i < limbs.Length; i++)
-            if (limbs[i] == Condition.Missing) r |= Flag((Limb)i);
+            if (Unsupported((Limb)i)!=0) r |= Flag((Limb)i);
+        if(Prosthetics!=0) r|=Report.Injured;
         if (Terminal) r |= Report.Eyes | (Spring ? Report.Spring : Report.None);
         if (ship) r |= Report.Ship;
         return r;

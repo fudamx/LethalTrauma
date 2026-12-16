@@ -1272,7 +1272,7 @@ internal sealed partial class Rig
         }
     }
 
-    float Locomotion(PlayerControllerB p,bool local,Report state,bool low)
+    float Locomotion(PlayerControllerB p,bool local,Report state,bool low,byte fittings)
     {
         if(!motion.TryGetValue(p,out var m)) motion[p]=m=new Motion();
         var root=p.thisPlayerModel.rootBone;
@@ -1318,7 +1318,7 @@ internal sealed partial class Rig
         m.yaw=MotionRules.Approach(m.yaw,Mathf.Clamp(Mathf.DeltaAngle(m.lastYaw,heading)/dt,-240,240),12,dt);
         m.lastYaw=heading;
         m.phase=(m.phase+v.magnitude*dt*4.8f)%(2*Mathf.PI);
-        float limp=MotionRules.Limp(state);
+        float limp=MotionRules.Limp(state,fittings);
         float step=Mathf.Clamp01(v.magnitude)*Mathf.Sin(m.phase);
         float dip=Mathf.Max(0,step*limp);
         m.roll=MotionRules.Approach(m.roll,-limp*(2.5f+4*dip)-1.4f*m.lean.x,12,dt);
@@ -1710,7 +1710,8 @@ internal sealed partial class Rig
                 (lost&(Report.LostLegs|Report.Head))==0 && hips!=null && hips!=p.transform &&
                 hips.IsChildOf(p.transform) && (p.gameplayCamera==null || !p.gameplayCamera.transform.IsChildOf(hips))
                 && (p.playerCollider==null || !p.playerCollider.transform.IsChildOf(hips)))
-                blend=Locomotion(p,p==owner,p==owner?body.State():link.Read(id),prone);
+                blend=Locomotion(p,p==owner,p==owner?body.State():link.Read(id),prone,
+                    p==owner?body.Prosthetics:(byte)(link.Pose(id)>>56));
             if(lost==0 && !down && blend==0 && !prone && !link.Passenger(id,out _)) continue;
             if (p.isPlayerDead)
             {

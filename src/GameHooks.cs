@@ -7,6 +7,12 @@ using UnityEngine;
 
 namespace LethalTrauma;
 
+[HarmonyPatch(typeof(StartOfRound), "PassTimeToNextDay")]
+internal static class NewDay
+{
+    private static void Postfix() => Plugin.Instance?.Body.NextDay();
+}
+
 [HarmonyPatch(typeof(PlayerControllerB), "DamagePlayer")]
 internal static class DamageHook
 {
@@ -29,8 +35,8 @@ internal static class GrabHook
         var body = Plugin.StateFor(__instance);
         if (body == null) return;
         if (body.Immobile || body.Occupied || !body.Utility) { __result = -1; return; }
-        if (__result == SlotLoss.Tool && body.LostArms == 1 && body.Capacity > 0) return;
-        if (body.LostArms == 1 && __instance.ItemSlots != null &&
+        if (__result == SlotLoss.Tool && body.SlotPenalty > 0 && body.Utility && body.Capacity > 0) return;
+        if (body.SlotPenalty > 0 && body.Utility && __instance.ItemSlots != null &&
             __result >= body.Slots(__instance.ItemSlots.Length))
         {
             __result = -1;
@@ -38,7 +44,7 @@ internal static class GrabHook
                 if (__instance.ItemSlots[i] == null) { __result = i; break; }
             if (__result < 0) return;
         }
-        if (body.Arms == 0) return;
+        if (!body.RestrictedHands) return;
         int occupied = 0;
         if (__instance.ItemSlots != null)
             foreach (var item in __instance.ItemSlots)
@@ -51,7 +57,7 @@ internal static class GrabHook
 [HarmonyPatch(typeof(PlayerControllerB), "Jump_performed")]
 internal static class JumpHook
 {
-    private static bool Prefix(PlayerControllerB __instance) => !Plugin.GridOpen(__instance) && (Plugin.StateFor(__instance)?.CanRun ?? true);
+    private static bool Prefix(PlayerControllerB __instance) => !Plugin.GridOpen(__instance) && (Plugin.StateFor(__instance)?.CanJump ?? true);
 }
 
 [HarmonyPatch(typeof(PlayerControllerB), "Update")]
@@ -308,9 +314,19 @@ internal static class OpenCase
 [HarmonyPatch(typeof(GrabbableObject), "UseItemOnClient")]
 internal static class CaseUse
 {
-    [HarmonyPriority(Priority.First)]
-    private static bool Prefix(GrabbableObject __instance, bool __0)
+    // Only extend a cooldown just started by vanilla. Never delay button release,
+    // modify the shared item definition or extend the timer on rejected clicks.
+    private static void Postfix(GrabbableObject __instance, bool __0, bool __state)
     {
+        if(!__state || !__0 || __instance.currentUseCooldown<=0 || __instance.playerHeldBy==null) return;
+        var body=Plugin.StateFor(__instance.playerHeldBy);
+        if(body!=null) __instance.currentUseCooldown*=body.UseTime;
+    }
+
+    [HarmonyPriority(Priority.First)]
+    private static bool Prefix(GrabbableObject __instance, bool __0, out bool __state)
+    {
+        __state=__instance.currentUseCooldown<=0;
         var plugin = Plugin.Instance;
         if (plugin == null || !plugin.Storage.IsCase(__instance)) return true;
         if (__0 && __instance.playerHeldBy != null) plugin.TryActivate(__instance.playerHeldBy);
@@ -387,7 +403,7 @@ internal static class SlotLoss
         var b = Plugin.StateFor(p);
         if (b == null || clearing) return false;
         if (b.Immobile || b.Occupied) return true;
-        return index == Tool ? !b.Utility : b.Arms > 0 && index>=0 && p.ItemSlots!=null && !SlotHud.Visible(b,p,index);
+        return index == Tool ? !b.Utility : b.RestrictedHands && index>=0 && p.ItemSlots!=null && !SlotHud.Visible(b,p,index);
     }
 
     private static void Select(PlayerControllerB p, int slot)
@@ -403,7 +419,7 @@ internal static class SlotLoss
 
     internal static void Update(PlayerControllerB p, TraumaState body)
     {
-        if (body.LostArms == 0 || p.ItemSlots == null || p.isGrabbingObjectAnimation) return;
+        if (body.SlotPenalty == 0 || p.ItemSlots == null || p.isGrabbingObjectAnimation) return;
         int count = body.Slots(p.ItemSlots.Length);
         if (!body.Utility)
         {
@@ -440,7 +456,7 @@ internal static class SlotCycle
     private static void Postfix(PlayerControllerB __instance, bool __0, ref int __result)
     {
         var body=Plugin.StateFor(__instance);
-        if(body!=null && body.Arms>0 && __instance.ItemSlots!=null)
+        if(body!=null && body.RestrictedHands && __instance.ItemSlots!=null)
         {
             int length=__instance.ItemSlots.Length;
             int start=__instance.currentItemSlot;

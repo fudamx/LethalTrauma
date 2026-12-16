@@ -41,6 +41,7 @@ internal sealed partial class TraumaState
         Heal();
         Pain=0;
         for(int i=0;i<4;i++) limbs[i]=Condition.Healthy;
+        Prosthetics=0;
         Life.Missing=0;
         Prone=false;
     }

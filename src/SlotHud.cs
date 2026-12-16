@@ -38,7 +38,7 @@ internal sealed class SlotHud
     {
         active.Clear();
         var hud=HUDManager.Instance;
-        if(p!=null && !p.isPlayerDead && p.ItemSlots!=null && hud!=null && body.Arms!=0)
+        if(p!=null && !p.isPlayerDead && p.ItemSlots!=null && hud!=null && body.RestrictedHands)
         {
             for(int i=0;i<p.ItemSlots.Length;i++)
             {

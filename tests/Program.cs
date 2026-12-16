@@ -1956,6 +1956,53 @@ patientLink.PutDown();
 plugin.Body.Reset();
 Tick();
 
+{
+    var model=plugin.Body;
+    Check(!model.Fit(Limb.LeftArm,Prosthesis.Basic) && !model.Fit(Limb.Head,Prosthesis.Basic),"only amputated limbs accept fittings");
+    foreach(var side in new[]{Limb.LeftArm,Limb.RightArm,Limb.LeftLeg,Limb.RightLeg})
+    {
+        model.Reset();
+        model.Sever(side);
+        Check(model.Fit(side,Prosthesis.Basic) && model.Lost(side)==1 && model.Bleeding==2,"fitting preserves injury "+side);
+        Check((model.State()&TraumaState.Flag(side))==0 && (byte)(Medicine.Pose(model)>>56)==model.Prosthetics,"functional report "+side);
+        if(side<=Limb.RightLeg)
+        {
+            Check(!model.Crawling && model.CanRun && !model.CanJump && model.Speed==.75f,"mechanical gait "+side);
+            Check(TraumaState.MetalStep(model.Prosthetics,side==Limb.LeftLeg) &&
+                !TraumaState.MetalStep(model.Prosthetics,side!=Limb.LeftLeg) &&
+                MotionRules.Limp(model.State(),model.Prosthetics)!=0,"metal on fitted side");
+        }
+        else
+        {
+            Check(model.Slots(4)==3 && model.Capacity==3 && !model.CanPickUp(3,false),"mechanical hand slot");
+            var testDevice=new GrabbableObject {playerHeldBy=local,useCooldown=1};
+            testDevice.UseItemOnClient();
+            testDevice.UseItemOnClient();
+            Check(testDevice.currentUseCooldown==1.15f && testDevice.useCooldown==1,"cooldown applied once");
+        }
+        Check(model.Fit(side,Prosthesis.Bionic) && model.CanJump && model.Speed==1 && model.Slots(4)==4 &&
+            model.UseTime==1 && !model.BasicLeg,"bionic function "+side);
+        Check(model.Fit(side,Prosthesis.None) && (model.State()&TraumaState.Flag(side))!=0,"remove fitting "+side);
+    }
+    model.Reset();
+    model.Sever(Limb.LeftLeg);model.Sever(Limb.RightLeg);
+    model.Fit(Limb.RightLeg,Prosthesis.Basic);
+    Check(model.Crawling,"one unsupported leg still crawls");
+    model.Fit(Limb.LeftLeg,Prosthesis.Bionic);
+    model.Sever(Limb.RightArm);model.Sever(Limb.LeftArm);
+    model.Fit(Limb.LeftArm,Prosthesis.Basic);
+    Check(model.Slots(4)==1 && model.Capacity==1 && model.Utility,"single basic hand after bilateral loss");
+    model.Fit(Limb.RightArm,Prosthesis.Bionic);
+    Check(model.Slots(4)==3 && !model.Crawling && model.Speed==.75f,"four independent fittings");
+    model.Circulate(1,false);
+    Check(model.Blood<1,"prosthesis does not stop blood loss");
+    round.PassTimeToNextDay();
+    Check(model.Prosthetics==0 && model.Blood==1 && !model.Injured && !model.Crawling && model.Slots(4)==4,"day resets all fittings");
+    model.Hit(Impact.Fall,32,true,20,25,15);
+    Check(model.Legs>0,"new day fracture fixture");
+    round.PassTimeToNextDay();
+    Check(!model.Injured && model.CanJump && model.Speed==1,"day clears fracture");
+}
 local.sprintInput.axis=1;
 local.Update();
 Check(local.rawSprint==1,"sprint action passes through while healthy");
@@ -1991,6 +2038,21 @@ local.hoveringOverTrigger=new InteractTrigger { isLadder=true };
 local.Interact_performed();
 Check(local.interacts==beforeLadder,"crawl blocks climbing ladders");
 local.hoveringOverTrigger=null;
+plugin.Body.Fit(Limb.LeftLeg,Prosthesis.Basic);
+Tick();
+int preFitJumps=local.jumps;
+local.isSprinting=true;
+local.Update();
+local.Jump_performed();
+Check(!local.isCrouching && local.velocity==7.5f && local.jumps==preFitJumps,"basic leg releases crawl and allows reduced sprint");
+plugin.Body.Fit(Limb.LeftLeg,Prosthesis.Bionic);
+local.Update();
+local.Jump_performed();
+Check(local.velocity==10 && local.jumps==preFitJumps+1,"bionic leg restores sprint and jump inputs");
+local.isSprinting=false;
+plugin.Body.Fit(Limb.LeftLeg,Prosthesis.None);
+Tick();
+Check(local.isCrouching,"removing leg restores forced crawl");
 plugin.Body.Reset();
 Tick();
 Check(!local.isCrouching,"forced crouch releases on reset");
@@ -2007,6 +2069,14 @@ Check(local.lostItems==2 && local.ItemSlots[2]==null && local.ItemSlots[3]==null
 Check(local.ItemSlots[0]==retained0 && local.ItemSlots[1]==retained1 && local.ItemOnlySlot==tool &&
     local.currentItemSlot==0 && local.synced==0,"remaining slots and selected slot preserved and replicated");
 Check(local.NextItemSlot(false)==1 && local.FirstEmptyItemSlot()==-1,"scroll and grab skip missing slots");
+plugin.Body.Fit(Limb.LeftArm,Prosthesis.Basic);
+Tick();
+Check(!HiddenSlot(2) && HiddenSlot(3) && local.FirstEmptyItemSlot()==2 && local.NextItemSlot(false)==2,"basic arm HUD, grab and scroll restore one slot");
+plugin.Body.Fit(Limb.LeftArm,Prosthesis.Bionic);
+Tick();
+Check(!HiddenSlot(3) && local.NextItemSlot(false)==3,"bionic arm restores full HUD and scroll");
+plugin.Body.Fit(Limb.LeftArm,Prosthesis.None);
+Tick();
 local.SwitchToItemSlot(3);
 Check(local.currentItemSlot==0, "direct slot shortcut blocked");
 local.UseUtilitySlot_performed();
