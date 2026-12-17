@@ -1747,41 +1747,54 @@ internal sealed partial class Rig
         }
     }
 
-    internal void Apply(PlayerControllerB? owner, TraumaState body, FieldSession link)
+    static bool Healthy(PlayerControllerB? owner,TraumaState body,StartOfRound round)
     {
-        var round = StartOfRound.Instance;
-        if (round == null || round.allPlayerScripts == null) return;
-        wristTargets.Clear();
-        prostheses.Begin();
-        Sleeves(owner,body.State()|TraumaState.Covered(body.Prosthetics));
-        spiral.Update(link);
-        activeFalls.Clear();
-        seen.Clear();
         bool solo=owner!=null && round.connectedPlayersAmount==0 && owner.isPlayerControlled && !owner.isPlayerDead;
-        bool healthy=solo && !body.Injured && !body.Occupied && !body.Carried && !body.Prone &&
+        return solo && !body.Injured && !body.Occupied && !body.Carried && !body.Prone &&
             !body.Terminal && !body.Life.Down && body.Prosthetics==0 && body.Treatment==Care.None &&
             body.Life.Pulse>=60 && body.Life.Pulse<=85 && body.Life.Air>=.95f &&
             body.Life.Stage==0 && body.Life.Toxicity==0 && !owner!.isHoldingObject;
+    }
+    internal bool Resting(PlayerControllerB? owner,TraumaState body,FieldSession link)
+    {
+        var round=StartOfRound.Instance;
+        if(round==null || round.shipIsLeaving || body.Life.Holding || body.Life.Inhaling) return false;
+        bool healthy=Healthy(owner,body,round);
         if(healthy && skins.Count==0 && mirrors.Count==0 && falls.Count==0 && owner!=null &&
-           owner.health==100 && !owner.isCrouching && !owner.isClimbingLadder && owner.isInHangarShipRoom &&
+           owner.health==100 && !owner.isCrouching && !owner.isClimbingLadder && !owner.isSprinting &&
            !body.Immobile && !body.Crawling && !Native.Third && !link.Passenger(owner.actualClientId,out _) &&
            owner.thisPlayerModel!=null && owner.thisPlayerModel.rootBone!=null &&
            motion.TryGetValue(owner,out var still) && still.root==owner.thisPlayerModel.rootBone &&
            still.frame==Time.frameCount-1 && still.blend==0 && (Time.frameCount&7)!=0 &&
            (owner.transform.localPosition-still.last).sqrMagnitude<1e-10f &&
            still.velocity.sqrMagnitude<1e-6f && still.lean.sqrMagnitude<1e-6f &&
-           Mathf.Abs(still.roll)<.001f && Mathf.Abs(still.yaw)<.01f &&
-           Mathf.Abs(still.offsets[0])<.001f && Mathf.Abs(still.offsets[1])<.001f &&
-           still.normals[0].y>.9999f && still.normals[1].y>.9999f && owner.gameplayCamera!=null &&
-           Mathf.Abs(Mathf.DeltaAngle(still.lastYaw,owner.gameplayCamera.transform.eulerAngles.y))<.001f &&
+           Mathf.Abs(still.roll)<.001f && Mathf.Abs(still.yaw)<2 && owner.gameplayCamera!=null &&
+           Mathf.Abs(Mathf.DeltaAngle(still.lastYaw,owner.gameplayCamera.transform.eulerAngles.y))<.2f &&
            body.Life.Gasp==0 && body.Life.Panic==0 && body.Life.HeadTilt==0 && body.Life.ShockFade==0)
         {
-            still.frame=Time.frameCount;
-            prostheses.End();
-            Plugin.Instance?.trails.MaskEnemies(this);
+            // A stationary animated body still needs its feet planted on slopes.
+            // Avoid the full trauma traversal without losing those corrections.
+            if(Mathf.Abs(still.offsets[0])>=.001f || Mathf.Abs(still.offsets[1])>=.001f ||
+                still.normals[0].y<=.9999f || still.normals[1].y<=.9999f || Mathf.Abs(still.yaw)>=.01f)
+                Locomotion(owner,true,body.State(),false,0);
+            else still.frame=Time.frameCount;
             MaskMimics();
-            return;
+            return true;
         }
+        return false;
+    }
+
+    internal void Apply(PlayerControllerB? owner, TraumaState body, FieldSession link)
+    {
+        var round = StartOfRound.Instance;
+        if (round == null || round.allPlayerScripts == null) return;
+        bool healthy=Healthy(owner,body,round);
+        wristTargets.Clear();
+        prostheses.Begin();
+        Sleeves(owner,body.State()|TraumaState.Covered(body.Prosthetics));
+        spiral.Update(link);
+        activeFalls.Clear();
+        seen.Clear();
         foreach (var p in round.allPlayerScripts)
         {
             if (p == null) continue;

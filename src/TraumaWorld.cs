@@ -1,3 +1,4 @@
+using System.Threading.Tasks;
 using System.Collections.Generic;
 using GameNetcodeStuff;
 using UnityEngine;
@@ -147,14 +148,77 @@ internal static class TraumaWorld
         obj.AddComponent<MeshRenderer>();
         return obj;
     }
+    static Task<Layout?[]>? preparing;
+    static Mesh? preparingSource;
+    static int[][] Indices(Mesh mesh)
+    {
+        var result=new int[mesh.subMeshCount][];
+        for(int i=0;i<result.Length;i++) result[i]=mesh.GetTriangles(i);
+        return result;
+    }
+    static Layout? Partition(Report[] labels,Vector3[] vertices,int[][] indices,Report flag)
+    {
+        var faces=new int[indices.Length][];
+        var used=new bool[vertices.Length];
+        var cuts=new bool[vertices.Length];
+        int total=0;
+        for(int sub=0;sub<faces.Length;sub++)
+        {
+            var tris=indices[sub];
+            var kept=new List<int>();
+            for(int i=0;i<tris.Length;i+=3)
+            {
+                int a=tris[i],b=tris[i+1],c=tris[i+2];
+                if(labels[a]!=flag || labels[b]!=flag || labels[c]!=flag)
+                {
+                    cuts[a]=cuts[b]=cuts[c]=true;
+                    continue;
+                }
+                kept.Add(a);kept.Add(b);kept.Add(c);
+                used[a]=used[b]=used[c]=true;
+            }
+            faces[sub]=kept.ToArray();
+            total+=kept.Count;
+        }
+        if(total<36) return null;
+        return new Layout{surfaces=faces,selected=used,seams=new SuitEdges(vertices,faces,cuts)};
+    }
+    static void FinishPreparation()
+    {
+        var done=preparing;
+        if(done==null || !done.IsCompleted) return;
+        preparing=null;
+        var source=preparingSource;
+        preparingSource=null;
+        if(done.IsFaulted){_=done.Exception;return;}
+        if(source==null) return;
+        var results=done.Result;
+        for(int i=0;i<results.Length && layouts.Count<64;i++)
+            if(results[i] is Layout layout && !layouts.ContainsKey((source,(Limb)i)))
+                layouts[(source,(Limb)i)]=layout;
+    }
     internal static void Prepare(PlayerControllerB player,Limb limb)
     {
         var obj=Shell();
         buffers.Push(new Mesh());
         var skin=player.thisPlayerModel;
-        if(skin!=null && skin.sharedMesh!=null && skin.sharedMesh.isReadable &&
-            !layouts.ContainsKey((skin.sharedMesh,limb)))
-            Extract(obj,player.transform,player.playerBodyAnimator,limb,skin,false);
+        if(limb==Limb.LeftLeg && skin!=null && skin.sharedMesh!=null && skin.sharedMesh.isReadable &&
+            !layouts.ContainsKey((skin.sharedMesh,limb)) && preparing==null)
+        {
+            var baked=buffers.Peek();
+            Rig.Bake(skin,baked);
+            var vertices=baked.vertices;
+            var labels=Rig.Classify(skin,player.playerBodyAnimator,vertices);
+            var indices=Indices(baked);
+            preparingSource=skin.sharedMesh;
+            preparing=Task.Run(()=>
+            {
+                var readyLayouts=new Layout?[5];
+                for(int i=0;i<readyLayouts.Length;i++)
+                    readyLayouts[i]=Partition(labels,vertices,indices,TraumaState.Flag((Limb)i));
+                return readyLayouts;
+            });
+        }
         var filter=obj.GetComponent<MeshFilter>();
         if(filter.sharedMesh!=null) buffers.Push(filter.sharedMesh);
         filter.sharedMesh=null;
@@ -218,30 +282,8 @@ internal static class TraumaWorld
             {
                 var labels=Rig.Classify(skin,animator,vertices,geometric);
                 var flag=TraumaState.Flag(limb);
-                var faces=new int[mesh.subMeshCount][];
-                var used=new bool[vertices.Length];
-                var cuts=new bool[vertices.Length];
-                int total=0;
-                for(int sub=0;sub<faces.Length;sub++)
-                {
-                    var tris=mesh.GetTriangles(sub);
-                    var kept=new List<int>();
-                    for(int i=0;i<tris.Length;i+=3)
-                    {
-                        int a=tris[i],b=tris[i+1],c=tris[i+2];
-                        if(labels[a]!=flag || labels[b]!=flag || labels[c]!=flag)
-                        {
-                            cuts[a]=cuts[b]=cuts[c]=true;
-                            continue;
-                        }
-                        kept.Add(a);kept.Add(b);kept.Add(c);
-                        used[a]=used[b]=used[c]=true;
-                    }
-                    faces[sub]=kept.ToArray();
-                    total+=kept.Count;
-                }
-                if(total<36){Object.Destroy(mesh);return false;}
-                layout=new Layout{surfaces=faces,selected=used,seams=new SuitEdges(vertices,faces,cuts)};
+                layout=Partition(labels,vertices,Indices(mesh),flag);
+                if(layout==null){Object.Destroy(mesh);return false;}
                 if(cache && layouts.Count<64) layouts[key]=layout;
             }
             var selected=layout.selected;
@@ -395,8 +437,10 @@ internal static class TraumaWorld
         return last?.Model.transform;
     }
 
+    internal static bool Empty=>pieces.Count==0 && preparing==null;
     internal static void Animate(PlayerControllerB? owner, TraumaState body)
     {
+        FinishPreparation();
         foreach (var piece in pieces.Values)
         {
             if (piece.Model == null) continue;
@@ -432,7 +476,7 @@ internal static class TraumaWorld
     {
         foreach (var piece in pieces.Values) if (piece.Model != null) DisposeModel(piece.Model);
         pieces.Clear();
-        layouts.Clear();
+        layouts.Clear();preparing=null;preparingSource=null;
         while(ready.Count>0) Object.Destroy(ready.Pop());
         while(buffers.Count>0) Object.Destroy(buffers.Pop());
         foreach(var frame in stretchers.Values) if(frame!=null) Object.Destroy(frame);

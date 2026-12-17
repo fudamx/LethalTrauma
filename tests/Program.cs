@@ -34,6 +34,24 @@ void Check(bool condition, string description)
         Check(visibleTrails==trail && visibleImpacts==spray,"independent blood budgets "+preset);
         Check(TraceRules.VisibleMark(999,1000,800,preset) && TraceRules.VisibleMark(1799,1000,800,preset),"retain most recent blood "+preset);
     }
+    var batch=new BloodBatch {count=BloodBatch.Capacity};
+    for(int i=0;i<batch.count;i++)
+        batch.input[i]=new BloodBatch.Input {age=i%294,size=1,kind=Print.Pool,style=i%4,x=i,y=0,z=0};
+    batch.Run();
+    Check(batch.output[1799].distant && !batch.output[0].distant,"blood visibility margin");
+    Check(batch.output[290].fade==TraceRules.Fade(290) && batch.output[0].height==.192f,"worker drying");
+    var parallel=(BloodBatch.Output[])batch.output.Clone();
+    batch.RunSerial();
+    Check(System.Linq.Enumerable.SequenceEqual(parallel,batch.output),"serial parity for both blood pools");
+    foreach(int n in new[]{0,1,127,128,129,255,256,257,1000,1799,1800})
+    {
+        batch.count=n;
+        System.Array.Clear(batch.output,0,batch.output.Length);
+        batch.Run();
+        Check(System.Linq.Enumerable.SequenceEqual(System.Linq.Enumerable.Take(batch.output,n),
+              System.Linq.Enumerable.Take(parallel,n)) &&
+              (n==batch.output.Length || batch.output[n].width==0),"blood worker bounds "+n);
+    }
     Check(TraceRules.VisibleMark(0,1000,800,default),"full trail by default");
     Check(TraceRules.Step==.35f && TraceRules.DropDelay==.5f,"drop cadence");
     var victim=new TraumaState();

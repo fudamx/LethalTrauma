@@ -1,3 +1,4 @@
+using System.Threading.Tasks;
 using UnityEngine;
 using Unity.Netcode;
 using GameNetcodeStuff;
@@ -616,7 +617,7 @@ internal sealed class FirstPersonSuit
         if(copy!=null){copy.enabled=false;Object.Destroy(copy.gameObject);}
         if(faces!=null && filtered!=null) Object.Destroy(filtered);
         foreach(var mesh in variants.Values) if(mesh!=null) Object.Destroy(mesh);
-        variants.Clear();nextVariant=0;
+        variants.Clear();nextVariant=0;pendingVariant=null;topology=null;
         cachedWeights=System.Array.Empty<BoneWeight>();
         copy=null;filtered=null;faces=null;bound=null;source=null;root=null;
         slots.Clear();materials=System.Array.Empty<Material>();
@@ -664,7 +665,7 @@ internal sealed class FirstPersonSuit
     readonly Dictionary<Report,Mesh> variants=new();
     BoneWeight[] cachedWeights=System.Array.Empty<BoneWeight>();
     int nextVariant;
-    void BuildVariant(SkinnedMeshRenderer skin,Transform[] bones,Report loss)
+    bool[] HiddenBones(SkinnedMeshRenderer skin,Transform[] bones,Report loss)
     {
         var hide=new bool[bones.Length];
         for(int i=0;i<bones.Length;i++)
@@ -680,6 +681,27 @@ internal sealed class FirstPersonSuit
             }
         }
 
+        return hide;
+    }
+    static float[] Weights(BoneWeight[] skinning,bool[] hide,bool[]? pack)
+    {
+            var weight=new float[skinning.Length];
+            float Part(int i,float value)=>(uint)i<(uint)hide.Length && hide[i]?value:0;
+            for(int i=0;i<weight.Length;i++)
+            {
+                if(pack!=null && pack[i]){weight[i]=1;continue;}
+                var w=skinning[i];
+                weight[i]=Part(w.boneIndex0,w.weight0)+Part(w.boneIndex1,w.weight1)
+                    +Part(w.boneIndex2,w.weight2)+Part(w.boneIndex3,w.weight3);
+            }
+            return weight;
+    }
+    Task<int[][]>? pendingVariant;
+    Report pendingLoss;
+    int[][]? topology;
+    void BuildVariant(SkinnedMeshRenderer skin,Transform[] bones,Report loss)
+    {
+        var hide=HiddenBones(skin,bones,loss);
         float[] weight;
         if(source!.isReadable && cachedWeights.Length>0)
         {
@@ -704,15 +726,7 @@ internal sealed class FirstPersonSuit
             }
             filtered.bindposes=bind;
             var pack=Rig.PackVertices(source);
-            weight=new float[skinning.Length];
-            float Part(int i,float value)=>(uint)i<(uint)hide.Length && hide[i]?value:0;
-            for(int i=0;i<weight.Length;i++)
-            {
-                if(pack!=null && pack[i]){weight[i]=1;continue;}
-                var w=skinning[i];
-                weight[i]=Part(w.boneIndex0,w.weight0)+Part(w.boneIndex1,w.weight1)
-                    +Part(w.boneIndex2,w.weight2)+Part(w.boneIndex3,w.weight3);
-            }
+            weight=Weights(skinning,hide,pack);
         }
         else
         {
@@ -734,18 +748,38 @@ internal sealed class FirstPersonSuit
     }
     void WarmVariant(SkinnedMeshRenderer skin)
     {
-        if(nextVariant>=16 || faces!=null || copy==null || filtered==null) return;
-        // Only one topology per frame. Never mutate the mesh currently on screen.
-        int index=nextVariant++;
-        var mask=(Report)(((15-index)<<8)&(int)Report.Loss);
-        if(variants.ContainsKey(mask)) return;
-        var activeMesh=filtered;
-        try
+        if(faces!=null || copy==null || filtered==null || source==null || !source.isReadable) return;
+        if(pendingVariant!=null)
         {
-            BuildVariant(skin,copy.bones,mask);
-            variants[mask]=filtered!;
+            if(!pendingVariant.IsCompleted) return;
+            var done=pendingVariant;pendingVariant=null;
+            if(done.IsFaulted){_=done.Exception;return;}
+            if(variants.ContainsKey(pendingLoss)) return;
+            var mesh=Object.Instantiate(filtered);
+            var triangles=done.Result;
+            for(int i=0;i<triangles.Length;i++) mesh.SetTriangles(triangles[i],i,false);
+            variants[pendingLoss]=mesh;
+            return;
         }
-        finally { filtered=activeMesh; }
+        if(nextVariant>=16) return;
+        pendingLoss=(Report)(((15-nextVariant++)<<8)&(int)Report.Loss);
+        if(variants.ContainsKey(pendingLoss)) return;
+        if(topology==null)
+        {
+            topology=new int[source.subMeshCount][];
+            for(int i=0;i<topology.Length;i++) topology[i]=source.GetTriangles(i);
+        }
+        var indices=topology;
+        var hidden=HiddenBones(skin,copy.bones,pendingLoss);
+        var pack=Rig.PackVertices(source);
+        var bones=cachedWeights;
+        pendingVariant=Task.Run(()=>
+        {
+            var weights=Weights(bones,hidden,pack);
+            var result=new int[indices.Length][];
+            for(int i=0;i<indices.Length;i++) result[i]=MotionRules.SuitFaces(indices[i],weights);
+            return result;
+        });
     }
 
     void Bind(SkinnedMeshRenderer skin,Report loss)

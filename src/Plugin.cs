@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.42.8")]
+[BepInPlugin(Id, "Lethal Trauma", "0.42.9")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -132,7 +132,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             InstallLatePose();
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.42.8 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.42.9 loaded.");
         }
         catch (Exception ex)
         {
@@ -986,6 +986,7 @@ public sealed partial class Plugin : BaseUnityPlugin
     partial void ClearTelemetry();
     partial void BeginView();
     partial void EndView();
+    partial void CheckRest(ref bool idle);
     internal void RenderFrame()
     {
         DrawTelemetry();
@@ -998,13 +999,18 @@ public sealed partial class Plugin : BaseUnityPlugin
         {
 
             BeginView();
-            TraumaWorld.Animate(owner, Body);
-            rig.Apply(owner, Body, field);
+            bool idle=false;
+            CheckRest(ref idle);
+            if(!idle)
+            {
+                TraumaWorld.Animate(owner, Body);
+                rig.Apply(owner, Body, field);
+            }
             Native.Tick(owner, Body, field);
             DrawMedicine(field);
             atmosphere.After(owner,Body,field);
             DrawRescue(field);
-            UpdateStains(owner,field);
+            if(!idle) UpdateStains(owner,field);
             EndView();
             if(owner!=null && !Body.Terminal && (Body.Life.Down || showHud && !showPanel && !grid.Open))
                 Visor.DrawGlass(owner,Body);

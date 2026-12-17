@@ -44,6 +44,9 @@ internal sealed partial class Trails
         internal bool outside;
     }
     readonly List<Jet> jets=new();
+    readonly Matrix4x4[] drops=new Matrix4x4[384];
+    MaterialPropertyBlock? properties;
+    bool singleDraw;
     readonly List<Drop> spray=new(384);
     Mesh? bead;
 
@@ -300,6 +303,7 @@ internal sealed partial class Trails
         var headPoint=eye!=null?HeadPoint(owner!,body.Life.Down):Vector3.zero;
         PrepareBead();
         var mat=World.Surface(0x4B0608);
+        int count=0;
         for(int i=spray.Count-1;i>=0;i--)
         {
             var d=spray[i];d.age+=dt;
@@ -331,10 +335,25 @@ internal sealed partial class Trails
             {
                 var tail=d.velocity*Mathf.Min(.048f,d.age);
                 float radius=d.width*scale;
-                Graphics.DrawMesh(bead,Matrix4x4.TRS(d.pos-tail*.5f,Quaternion.FromToRotation(Vector3.up,d.velocity),
-                    new Vector3(radius,radius+tail.magnitude*.5f,radius)),mat,0,null,0,null,ShadowCastingMode.Off,false);
+                drops[count++]=Matrix4x4.TRS(d.pos-tail*.5f,Quaternion.FromToRotation(Vector3.up,d.velocity),
+                    new Vector3(radius,radius+tail.magnitude*.5f,radius));
             }
         }
+        if(count==0 || mat==null) return;
+        if(!singleDraw && SystemInfo.supportsInstancing)
+        {
+            try
+            {
+                if(!mat.enableInstancing) mat.enableInstancing=true;
+                properties??=new MaterialPropertyBlock();
+                Graphics.DrawMeshInstanced(bead,0,mat,drops,count,properties,ShadowCastingMode.Off,
+                    false,0,null,LightProbeUsage.Off,null);
+                return;
+            }
+            catch(System.Exception){singleDraw=true;}
+        }
+        for(int i=0;i<count;i++)
+            Graphics.DrawMesh(bead,drops[i],mat,0,null,0,null,ShadowCastingMode.Off,false);
     }
     internal void React(Rig rig,PlayerControllerB? owner,FieldSession link)
     {

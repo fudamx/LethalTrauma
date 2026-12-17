@@ -1,3 +1,4 @@
+using System.Threading.Tasks;
 using System;
 using System.Collections.Generic;
 using BepInEx.Configuration;
@@ -37,6 +38,12 @@ public sealed partial class Plugin
     partial void StainDamage(int loss)=>trails.Damage(loss);
     partial void ClearStains()=>trails.Clear();
     partial void ReleaseStainAtlas()=>Trails.ReleaseAtlas();
+    partial void CheckRest(ref bool idle)
+    {
+        idle=field!=null && owner!=null && !grid.Open && !showPanel && !KeyDown(Keyboard.current,breatheKey.Value,true)
+            && !KeyDown(Keyboard.current,wipeKey.Value,true) && TraumaWorld.Empty && trails.Clean(owner,Body)
+            && rig.Resting(owner,Body,field);
+    }
     partial void UpdateStains(PlayerControllerB? player,FieldSession session)
     {
         bool wipe=player!=null && !Busy(player) && !grid.Open && !Body.Occupied && !Body.Carried &&
@@ -61,7 +68,29 @@ internal sealed partial class Trails
     internal Vector2 splash;
     float sampleDue;
     Matrix4x4 lastDeck;
-    int visualPhase;
+    BloodBatch batch=new();
+    readonly Spot[] targets=new Spot[BloodBatch.Capacity];
+    readonly int[] revisions=new int[BloodBatch.Capacity];
+    Task? pendingMarks;
+    float nextBatch;
+    bool serial;
+    void Flush(Transform deck)
+    {
+        for(int i=0;i<batch.count;i++)
+        {
+            var s=targets[i];
+            if(s.revision!=revisions[i]) continue;
+            var v=batch.output[i];
+            // HDRP culls each camera independently. Defer distant updates only
+            // for static, already projected marks outside their fade window.
+            if(s.projector is not null && s.anchor is null &&
+                s.tile==v.tile && s.last.fade==v.fade && s.last.height==v.height &&
+                (s.last.width==v.width || v.distant)) continue;
+            var rotation=s.anchor!=null?s.anchor.rotation*s.turn:s.ship?deck.rotation*s.turn:s.turn;
+            Project(s,s.World(deck),rotation,v);
+            s.last=v;
+        }
+    }
     bool sampling;
     // Snapshot while updating the projector pools. Indices never reference recycled spots.
     readonly Dictionary<Vector3Int,int> cells=new();
@@ -166,7 +195,9 @@ internal sealed partial class Trails
         internal Print kind;
         internal Vector3 point,normal;
         internal Quaternion turn;
-        internal float age,size,spawnTime,nextVisual;
+        internal float age,size,spawnTime,lastAge;
+        internal int revision;
+        internal BloodBatch.Output last;
         internal int layer,style;
         internal DecalProjector? projector;
         internal int tile=-1;
@@ -189,7 +220,7 @@ internal sealed partial class Trails
     }
     void StackSpot(Spot s,bool vary=true)
     {
-        s.nextVisual=0;
+        s.revision++;s.lastAge=Time.time;s.tile=-1;
         if(vary) Vary(s);
         var pool=s.impact?splashes:paths;
         var marks=pool.active;
@@ -208,6 +239,7 @@ internal sealed partial class Trails
         // Saturated patch: refresh the closest existing mark of this stream.
         // Never retire neighbours just to open up a depth slot.
         var existing=marks[nearest];
+        existing.revision++;
         existing.age=Mathf.Min(existing.age,s.age);
         existing.spawnTime=Mathf.Max(existing.spawnTime,s.spawnTime);
         marks.RemoveAt(nearest);marks.Insert(marks.Count-1,existing);
@@ -232,6 +264,8 @@ internal sealed partial class Trails
     bool leaving;
     internal void Clear()
     {
+        if(pendingMarks!=null){batch=new();pendingMarks=null;}
+        Array.Clear(targets,0,targets.Length);nextBatch=0;
         foreach(var decal in projectors) if(decal!=null) Object.Destroy(decal.gameObject);
         projectors.Clear();available.Clear();
         RestoreLayers();
@@ -352,12 +386,13 @@ internal sealed partial class Trails
     readonly Stack<DecalProjector> available=new();
     void Release(Spot mark)
     {
+        mark.revision++;
         if(mark.projector is null || mark.projector==null) return;
         mark.Hide();
         available.Push(mark.projector);
-        mark.projector=null;mark.nextVisual=0;
+        mark.projector=null;mark.tile=-1;
     }
-    void Project(Spot s,Vector3 center,Quaternion rotation)
+    void Project(Spot s,Vector3 center,Quaternion rotation,BloodBatch.Output visual)
     {
         var d=s.projector;
         while(d==null && available.Count>0)
@@ -382,16 +417,15 @@ internal sealed partial class Trails
             d.uvScale=Vector2.one*Film.Scale;
             s.tile=-1;
         }
-        int tile=TraceRules.Tile(s.kind,s.style,s.age);
+        int tile=visual.tile;
         if(tile!=s.tile)
         {
             d.uvBias=Film.Bias(tile);
             s.tile=tile;
         }
-        float size=s.size*Mathf.Sqrt(scale);
-        var dimensions=new Vector3((s.style>=2?.124f*TraceRules.SmearWidth(s.age):.192f)*size,(s.style>=2?.26f:.192f)*size,TraceRules.ProjectionDepth);
+        var dimensions=new Vector3(visual.width,visual.height,TraceRules.ProjectionDepth);
         if(d.size!=dimensions) d.size=dimensions;
-        float fade=TraceRules.Fade(s.age);
+        float fade=visual.fade;
         if(d.fadeFactor!=fade) d.fadeFactor=fade;
         var turn=rotation*Quaternion.Euler(90,0,0);
         var transform=d.transform;
@@ -555,6 +589,67 @@ internal sealed partial class Trails
             PrintAt(p,link,Print.Boot,p.transform.right*(w.left?-.105f:.105f));
         }
     }
+    void AdvanceMarks(PlayerControllerB? owner,Transform deck,bool rain)
+    {
+        if(pendingMarks!=null && pendingMarks.IsCompleted)
+        {
+            if(pendingMarks.IsFaulted){_=pendingMarks.Exception;serial=true;batch.RunSerial();}
+            pendingMarks=null;
+            Flush(deck);
+        }
+        if(MarkCount==0) return;
+        float now=Time.time;
+        bool render=scale>0 && Film.Shared()!=null;
+        if(render) PrepareLayers(StartOfRound.Instance.allPlayerScripts);
+        var matrix=deck.localToWorldMatrix;
+        bool moved=matrix!=lastDeck;
+        lastDeck=matrix;
+        bool refresh=pendingMarks==null && now>=nextBatch;
+        if(!refresh && !sampling && !moved) return;
+        var limit=render?TraceRules.Limits(preset):(trails:0,impacts:0);
+        int trails=paths.active.Count,impacts=splashes.active.Count;
+        if(refresh)
+        {
+            nextBatch=now+.10f;batch.count=0;
+            for(int i=0;i<trails-limit.trails;i++) Release(paths.active[i]);
+            for(int i=0;i<impacts-limit.impacts;i++) Release(splashes.active[i]);
+        }
+        var eye=owner!=null && owner.gameplayCamera!=null?owner.gameplayCamera.transform.position:Vector3.zero;
+        float factor=Mathf.Sqrt(Mathf.Max(0,scale));
+        for(int i=MarkCount-1;i>=0;i--)
+        {
+            var s=Mark(i);
+            if(!refresh && !sampling && !s.ship) continue;
+            s.age=TraceRules.Age(s.age,s.lastAge==0?0:now-s.lastAge,s.outdoors,rain);s.lastAge=now;
+            if(s.age>=TraceRules.Lifetime || s.anchor is not null && s.anchor==null){Recycle(i);continue;}
+            var center=s.World(deck);
+            if(sampling) Index(s,center,deck);
+            if(moved && s.ship && s.projector!=null)
+                s.projector.transform.SetPositionAndRotation(center,deck.rotation*s.turn*Quaternion.Euler(90,0,0));
+            if(!refresh || !render || !TraceRules.VisibleMark(i,trails,impacts,preset)) continue;
+            int k=batch.count++;
+            targets[k]=s;revisions[k]=s.revision;
+            var delta=center-eye;
+            batch.input[k]=new BloodBatch.Input {age=s.age,size=s.size*factor,kind=s.kind,
+                style=s.style,x=delta.x,y=delta.y,z=delta.z};
+        }
+        if(!refresh || batch.count==0) return;
+        if(!serial && batch.count>=128) pendingMarks=Task.Run(batch.Run);
+        else {batch.RunSerial();Flush(deck);}
+    }
+
+    internal bool Clean(PlayerControllerB? owner,TraumaState body)
+    {
+        var round=StartOfRound.Instance;
+        return round!=null && warm>=20 && owner!=null && round.connectedPlayersAmount==0 && !body.Injured &&
+           !body.Carried && !body.Occupied && !body.Prone && !body.Life.Down && !body.Terminal &&
+           wiping==0 && !owner.isUnderwater && !Visor.RainingGlass && glass==0 &&
+           MarkCount==0 && jets.Count==0 && spray.Count==0 && contact.Packed==0 &&
+           (crew.Count==0 || crew.Count==1 && crew.TryGetValue(owner,out var clean) &&
+            clean.soil==0 && clean.steps==0 && clean.albedo==null && clean.prior==body.State() &&
+            clean.gloves[0]==0 && clean.gloves[1]==0 && !clean.tracking);
+    }
+
     internal void Tick(PlayerControllerB? owner,TraumaState body,FieldSession link,bool wipe)
     {
         var round=StartOfRound.Instance;
@@ -569,55 +664,14 @@ internal sealed partial class Trails
         var deck=round.elevatorTransform;
         if(deck==null || round.allPlayerScripts==null) return;
         Warm(owner);
-        if(warm>=20 && owner!=null && round.connectedPlayersAmount==0 && !body.Injured &&
-           !body.Carried && !body.Occupied && !body.Prone && !body.Life.Down && !body.Terminal &&
-           !wipe && wiping==0 && !owner.isUnderwater && !Visor.RainingGlass && glass==0 &&
-           MarkCount==0 && jets.Count==0 && spray.Count==0 && contact.Packed==0 &&
-           (crew.Count==0 || crew.Count==1 && crew.TryGetValue(owner,out var clean) &&
-            clean.soil==0 && clean.steps==0 && clean.albedo==null && clean.prior==body.State() &&
-            clean.gloves[0]==0 && clean.gloves[1]==0 && !clean.tracking))
+        if(!wipe && Clean(owner,body))
             return;
         sampling=Time.time>=sampleDue;
         if(sampling){sampleDue=Time.time+.25f;cells.Clear();used=0;}
         if(owner==null || owner.isPlayerDead){contact=default;wash=0;splash=default;}
         else contact.Age(Time.deltaTime,owner.isUnderwater);
         bool rain=round.currentLevel?.currentWeather is LevelWeatherType.Rainy or LevelWeatherType.Stormy;
-        bool render=MarkCount>0 && scale>0 && Film.Shared()!=null;
-        if(render) PrepareLayers(round.allPlayerScripts);
-        // Recycle only slots outside the local visual budget, never network history.
-        var limit=render?TraceRules.Limits(preset):(trails:0,impacts:0);
-        int trails=paths.active.Count,impacts=splashes.active.Count;
-        for(int i=0;i<trails-limit.trails;i++) Release(paths.active[i]);
-        for(int i=0;i<impacts-limit.impacts;i++) Release(splashes.active[i]);
-        float now=Time.time;
-        bool deckMoved=false;
-        if(trails+impacts>0)
-        {
-            var matrix=deck.localToWorldMatrix;
-            deckMoved=matrix!=lastDeck;
-            lastDeck=matrix;
-        }
-        float elapsed=Time.deltaTime;
-        for(int i=MarkCount-1;i>=0;i--)
-        {
-            var s=Mark(i);
-            s.age=TraceRules.Age(s.age,elapsed,s.outdoors,rain);
-            if(s.age>=TraceRules.Lifetime){Recycle(i);continue;}
-            if(s.anchor is not null && s.anchor==null){Recycle(i);continue;}
-            bool visible=render && TraceRules.VisibleMark(i,trails,impacts,preset);
-            bool moving=s.ship && deckMoved || s.anchor is not null;
-            bool update=visible && (moving || now>=s.nextVisual || s.projector is null);
-            if(!sampling && !update) continue;
-            var center=s.World(deck);
-            if(sampling) Index(s,center,deck);
-            if(!update) continue;
-            // Scatter initial refresh deadlines even for marks received in one replay.
-            float delay=s.age>TraceRules.Lifetime-24?.1f:.25f;
-            if(s.nextVisual==0) delay*=.5f+(visualPhase++&31)/64f;
-            s.nextVisual=now+delay;
-            var rot=s.anchor!=null?s.anchor.rotation*s.turn:s.ship?deck.rotation*s.turn:s.turn;
-            Project(s,center,rot);
-        }
+        AdvanceMarks(owner,deck,rain);
         Spray(link,owner,body);
         if(link.HostTraces) Sense(deck);
         if(Time.time>=nextScan)
@@ -1035,8 +1089,11 @@ internal sealed class SuitAlbedo
         for(int i=0;i<noise.Length;i++) noise[i]=Mathf.PerlinNoise(i%N*.21f+1.3f,i/N*.21f+2.7f);
         return noise;
     }
-    readonly byte[] zones=new byte[N*N];
-    readonly Color32[] pixels=new Color32[N*N];
+    byte[] zones=new byte[N*N];
+    Task<Color32[]>? baking;
+    ulong requested;
+    Report requestedLoss;
+    Color32[] pixels=new Color32[N*N];
     SkinnedMeshRenderer? target;
     Material? original,surface,blend;
     Texture? clean;
@@ -1086,7 +1143,7 @@ internal sealed class SuitAlbedo
             var triangles=baked.triangles;
             var normals=baked.normals;
             var forward=skin.transform.InverseTransformDirection(basis.forward);
-            Array.Clear(zones,0,zones.Length);
+            zones=new byte[N*N];
             for(int i=0;i<triangles.Length;i+=3)
             {
                 int a=triangles[i],b=triangles[i+1],c=triangles[i+2];
@@ -1115,19 +1172,8 @@ internal sealed class SuitAlbedo
 
     internal void Hide()=>Close();
 
-    internal void ShowSkin(Transform basis,Animator animator,SkinnedMeshRenderer? skin,ulong packed,Report loss)
+    static Color32[] BlendPixels(byte[] zones,float[] pattern,ulong packed,Report loss,Color32[] pixels)
     {
-        if(packed==0 || skin==null || skin.sharedMesh==null){Hide();return;}
-        if(target!=skin || bound!=skin.sharedMesh || root!=skin.rootBone ||
-            skin.sharedMaterial!=(surface!=null?surface:original) ||
-            (original!=null && original.HasProperty(BaseMap) && original.GetTexture(BaseMap)!=clean))
-            Bind(basis,animator,skin);
-        if(surface==null || mask==null || composite==null || blend==null || clean==null) return;
-        // The high byte tracks freshness, not coverage. Never regenerate just for age.
-        packed=ContactBlood.Coverage(packed);
-        loss&=Report.Loss;
-        if(composite.IsCreated() && removed==loss && (previous==packed || Time.time<next)) return;
-        next=Time.time+.25f;
         var stain=ContactBlood.From(packed);
         for(int i=0;i<pixels.Length;i++)
         {
@@ -1140,9 +1186,39 @@ internal sealed class SuitAlbedo
             };
             if(amount<=0){pixels[i]=default;continue;}
             float noise=pattern[i];
-            float alpha=Mathf.Clamp01((noise-.57f+.38f*amount)*6)*Mathf.Sqrt(amount);
+            float alpha=Math.Clamp((noise-.57f+.38f*amount)*6,0,1)*(float)Math.Sqrt(amount);
             pixels[i]=new Color32(61,4,6,(byte)(252*alpha));
         }
+        return pixels;
+    }
+
+    internal void ShowSkin(Transform basis,Animator animator,SkinnedMeshRenderer? skin,ulong packed,Report loss)
+    {
+        if(packed==0 || skin==null || skin.sharedMesh==null){Hide();return;}
+        if(target!=skin || bound!=skin.sharedMesh || root!=skin.rootBone ||
+            (skin.sharedMaterial!=original && skin.sharedMaterial!=surface) ||
+            (original!=null && original.HasProperty(BaseMap) && original.GetTexture(BaseMap)!=clean))
+            Bind(basis,animator,skin);
+        if(surface==null || mask==null || composite==null || blend==null || clean==null) return;
+        // The high byte tracks freshness, not coverage. Never regenerate just for age.
+        packed=ContactBlood.Coverage(packed);
+        loss&=Report.Loss;
+        if(baking==null)
+        {
+        if(composite.IsCreated() && removed==loss && (previous==packed || Time.time<next)) return;
+        next=Time.time+.25f;
+        var region=zones;
+        var grain=pattern;
+        var buffer=pixels;
+        requested=packed;requestedLoss=loss;
+        baking=Task.Run(()=>BlendPixels(region,grain,packed,loss,buffer));
+        return;
+        }
+        if(!baking.IsCompleted) return;
+        if(baking.IsFaulted){_=baking.Exception;baking=null;return;}
+        baking=null;
+        if(loss!=requestedLoss){next=0;return;}
+        packed=requested;
         mask.SetPixels32(pixels);mask.Apply(false,false);
         // Rebuild from clean pixels, never from the previous wash. The UI shader
         // supplies straight-alpha blending into the RGB channels only.
@@ -1162,6 +1238,7 @@ internal sealed class SuitAlbedo
 
     internal void Close()
     {
+        if(baking!=null){baking=null;pixels=new Color32[N*N];}
         // A wardrobe swap may already have replaced our material.
         if(target!=null && surface!=null && target.sharedMaterial==surface) target.sharedMaterial=original;
         if(surface!=null) Object.Destroy(surface);
