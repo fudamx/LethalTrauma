@@ -28,6 +28,10 @@ public sealed partial class Plugin
     {
         wipeKey=Config.Bind("Controls","WipeVisor",Key.H,"Hold to wipe the visor with a free hand.");
         trails.scale=Config.Bind("Comfort","BloodIntensity",1f,new ConfigDescription("Local stains and fabric damage. Zero hides them.",new AcceptableValueRange<float>(0,1))).Value;
+        var preset=Config.Bind("Comfort","BloodPreset",BloodPreset.Full,
+            "Visible trail/puddle and spray limits. Full 1000+800, Balanced 500+200, Light 150+50. Local visuals only.");
+        trails.preset=preset.Value;
+        preset.SettingChanged+=(_,_)=>trails.preset=preset.Value;
         trails.scent=Config.Bind("Trauma","BloodScent",true,"Host allows idle Thumpers to investigate fresh blood.").Value;
     }
     partial void StainDamage(int loss)=>trails.Damage(loss);
@@ -47,6 +51,7 @@ public sealed partial class Plugin
 
 internal sealed partial class Trails
 {
+    internal BloodPreset preset;
     internal float scale=1,wiping;
     ContactBlood contact;
     internal ulong LocalStains=>contact.Packed;
@@ -55,6 +60,8 @@ internal sealed partial class Trails
     internal float glass=>contact.Visor;
     internal Vector2 splash;
     float sampleDue;
+    Matrix4x4 lastDeck;
+    int visualPhase;
     bool sampling;
     // Snapshot while updating the projector pools. Indices never reference recycled spots.
     readonly Dictionary<Vector3Int,int> cells=new();
@@ -159,7 +166,7 @@ internal sealed partial class Trails
         internal Print kind;
         internal Vector3 point,normal;
         internal Quaternion turn;
-        internal float age,size,spawnTime;
+        internal float age,size,spawnTime,nextVisual;
         internal int layer,style;
         internal DecalProjector? projector;
         internal int tile=-1;
@@ -182,6 +189,7 @@ internal sealed partial class Trails
     }
     void StackSpot(Spot s,bool vary=true)
     {
+        s.nextVisual=0;
         if(vary) Vary(s);
         var pool=s.impact?splashes:paths;
         var marks=pool.active;
@@ -203,7 +211,7 @@ internal sealed partial class Trails
         existing.age=Mathf.Min(existing.age,s.age);
         existing.spawnTime=Mathf.Max(existing.spawnTime,s.spawnTime);
         marks.RemoveAt(nearest);marks.Insert(marks.Count-1,existing);
-        s.Hide();s.anchor=null;
+        Release(s);s.anchor=null;
         pool.Return(marks.Count-1);
     }
     readonly MarkPool<Spot> paths=new(TraceRules.TrailLimit),splashes=new(TraceRules.SprayLimit);
@@ -213,7 +221,7 @@ internal sealed partial class Trails
     {
         var pool=i<paths.active.Count?paths:splashes;
         if(pool==splashes) i-=paths.active.Count;
-        pool.active[i].Hide();pool.active[i].anchor=null;
+        Release(pool.active[i]);pool.active[i].anchor=null;
         pool.Return(i);
     }
     readonly Dictionary<PlayerControllerB,Wear> crew=new();
@@ -225,7 +233,7 @@ internal sealed partial class Trails
     internal void Clear()
     {
         foreach(var decal in projectors) if(decal!=null) Object.Destroy(decal.gameObject);
-        projectors.Clear();
+        projectors.Clear();available.Clear();
         RestoreLayers();
         ResetSpray();impactPhase=0;
         foreach(var shape in shapes.Values) Object.Destroy(shape);
@@ -341,9 +349,22 @@ internal sealed partial class Trails
             t.renderingLayerMask=WithBlood(mask,SolidSurface.Environment(t));
         }
     }
+    readonly Stack<DecalProjector> available=new();
+    void Release(Spot mark)
+    {
+        if(mark.projector is null || mark.projector==null) return;
+        mark.Hide();
+        available.Push(mark.projector);
+        mark.projector=null;mark.nextVisual=0;
+    }
     void Project(Spot s,Vector3 center,Quaternion rotation)
     {
         var d=s.projector;
+        while(d==null && available.Count>0)
+        {
+            s.projector=d=available.Pop();
+            s.tile=-1;
+        }
         if(d==null)
         {
             var material=Film.Shared();
@@ -492,29 +513,24 @@ internal sealed partial class Trails
             var delta=pos-w.stamp;
             delta.y=0;
             float length=delta.magnitude;
-            float spacing=crawl?.13f:TraceRules.Step;
+            float spacing=TraceRules.Step;
             if(!w.tracking || aboard!=w.aboard || length>=2)
             {
                 w.tracking=true;w.aboard=aboard;w.stamp=pos;
                 PrintAt(p,link,Print.Drop,Vector3.zero);
-                w.next=Time.time+.45f;
+                w.next=Time.time+TraceRules.DropDelay;
             }
-            else if(length>=spacing)
+            else if(TraceRules.Samples(length)>0)
             {
                 var step=(pos-w.stamp)*(spacing/length);
-                int samples=(int)(length/spacing);
-                for(int n=0;n<samples;n++)
-                {
-                    w.stamp+=step;
-
-                    PrintAt(p,link,Print.Drop,aboard?deck.TransformPoint(w.stamp)-p.transform.position:w.stamp-pos,step);
-                }
-                w.next=Time.time+.45f;
+                w.stamp+=step;
+                PrintAt(p,link,Print.Drop,aboard?deck.TransformPoint(w.stamp)-p.transform.position:w.stamp-pos,step);
+                w.next=Time.time+TraceRules.DropDelay;
             }
             else if(Time.time>=w.next)
             {
                 PrintAt(p,link,Print.Pool,aboard?deck.TransformPoint(w.stamp)-p.transform.position:w.stamp-pos);
-                w.next=Time.time+2f;
+                w.next=Time.time+TraceRules.DropDelay;
             }
         }
         if(carried || (state&(Report.Down|Report.Head))!=0 || !p.isInHangarShipRoom && p.thisController!=null && p.IsOwner && !p.thisController.isGrounded) return;
@@ -553,6 +569,14 @@ internal sealed partial class Trails
         var deck=round.elevatorTransform;
         if(deck==null || round.allPlayerScripts==null) return;
         Warm(owner);
+        if(warm>=20 && owner!=null && round.connectedPlayersAmount==0 && !body.Injured &&
+           !body.Carried && !body.Occupied && !body.Prone && !body.Life.Down && !body.Terminal &&
+           !wipe && wiping==0 && !owner.isUnderwater && !Visor.RainingGlass && glass==0 &&
+           MarkCount==0 && jets.Count==0 && spray.Count==0 && contact.Packed==0 &&
+           (crew.Count==0 || crew.Count==1 && crew.TryGetValue(owner,out var clean) &&
+            clean.soil==0 && clean.steps==0 && clean.albedo==null && clean.prior==body.State() &&
+            clean.gloves[0]==0 && clean.gloves[1]==0 && !clean.tracking))
+            return;
         sampling=Time.time>=sampleDue;
         if(sampling){sampleDue=Time.time+.25f;cells.Clear();used=0;}
         if(owner==null || owner.isPlayerDead){contact=default;wash=0;splash=default;}
@@ -560,15 +584,37 @@ internal sealed partial class Trails
         bool rain=round.currentLevel?.currentWeather is LevelWeatherType.Rainy or LevelWeatherType.Stormy;
         bool render=MarkCount>0 && scale>0 && Film.Shared()!=null;
         if(render) PrepareLayers(round.allPlayerScripts);
+        // Recycle only slots outside the local visual budget, never network history.
+        var limit=render?TraceRules.Limits(preset):(trails:0,impacts:0);
+        int trails=paths.active.Count,impacts=splashes.active.Count;
+        for(int i=0;i<trails-limit.trails;i++) Release(paths.active[i]);
+        for(int i=0;i<impacts-limit.impacts;i++) Release(splashes.active[i]);
+        float now=Time.time;
+        bool deckMoved=false;
+        if(trails+impacts>0)
+        {
+            var matrix=deck.localToWorldMatrix;
+            deckMoved=matrix!=lastDeck;
+            lastDeck=matrix;
+        }
+        float elapsed=Time.deltaTime;
         for(int i=MarkCount-1;i>=0;i--)
         {
             var s=Mark(i);
-            s.age=TraceRules.Age(s.age,Time.deltaTime,s.outdoors,rain);
+            s.age=TraceRules.Age(s.age,elapsed,s.outdoors,rain);
             if(s.age>=TraceRules.Lifetime){Recycle(i);continue;}
             if(s.anchor is not null && s.anchor==null){Recycle(i);continue;}
+            bool visible=render && TraceRules.VisibleMark(i,trails,impacts,preset);
+            bool moving=s.ship && deckMoved || s.anchor is not null;
+            bool update=visible && (moving || now>=s.nextVisual || s.projector is null);
+            if(!sampling && !update) continue;
             var center=s.World(deck);
             if(sampling) Index(s,center,deck);
-            if(!render){s.Hide();continue;}
+            if(!update) continue;
+            // Scatter initial refresh deadlines even for marks received in one replay.
+            float delay=s.age>TraceRules.Lifetime-24?.1f:.25f;
+            if(s.nextVisual==0) delay*=.5f+(visualPhase++&31)/64f;
+            s.nextVisual=now+delay;
             var rot=s.anchor!=null?s.anchor.rotation*s.turn:s.ship?deck.rotation*s.turn:s.turn;
             Project(s,center,rot);
         }
@@ -980,6 +1026,7 @@ internal sealed partial class Trails
 // another copy of the skinned geometry at the same depth.
 internal sealed class SuitAlbedo
 {
+    static readonly int BaseMap=Shader.PropertyToID("_BaseColorMap");
     const int N=128;
     static readonly float[] pattern=Pattern();
     static float[] Pattern()
@@ -1024,8 +1071,8 @@ internal sealed class SuitAlbedo
         bound=skin.sharedMesh;root=skin.rootBone;
         target=skin;
         original=skin.sharedMaterial;
-        if(original==null || !original.HasProperty("_BaseColorMap")) return;
-        clean=original.GetTexture("_BaseColorMap");
+        if(original==null || !original.HasProperty(BaseMap)) return;
+        clean=original.GetTexture(BaseMap);
         var shader=Shader.Find("UI/Default");
         if(clean==null || shader==null || !shader.isSupported) return;
         var baked=new Mesh();
@@ -1062,7 +1109,7 @@ internal sealed class SuitAlbedo
             wrapMode=clean.wrapMode,filterMode=clean.filterMode,anisoLevel=clean.anisoLevel
         };
         surface=new Material(original){name=original.name+" (LT stained)"};
-        surface.SetTexture("_BaseColorMap",composite);
+        surface.SetTexture(BaseMap,composite);
         previous=0;next=0;
     }
 
@@ -1073,7 +1120,7 @@ internal sealed class SuitAlbedo
         if(packed==0 || skin==null || skin.sharedMesh==null){Hide();return;}
         if(target!=skin || bound!=skin.sharedMesh || root!=skin.rootBone ||
             skin.sharedMaterial!=(surface!=null?surface:original) ||
-            (original!=null && original.HasProperty("_BaseColorMap") && original.GetTexture("_BaseColorMap")!=clean))
+            (original!=null && original.HasProperty(BaseMap) && original.GetTexture(BaseMap)!=clean))
             Bind(basis,animator,skin);
         if(surface==null || mask==null || composite==null || blend==null || clean==null) return;
         // The high byte tracks freshness, not coverage. Never regenerate just for age.

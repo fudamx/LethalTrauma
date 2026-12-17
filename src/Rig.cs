@@ -1549,62 +1549,118 @@ internal sealed partial class Rig
         }
     }
 
-    readonly Dictionary<SkinnedMeshRenderer,(Mesh source,bool[] trunk)> supportMasks=new();
-
-    bool[] SupportMask(SkinnedMeshRenderer skin)
+    // Cache the subset and bind data once per actual suit. No mesh upload,
+    // normal/tangent baking or index buffer changes for the ground probe.
+    sealed class Support
     {
-        var source=skin.sharedMesh;
-        if(supportMasks.TryGetValue(skin,out var cached) && cached.source==source) return cached.trunk;
-        var weights=source.isReadable?source.boneWeights:System.Array.Empty<BoneWeight>();
-        var bones=skin.bones;
-        var spine=System.Array.ConvertAll(bones,b=>b!=null && MotionRules.Torso(b.name.ToLowerInvariant()));
-        var mask=new bool[weights.Length];
-        int count=0;
-        for(int i=0;i<weights.Length;i++)
+        internal readonly Mesh source;
+        readonly Transform[] bones;
+        readonly Matrix4x4[] bind,pose;
+        readonly BoneWeight[] weights;
+        readonly Vector3[] rest;
+        readonly List<int> indices=new();
+        internal float nextProbe,relative;
+        internal Vector3 lastRoot,lastNormal;
+        internal Quaternion lastRotation;
+        internal bool[]? lastTorso;
+        internal Support(SkinnedMeshRenderer skin)
         {
-            int k=weights[i].boneIndex0;
-            if((uint)k<(uint)spine.Length && spine[k]) {mask[i]=true;count++;}
+            source=skin.sharedMesh;
+            bones=skin.bones;
+            pose=new Matrix4x4[bones.Length];
+            bind=source.isReadable?source.bindposes:System.Array.Empty<Matrix4x4>();
+            weights=source.isReadable?source.boneWeights:System.Array.Empty<BoneWeight>();
+            rest=source.isReadable?source.vertices:System.Array.Empty<Vector3>();
+            var spine=System.Array.ConvertAll(bones,b=>b!=null && MotionRules.Torso(b.name.ToLowerInvariant()));
+            for(int i=0;i<weights.Length;i++)
+            {
+                int k=weights[i].boneIndex0;
+                if((uint)k<(uint)spine.Length && spine[k]) indices.Add(i);
+            }
+            if(indices.Count<12) indices.Clear();
         }
-        if(count<12) mask=System.Array.Empty<bool>();
-        supportMasks[skin]=(source,mask);
-        return mask;
+        internal bool Sample(Matrix4x4 inverse, List<Vector3> output,bool[]? torso)
+        {
+            if(indices.Count==0 || bind.Length!=bones.Length || weights.Length!=rest.Length) return false;
+            for(int j=0;j<bones.Length;j++)
+            {
+                if(bones[j]==null) return false;
+                pose[j]=inverse*bones[j].localToWorldMatrix*bind[j];
+            }
+            output.Clear();
+            foreach(int i in indices)
+            {
+                if(torso!=null && i<torso.Length && !torso[i]) continue;
+                var w=weights[i];var v=rest[i];
+                var point=pose[w.boneIndex0].MultiplyPoint3x4(v)*w.weight0;
+                if(w.weight1>0) point+=pose[w.boneIndex1].MultiplyPoint3x4(v)*w.weight1;
+                if(w.weight2>0) point+=pose[w.boneIndex2].MultiplyPoint3x4(v)*w.weight2;
+                if(w.weight3>0) point+=pose[w.boneIndex3].MultiplyPoint3x4(v)*w.weight3;
+                output.Add(point);
+            }
+            return true;
+        }
+    }
+    readonly Dictionary<SkinnedMeshRenderer,Support> supportMasks=new();
+    Support SupportFor(SkinnedMeshRenderer skin)
+    {
+        if(!supportMasks.TryGetValue(skin,out var sample) || sample.source!=skin.sharedMesh)
+            supportMasks[skin]=sample=new Support(skin);
+        return sample;
     }
 
     void Ground(PlayerControllerB p, Transform root)
     {
         var skin=p.thisPlayerModel;
         if(skin==null || skin.sharedMesh==null) return;
-        if(!samples.TryGetValue(p,out var mesh)) samples[p]=mesh=new Mesh();
-        Rig.Bake(skin,mesh);
-        mesh.GetVertices(points);
         var basis=p.transform;
+        var inverse=basis.worldToLocalMatrix;
+        skins.TryGetValue(skin,out var cut);
+        var sample=SupportFor(skin);
         var centre=basis.position;
         float floor=centre.y;
         var normal=Vector3.up;
         if(Physics.Raycast(centre+Vector3.up*.36f,Vector3.down,out var hit,1.25f,
             StartOfRound.Instance.collidersAndRoomMaskAndDefault,QueryTriggerInteraction.Ignore) && hit.normal.y>.65f)
             {floor=hit.point.y;normal=hit.normal;}
+        var pivot=inverse.MultiplyPoint3x4(root.position);
+        var orientation=Quaternion.Inverse(basis.rotation)*root.rotation;
+        var localNormal=basis.InverseTransformDirection(normal);
+        if(Time.time<sample.nextProbe && sample.lastTorso==cut?.Torso &&
+           (sample.lastRoot-pivot).sqrMagnitude<.000025f && (localNormal-sample.lastNormal).sqrMagnitude<.00001f &&
+           Mathf.Abs(Quaternion.Dot(orientation,sample.lastRotation))>.99999f)
+        {
+            root.position+=Vector3.up*TraumaState.Support(floor,centre.y+pivot.y+sample.relative);
+            return;
+        }
+        var direct=sample.Sample(inverse,points,cut?.Torso);
+        var matrix=Matrix4x4.identity;
+        if(!direct)
+        {
+            if(!samples.TryGetValue(p,out var mesh)) samples[p]=mesh=new Mesh();
+            Rig.Bake(skin,mesh);
+            mesh.GetVertices(points);
+            matrix=inverse*skin.transform.localToWorldMatrix;
+        }
         heights.Clear();
-        var trunk=SupportMask(skin);
-        var matrix=basis.worldToLocalMatrix*skin.transform.localToWorldMatrix;
-        skins.TryGetValue(skin,out var cut);
+        var vertical=basis.localToWorldMatrix.transpose.MultiplyVector(normal)/normal.y;
         for(int i=0;i<points.Count;i++)
         {
-            if(i<trunk.Length && !trunk[i]) continue;
-            if(cut!=null && i<cut.Torso.Length && !cut.Torso[i]) continue;
-            var local=matrix.MultiplyPoint3x4(points[i]);
+            if(!direct && cut!=null && i<cut.Torso.Length && !cut.Torso[i]) continue;
+            var local=direct?points[i]:matrix.MultiplyPoint3x4(points[i]);
             if(Mathf.Abs(local.x)<.26f && local.z>-.46f && local.z<.56f)
             {
-                var world=basis.TransformVector(local);
-                heights.Add(Vector3.Dot(world,normal)/normal.y);
+                heights.Add(Vector3.Dot(local,vertical));
             }
         }
         float low=centre.y+.17f;
         if(heights.Count>10)
         {
-            heights.Sort();
-            low=centre.y+heights[heights.Count/50];
+            low=centre.y+MotionRules.SupportHeight(heights);
         }
+        sample.lastRoot=pivot;sample.lastRotation=orientation;sample.lastNormal=localNormal;
+        sample.lastTorso=cut?.Torso;sample.nextProbe=Time.time+.066f;
+        sample.relative=low-centre.y-pivot.y;
         float offset=TraumaState.Support(floor,low);
         root.position+=Vector3.up*offset;
         if(measured.Add(p))
@@ -1701,10 +1757,40 @@ internal sealed partial class Rig
         spiral.Update(link);
         activeFalls.Clear();
         seen.Clear();
+        bool solo=owner!=null && round.connectedPlayersAmount==0 && owner.isPlayerControlled && !owner.isPlayerDead;
+        bool healthy=solo && !body.Injured && !body.Occupied && !body.Carried && !body.Prone &&
+            !body.Terminal && !body.Life.Down && body.Prosthetics==0 && body.Treatment==Care.None &&
+            body.Life.Pulse>=60 && body.Life.Pulse<=85 && body.Life.Air>=.95f &&
+            body.Life.Stage==0 && body.Life.Toxicity==0 && !owner!.isHoldingObject;
+        if(healthy && skins.Count==0 && mirrors.Count==0 && falls.Count==0 && owner!=null &&
+           owner.health==100 && !owner.isCrouching && !owner.isClimbingLadder && owner.isInHangarShipRoom &&
+           !body.Immobile && !body.Crawling && !Native.Third && !link.Passenger(owner.actualClientId,out _) &&
+           owner.thisPlayerModel!=null && owner.thisPlayerModel.rootBone!=null &&
+           motion.TryGetValue(owner,out var still) && still.root==owner.thisPlayerModel.rootBone &&
+           still.frame==Time.frameCount-1 && still.blend==0 && (Time.frameCount&7)!=0 &&
+           (owner.transform.localPosition-still.last).sqrMagnitude<1e-10f &&
+           still.velocity.sqrMagnitude<1e-6f && still.lean.sqrMagnitude<1e-6f &&
+           Mathf.Abs(still.roll)<.001f && Mathf.Abs(still.yaw)<.01f &&
+           Mathf.Abs(still.offsets[0])<.001f && Mathf.Abs(still.offsets[1])<.001f &&
+           still.normals[0].y>.9999f && still.normals[1].y>.9999f && owner.gameplayCamera!=null &&
+           Mathf.Abs(Mathf.DeltaAngle(still.lastYaw,owner.gameplayCamera.transform.eulerAngles.y))<.001f &&
+           body.Life.Gasp==0 && body.Life.Panic==0 && body.Life.HeadTilt==0 && body.Life.ShockFade==0)
+        {
+            still.frame=Time.frameCount;
+            prostheses.End();
+            Plugin.Instance?.trails.MaskEnemies(this);
+            MaskMimics();
+            return;
+        }
         foreach (var p in round.allPlayerScripts)
         {
             if (p == null) continue;
-            if(p.isPlayerControlled) FitPack(p.thisPlayerModel);
+            if(!p.isPlayerControlled && !p.isPlayerDead) continue;
+            if(p.isPlayerControlled)
+            {
+                FitPack(p.thisPlayerModel);
+                if(p.thisPlayerModel!=null && p.thisPlayerModel.sharedMesh!=null) SupportFor(p.thisPlayerModel);
+            }
             var id = p.actualClientId;
             var flags=p==owner?body.State():link.Missing(id);
             bool prone=((p==owner?flags:link.Read(id))&Report.Prone)!=0;
@@ -1893,6 +1979,7 @@ internal sealed partial class Rig
         foreach(var p in round.allPlayerScripts)
         {
             if(p==null || !p.isPlayerControlled || p.isPlayerDead) continue;
+            if(healthy && p==owner) continue;
             var loss=p==owner?body.State():link.Read(p.actualClientId);
             Tend(p,p==owner && !Native.Third && !body.Crawling,loss,
                 p==owner?Medicine.Pose(body):link.Pose(p.actualClientId),p==owner?body.Progress:-1);

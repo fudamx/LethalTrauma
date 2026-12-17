@@ -86,6 +86,14 @@ internal sealed class RadarECG
 {
     const int Width=256,Height=48;
     readonly Color32[] pixels=new Color32[Width*Height];
+    static readonly Color32[] background=Backdrop();
+    static Color32[] Backdrop()
+    {
+        var row=new Color32[Width*Height];
+        var bg=new Color32(4,18,21,222);
+        for(int i=0;i<row.Length;i++) row[i]=bg;
+        return row;
+    }
     RawImage? trace;
     TextMeshProUGUI? label;
     Texture2D? texture;
@@ -173,8 +181,9 @@ internal sealed class RadarECG
             TraceState.NoSignal=>Color.gray,
             _=>new Color(1,.17f,.12f)*(.88f+.12f*Mathf.Sin(now*5))};
         label!.color=colour;
-        var bg=new Color32(4,18,21,222);
-        for(int i=0;i<pixels.Length;i++) pixels[i]=bg;
+        if(screen.cam!=null && !screen.cam.enabled && screen.mesh!=null && !screen.mesh.isVisible) return;
+        System.Array.Copy(background,pixels,pixels.Length);
+        Color32 ink=colour;
         int old=0;
         for(int x=0;x<Width;x++)
         {
@@ -182,7 +191,7 @@ internal sealed class RadarECG
             int row=Mathf.Clamp(17+Mathf.RoundToInt(24*y),2,Height-3);
             if(x==0) old=row;
             if(state!=TraceState.NoSignal)
-                for(int j=Mathf.Min(row,old)-1;j<=Mathf.Max(row,old)+1;j++) pixels[j*Width+x]=colour;
+                for(int j=Mathf.Min(row,old)-1;j<=Mathf.Max(row,old)+1;j++) pixels[j*Width+x]=ink;
             old=row;
         }
         texture!.SetPixels32(pixels);

@@ -3,6 +3,28 @@ namespace LethalTrauma;
 
 internal static class MotionRules
 {
+    // Exact order statistic without sorting the entire support surface.
+    internal static float SupportHeight(System.Collections.Generic.List<float> data)
+    {
+        int k=data.Count/50,left=0,right=data.Count-1;
+        while(left<right)
+        {
+            float pivot=data[(left+right)/2];
+            int i=left,j=right;
+            while(i<=j)
+            {
+                while(data[i]<pivot) i++;
+                while(data[j]>pivot) j--;
+                if(i>j) break;
+                float t=data[i];data[i++]=data[j];data[j--]=t;
+            }
+            if(k<=j) right=j;
+            else if(k>=i) left=i;
+            else break;
+        }
+        return data[k];
+    }
+
     internal static void Stagger(ref float x,ref float y,float tilt)
     {
         if(tilt<=0 || y==0) return;

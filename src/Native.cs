@@ -84,12 +84,23 @@ internal static partial class Native
         foreach(var r in gear) Hide(r);
     }
 
+    sealed class HeadSet
+    {
+        internal readonly List<Renderer> items=new();
+        internal int count,frame;
+    }
+    static readonly Dictionary<Transform,HeadSet> heads=new();
     private static void HideHead(Transform? root,Transform? keep=null)
     {
         if(root==null) return;
-        root.GetComponentsInChildren(true,headMeshes);
-        foreach(var r in headMeshes)
-            if(r!=gearSkin && (keep==null || !r.transform.IsChildOf(keep)) &&
+        if(!heads.TryGetValue(root,out var cache) || cache.count!=root.childCount || Time.frameCount-cache.frame>=12)
+        {
+            if(cache==null) heads[root]=cache=new HeadSet();
+            cache.count=root.childCount;cache.frame=Time.frameCount;
+            root.GetComponentsInChildren(true,cache.items);
+        }
+        foreach(var r in cache.items)
+            if(r!=null && r!=gearSkin && (keep==null || !r.transform.IsChildOf(keep)) &&
                r.GetComponentInParent<GrabbableObject>()==null) Hide(r);
         headMeshes.Clear();
     }
@@ -524,7 +535,7 @@ internal static partial class Native
     {
         firstPerson.Close();
         TrackVisor(null);
-        gear.Clear();gearSkin=null;
+        heads.Clear();gear.Clear();gearSkin=null;
         if(rubber!=null) Object.Destroy(rubber);
         rubber=null;
         Restore();
@@ -603,7 +614,10 @@ internal sealed class FirstPersonSuit
         RenderPipelineManager.beginCameraRendering-=BeginCamera;
         RenderPipelineManager.endCameraRendering-=EndCamera;
         if(copy!=null){copy.enabled=false;Object.Destroy(copy.gameObject);}
-        if(filtered!=null) Object.Destroy(filtered);
+        if(faces!=null && filtered!=null) Object.Destroy(filtered);
+        foreach(var mesh in variants.Values) if(mesh!=null) Object.Destroy(mesh);
+        variants.Clear();nextVariant=0;
+        cachedWeights=System.Array.Empty<BoneWeight>();
         copy=null;filtered=null;faces=null;bound=null;source=null;root=null;
         slots.Clear();materials=System.Array.Empty<Material>();
     }
@@ -647,11 +661,11 @@ internal sealed class FirstPersonSuit
         }
     }
 
-    void Bind(SkinnedMeshRenderer skin,Report loss)
+    readonly Dictionary<Report,Mesh> variants=new();
+    BoneWeight[] cachedWeights=System.Array.Empty<BoneWeight>();
+    int nextVariant;
+    void BuildVariant(SkinnedMeshRenderer skin,Transform[] bones,Report loss)
     {
-        ReleaseCopy();
-        bound=skin;source=skin.sharedMesh;root=skin.rootBone;removed=loss;
-        var bones=skin.bones;
         var hide=new bool[bones.Length];
         for(int i=0;i<bones.Length;i++)
         {
@@ -666,18 +680,10 @@ internal sealed class FirstPersonSuit
             }
         }
 
-        copy=new GameObject("LT local suit").AddComponent<SkinnedMeshRenderer>();
-        copy.enabled=false;
-        copy.shadowCastingMode=ShadowCastingMode.Off;
-        copy.updateWhenOffscreen=true;
-        copy.transform.SetParent(skin.transform,false);
-        copy.sharedMesh=source;copy.rootBone=root;copy.bones=bones;
-        copy.localBounds=skin.localBounds;
-        copy.quality=skin.quality;
-
         float[] weight;
-        if(source.isReadable && source.boneWeights is {Length:>0} skinning)
+        if(source!.isReadable && cachedWeights.Length>0)
         {
+            var skinning=cachedWeights;
             filtered=Object.Instantiate(source);
             // The vanilla metarig bends its top spine forward during look-down.
             // Recess just the local collar, tapering to zero at the hips. Work
@@ -724,7 +730,45 @@ internal sealed class FirstPersonSuit
             if(faces!=null) faces[sub]=kept;
             filtered.SetTriangles(kept,sub,false);
         }
-        if(faces==null) copy.sharedMesh=filtered;
+
+    }
+    void WarmVariant(SkinnedMeshRenderer skin)
+    {
+        if(nextVariant>=16 || faces!=null || copy==null || filtered==null) return;
+        // Only one topology per frame. Never mutate the mesh currently on screen.
+        int index=nextVariant++;
+        var mask=(Report)(((15-index)<<8)&(int)Report.Loss);
+        if(variants.ContainsKey(mask)) return;
+        var activeMesh=filtered;
+        try
+        {
+            BuildVariant(skin,copy.bones,mask);
+            variants[mask]=filtered!;
+        }
+        finally { filtered=activeMesh; }
+    }
+
+    void Bind(SkinnedMeshRenderer skin,Report loss)
+    {
+        ReleaseCopy();
+        bound=skin;source=skin.sharedMesh;root=skin.rootBone;removed=loss;
+        var bones=skin.bones;
+        copy=new GameObject("LT local suit").AddComponent<SkinnedMeshRenderer>();
+        copy.enabled=false;
+        copy.shadowCastingMode=ShadowCastingMode.Off;
+        copy.updateWhenOffscreen=true;
+        copy.transform.SetParent(skin.transform,false);
+        copy.sharedMesh=source;copy.rootBone=root;copy.bones=bones;
+        copy.localBounds=skin.localBounds;
+        copy.quality=skin.quality;
+
+        cachedWeights=source.isReadable?source.boneWeights:System.Array.Empty<BoneWeight>();
+        BuildVariant(skin,bones,loss);
+        if(faces==null)
+        {
+            variants[loss]=filtered!;
+            copy.sharedMesh=filtered;
+        }
         RenderPipelineManager.beginCameraRendering+=BeginCamera;
         RenderPipelineManager.endCameraRendering+=EndCamera;
     }
@@ -774,11 +818,17 @@ internal sealed class FirstPersonSuit
             body.Terminal || body.Carried || body.OnCot || body.Life.Down) || skin==null || skin.sharedMesh==null || camera==null)
             return false;
         var loss=(body.State()&Report.Loss)|TraumaState.Covered(body.Prosthetics);
+        if(bound==skin && root==skin.rootBone && source==skin.sharedMesh && copy!=null &&
+           removed!=loss && variants.TryGetValue(loss,out var variant))
+        {
+            removed=loss;filtered=variant;copy.sharedMesh=variant;
+        }
         if(bound!=skin || root!=skin.rootBone || source!=skin.sharedMesh || removed!=loss || copy==null)
         {
             Bind(skin,loss);
             CollectBodies(owner);
         }
+        else WarmVariant(skin);
         active=skin;
         Draw(owner,skin,camera);
         return true;

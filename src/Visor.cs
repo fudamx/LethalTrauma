@@ -288,6 +288,7 @@ internal static partial class Visor
         if(glassCanvas!=null && glassCanvas.gameObject.activeSelf) glassCanvas.gameObject.SetActive(false);
     }
 
+    static bool clearGlass;
     internal static void DrawGlass(PlayerControllerB p,TraumaState body)
     {
         var trail=Plugin.Instance?.trails;
@@ -296,7 +297,7 @@ internal static partial class Visor
         float blood=Mathf.Sqrt(Mathf.Clamp01(trail.glass*trail.scale)),fog=body.Life.Fog;
         float wipe=trail.wiping,dry=body.Life.DrySeconds;
 
-        if(glassCanvas==null) BuildGlass();
+        if(glassCanvas==null) { clearGlass=false; BuildGlass(); }
         if(glassCanvas!.targetDisplay!=cam.targetDisplay) glassCanvas.targetDisplay=cam.targetDisplay;
         if(glassCanvas.worldCamera!=cam) glassCanvas.worldCamera=cam;
         float plane=cam.nearClipPlane+.015f;
@@ -308,6 +309,14 @@ internal static partial class Visor
         if(!glassCanvas!.gameObject.activeSelf) glassCanvas.gameObject.SetActive(true);
         Follow(p,cam);
 
+        // Follow the moving rim every frame, but leave transparent overlays alone.
+        var life=body.Life;
+        bool clear=p.isInHangarShipRoom && !p.isUnderwater && !immersed && wet==0 && vapor==0 &&
+            !RespiratoryRig.InSteam && life.Scuffs==0 && life.Lid==0 && life.Struggle==0 &&
+            !life.Down && life.Darkness==0 && life.Glitch==0 && life.Diplopia==0 && blood<=.01f && fog<=.015f && dry==0 && wipe==0 &&
+            (Plugin.Instance?.Psychology.Peripheral??0)==0;
+        if(clear && clearGlass) return;
+        clearGlass=clear;
         if(wipe>0) wipeLeft=(body.State()&Report.LostRightArm)!=0 || p.isHoldingObject;
         DrawOptics(p,body,cam);
         if(body.Life.Down || body.Life.Darkness>0)
@@ -417,6 +426,9 @@ internal static partial class Visor
     }
     static int lastOxygen=-1;
     static (bool hold,int air,bool closed,int pulse,string inhale,string blink,string hint) displayed;
+    static Transform? hudRoot,hudCorner;
+    static float layoutDue;
+    static int oldWidth,oldHeight;
     internal static void Show(TraumaState b,string message,string inhale,string blink)
     {
         var hud=HUDManager.Instance;
@@ -425,7 +437,13 @@ internal static partial class Visor
         var local=GameNetworkManager.Instance?.localPlayerController;
         if((local==null || !Watch(b,local,source)) && readout!=null && readout.enabled) readout.enabled=false;
         var meter=GameNetworkManager.Instance?.localPlayerController?.sprintMeterUI;
-        var corner=source.canvas.rootCanvas.transform.Find("IngamePlayerHUD/TopLeftCorner");
+        var canvasRoot=source.canvas.rootCanvas.transform;
+        if(canvasRoot!=hudRoot || hudCorner==null || !hudCorner.IsChildOf(canvasRoot))
+        {
+            hudRoot=canvasRoot;
+            hudCorner=canvasRoot.Find("IngamePlayerHUD/TopLeftCorner");
+        }
+        var corner=hudCorner;
         var root=corner!=null?corner:source.canvas.transform;
         if(line==null || line.transform.parent!=root)
         {
@@ -434,7 +452,7 @@ internal static partial class Visor
             obj.layer=root.gameObject.layer;
             obj.transform.SetParent(root,false);
             line=obj.AddComponent<TextMeshProUGUI>();
-            displayed=default;
+            displayed=default;layoutDue=0;
             line.font=source.font;
             line.fontSharedMaterial=source.fontSharedMaterial;
             line.raycastTarget=false;
@@ -444,25 +462,31 @@ internal static partial class Visor
             var layout=line.rectTransform;
             layout.pivot=layout.anchorMin=layout.anchorMax=new Vector2(0,1);
         }
-        var rect=line.rectTransform;
-        var canvas=(RectTransform)source.canvas.rootCanvas.transform;
-        var position=new Vector3(46f,-204f,-13f);
-        if(meter!=null && meter.transform.parent==root)
+        if(Time.unscaledTime>=layoutDue || Screen.width!=oldWidth || Screen.height!=oldHeight)
         {
-            var gauge=meter.rectTransform;
-            var middle=root.InverseTransformPoint(gauge.TransformPoint(gauge.rect.center));
-            float radius=gauge.rect.height*Mathf.Abs(gauge.localScale.y)*.5f;
-            var bounds=((RectTransform)root).rect;
-            position=new Vector3(middle.x-bounds.xMin-radius*1.14f,
-                middle.y-bounds.yMax-radius-8f,middle.z);
+            layoutDue=Time.unscaledTime+.15f;
+            oldWidth=Screen.width;oldHeight=Screen.height;
+            var rect=line.rectTransform;
+            var canvas=(RectTransform)source.canvas.rootCanvas.transform;
+            var position=new Vector3(46f,-204f,-13f);
+            if(meter!=null && meter.transform.parent==root)
+            {
+                var gauge=meter.rectTransform;
+                var middle=root.InverseTransformPoint(gauge.TransformPoint(gauge.rect.center));
+                float radius=gauge.rect.height*Mathf.Abs(gauge.localScale.y)*.5f;
+                var bounds=((RectTransform)root).rect;
+                position=new Vector3(middle.x-bounds.xMin-radius*1.14f,
+                    middle.y-bounds.yMax-radius-8f,middle.z);
+            }
+            else if(corner==null) position=new Vector3(canvas.rect.width*.052f,-canvas.rect.height*.375f,0f);
+            var size=new Vector2(canvas.rect.width*.43f,canvas.rect.height*.14f);
+            if(rect.anchoredPosition3D!=position) rect.anchoredPosition3D=position;
+            if(rect.sizeDelta!=size) rect.sizeDelta=size;
+
+            float font=canvas.rect.height*.019f;
+            if(line.fontSize!=font) line.fontSize=font;
         }
-        else if(corner==null) position=new Vector3(canvas.rect.width*.052f,-canvas.rect.height*.375f,0f);
-        var size=new Vector2(canvas.rect.width*.43f,canvas.rect.height*.14f);
-        if(rect.anchoredPosition3D!=position) rect.anchoredPosition3D=position;
-        if(rect.sizeDelta!=size) rect.sizeDelta=size;
         if(!line.enabled) line.enabled=true;
-        float font=canvas.rect.height*.019f;
-        if(line.fontSize!=font) line.fontSize=font;
         Color tint=b.Life.Air<.25f || b.Bleeding>0 ? new Color32(255,73,30,222):new Color32(255,132,48,192);
         if(line.color!=tint) line.color=tint;
         var hint=b.Treatment!=Care.None ? "" :

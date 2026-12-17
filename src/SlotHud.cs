@@ -22,12 +22,17 @@ internal sealed class SlotHud
     private readonly HashSet<CanvasGroup> active=new();
     private readonly List<CanvasGroup> restore=new();
 
+    readonly Dictionary<Component,CanvasGroup> groups=new();
     private void Hide(Component? element)
     {
         if(element==null) return;
-        var obj=element.gameObject;
-        var group=obj.GetComponent<CanvasGroup>();
-        if(group==null) group=obj.AddComponent<CanvasGroup>();
+        if(!groups.TryGetValue(element,out var group) || group==null)
+        {
+            var obj=element.gameObject;
+            group=obj.GetComponent<CanvasGroup>();
+            if(group==null) group=obj.AddComponent<CanvasGroup>();
+            groups[element]=group;
+        }
         if(!active.Add(group)) return;
         if(!saved.ContainsKey(group)) saved[group]=(group.alpha,group.blocksRaycasts);
         if(group.alpha!=0) group.alpha=0;
@@ -36,6 +41,7 @@ internal sealed class SlotHud
 
     internal void Refresh(TraumaState body,PlayerControllerB? p)
     {
+        if(!body.RestrictedHands && saved.Count==0) return;
         active.Clear();
         var hud=HUDManager.Instance;
         if(p!=null && !p.isPlayerDead && p.ItemSlots!=null && hud!=null && body.RestrictedHands)
@@ -56,7 +62,7 @@ internal sealed class SlotHud
         RestoreUnused();
     }
 
-    internal void Clear() { active.Clear(); RestoreUnused(); }
+    internal void Clear() { groups.Clear();active.Clear(); RestoreUnused(); }
     private void RestoreUnused()
     {
         restore.Clear();

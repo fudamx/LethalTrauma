@@ -1,6 +1,7 @@
 using System;
 namespace LethalTrauma;
 
+public enum BloodPreset { Full, Balanced, Light }
 internal enum Print { Drop, Pool, Palm, Boot, Tear }
 internal static class TraceRules
 {
@@ -31,7 +32,19 @@ internal static class TraceRules
         Print.Palm=>14, Print.Boot=>15,
         _=>style+4*Math.Min(Dry(age),style>=2?2:3)
     };
-    internal const float Step=.21f;
+    internal const float Step=.35f;
+    internal const float DropDelay=.5f;
+    internal static (int trails,int impacts) Limits(BloodPreset preset)=>preset switch
+    {
+        BloodPreset.Light=>(150,50),
+        BloodPreset.Balanced=>(500,200),
+        _=>(TrailLimit,SprayLimit)
+    };
+    internal static bool VisibleMark(int index,int trails,int impacts,BloodPreset preset)
+    {
+        var limit=Limits(preset);
+        return index<trails ? index>=trails-limit.trails : index>=trails+impacts-limit.impacts;
+    }
     internal static int Samples(float distance)=>distance>=2 || distance<Step?0:(int)(distance/Step);
     internal static float JetSpeed(float pulse,bool detached)=>.42f+(detached?7:12)*pulse;
     internal static float Pressure(float age,float bpm)=>age>=1.8f?0:.53f+.47f*SeverRules.Pulse(age,bpm);

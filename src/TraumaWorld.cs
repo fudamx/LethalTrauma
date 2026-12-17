@@ -213,7 +213,7 @@ internal static class TraumaWorld
             Rig.Bake(skin,mesh);
             var vertices=mesh.vertices;
             var key=(skin.sharedMesh,limb);
-            bool cache=!geometric && skin.sharedMesh.isReadable && layouts.Count<64;
+            bool cache=!geometric && skin.sharedMesh.isReadable;
             if(!cache || !layouts.TryGetValue(key,out var layout))
             {
                 var labels=Rig.Classify(skin,animator,vertices,geometric);
@@ -242,7 +242,7 @@ internal static class TraumaWorld
                 }
                 if(total<36){Object.Destroy(mesh);return false;}
                 layout=new Layout{surfaces=faces,selected=used,seams=new SuitEdges(vertices,faces,cuts)};
-                if(cache) layouts[key]=layout;
+                if(cache && layouts.Count<64) layouts[key]=layout;
             }
             var selected=layout.selected;
             var seams=layout.seams;

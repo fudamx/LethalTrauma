@@ -14,6 +14,28 @@ void Check(bool condition, string description)
     Console.WriteLine("OK  " + description);
 }
 {
+    var rng428=new System.Random(428);
+    foreach(int size in new[]{11,50,189,778,937,8000})
+    {
+        var data=new System.Collections.Generic.List<float>();
+        for(int i=0;i<size;i++) data.Add(rng428.Next(-20,21));
+        var sorted=data.ToArray();Array.Sort(sorted);
+        Check(MotionRules.SupportHeight(data)==sorted[size/50],"torso support quantile "+size);
+    }
+    foreach(var (preset,trail,spray) in new[]{(BloodPreset.Full,1000,800),(BloodPreset.Balanced,500,200),(BloodPreset.Light,150,50)})
+    {
+        int visibleTrails=0,visibleImpacts=0;
+        for(int i=0;i<1800;i++)
+            if(TraceRules.VisibleMark(i,1000,800,preset))
+            {
+                if(i<1000) visibleTrails++;
+                else visibleImpacts++;
+            }
+        Check(visibleTrails==trail && visibleImpacts==spray,"independent blood budgets "+preset);
+        Check(TraceRules.VisibleMark(999,1000,800,preset) && TraceRules.VisibleMark(1799,1000,800,preset),"retain most recent blood "+preset);
+    }
+    Check(TraceRules.VisibleMark(0,1000,800,default),"full trail by default");
+    Check(TraceRules.Step==.35f && TraceRules.DropDelay==.5f,"drop cadence");
     var victim=new TraumaState();
     Check(!victim.Wrap(20),"healthy player avoids cocoon");
     Check(victim.Wrap(30,true) && victim.Web==25 && victim.Immobile,"injured spider cocoon immobilizes");
@@ -281,7 +303,7 @@ Check(!BoneNames.CanMaskSleeve(Report.LostLeftArm,29,0) && !BoneNames.CanMaskSle
 }
 Check(TraceRules.TrailLimit==1000 && TraceRules.SprayLimit==800 && TraceRules.Lifetime==294,"long lived pool capacity");
 Check(TraceRules.Fade(270)==1 && TraceRules.Fade(282)==.5f && TraceRules.Fade(294)==0,"last 24 seconds fade");
-Check(TraceRules.Samples(.209f)==0 && TraceRules.Samples(.21f)==1 && TraceRules.Samples(.43f)==2,"minimum trail distance");
+Check(TraceRules.Samples(.349f)==0 && TraceRules.Samples(.35f)==1 && TraceRules.Samples(.71f)==2,"minimum trail distance");
 Check(TraceRules.Age(0,196,true,true)==TraceRules.Lifetime,"rain washes exposed stains");
 {
     var variants274=new bool[4];
@@ -305,7 +327,7 @@ Check(TraceRules.Age(0,196,true,true)==TraceRules.Lifetime,"rain washes exposed 
     Check(TraceRules.NextDepth(layers273 ^ 32)==5,"reuse gap in overlapping marks");
 }
 Check(TraceRules.Samples(.01f)==0 && TraceRules.Samples(2)==0,"no trail on jitter or teleport");
-Check(TraceRules.Step<2*.048f*.74f*3.5f,"fresh stamps overlap at smallest radius");
+Check(TraceRules.Step>=.35f,"sparse blood trail");
 foreach(int fps272 in new[]{15,30,60,144})
 {
     float carry272=0;
@@ -317,7 +339,7 @@ foreach(int fps272 in new[]{15,30,60,144})
         stamps272+=n272;
         carry272-=n272*TraceRules.Step;
     }
-    Check(stamps272==38 && carry272<TraceRules.Step,"distance trail at "+fps272+" fps");
+    Check(stamps272==22 && carry272<TraceRules.Step,"distance trail at "+fps272+" fps");
 }
 Check(TraceRules.JetSpeed(TraceRules.Pressure(.25f,120),false)>6 && TraceRules.JetSpeed(TraceRules.Pressure(0,120),false)>12,"continuous pressure between pulses");
 Check(TraceRules.JetSpeed(TraceRules.Pressure(1.8f,120),false)<1,"jet returns to drip");

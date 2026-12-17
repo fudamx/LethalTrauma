@@ -36,6 +36,7 @@ internal sealed class ThighCaps
             if(boundary!=null) boundary.Arc.CopyTo(shape.Arc,0);
             outline.Loops.Add(shape);
         }
+        readonly List<Vector3> previous=new();
         internal void Draw(List<Vector3> vertices,Matrix4x4 matrix,Material material,int layer,Camera? camera)
         {
             if(thigh==null || shin==null) return;
@@ -56,11 +57,17 @@ internal sealed class ThighCaps
                     points.Add(thigh.InverseTransformPoint(centre+rotation*radial*(axis.magnitude*.23f)));
                 }
             }
-            for(int i=0;i<points.Count;i++) uv.Add(Vector2.zero);
-            surface.Append(points,uv,outline);
-            mesh.SetVertices(points);mesh.SetUVs(0,uv);
-            mesh.SetTriangles(surface.Triangles,0);
-            mesh.RecalculateNormals();
+            bool changed=previous.Count!=points.Count;
+            for(int i=0;!changed && i<points.Count;i++) changed=(previous[i]-points[i]).sqrMagnitude>1e-10f;
+            if(changed)
+            {
+                previous.Clear();previous.AddRange(points);
+                for(int i=0;i<points.Count;i++) uv.Add(Vector2.zero);
+                surface.Append(points,uv,outline);
+                mesh.SetVertices(points);mesh.SetUVs(0,uv);
+                mesh.SetTriangles(surface.Triangles,0);
+                mesh.RecalculateNormals();
+            }
             Graphics.DrawMesh(mesh,thigh.localToWorldMatrix,material,layer,camera,0,null,ShadowCastingMode.Off,true);
         }
     }
