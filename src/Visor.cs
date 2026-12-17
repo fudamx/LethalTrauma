@@ -294,7 +294,7 @@ internal static partial class Visor
         var trail=Plugin.Instance?.trails;
         var cam=p.gameplayCamera;
         if(!p.IsOwner || p.isPlayerDead || Native.Third || cam==null || trail==null) {HideGlass();return;}
-        float blood=Mathf.Sqrt(Mathf.Clamp01(trail.glass*trail.scale)),fog=body.Life.Fog;
+        float blood=Mathf.Sqrt(Mathf.Clamp01(trail.glass*trail.scale)),fog=Plugin.CondensationEnabled.Value?body.Life.Fog:0;
         float wipe=trail.wiping,dry=body.Life.DrySeconds;
 
         if(glassCanvas==null) { clearGlass=false; BuildGlass(); }

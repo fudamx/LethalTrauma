@@ -177,7 +177,7 @@ internal static partial class Visor
             marks.texture=scratches;
             Opacity(marks,life.Scuffs);
         }
-        float opacity=Plugin.Instance?.Psychology.Peripheral??0;
+        float opacity=(Plugin.Instance?.Psychology.Peripheral??0)*Plugin.Vignette.Value;
         Opacity(periphery,opacity>.001f?.98f*opacity:0);
         doubleSight=life.Down || life.Darkness>0 || life.Critical?0:Mathf.Max(life.Diplopia,life.Glitch*(.5f+.45f*Mathf.Sin(Time.time*49)))*Plugin.GlareScale;
         ghost.enabled=doubleSight>.003f && cam.targetTexture!=null;
@@ -200,7 +200,7 @@ internal static partial class Visor
             ghost.color=new Color(1,1,1,.29f*doubleSight);
         }
         if(life.Down || life.Darkness>0) ghost.enabled=steam.enabled=rain.enabled=marks.enabled=false;
-        float close=life.Down?life.Darkness:Mathf.Max(life.Darkness,Mathf.Max(.49f*life.Struggle,life.Lid));
+        float close=life.Down || !Plugin.EyelidsEnabled.Value?life.Darkness:Mathf.Max(life.Darkness,Mathf.Max(.49f*life.Struggle,life.Lid));
         float alpha=close>.002f?1:0;
         Opacity(upper,alpha);
         Opacity(lower,alpha);

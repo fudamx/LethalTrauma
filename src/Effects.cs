@@ -266,7 +266,7 @@ internal sealed class Effects
             if(peer.voice!=null && (stream==null || peer.voice.gameObject!=stream.gameObject)) peer.Detach();
             float severity=Mathf.Max(link.Voice(id),(Plugin.StateFor(local)?.Life.Acoustic??0)*Plugin.RingGain*.64f);
             if(severity>0 && stream!=null && peer.voice==null) peer.voice=stream.gameObject.AddComponent<TraumaVoice>();
-            if(peer.voice!=null) peer.voice.Filter.Severity=severity>=1?1:severity*Plugin.InhaleGain;
+            if(peer.voice!=null) peer.voice.Filter.Severity=severity>=1?1:Plugin.VoiceFilters.Value?severity*Plugin.InhaleGain:0;
 
             var delta=at-peer.last;
             peer.last=at;
@@ -275,7 +275,7 @@ internal sealed class Effects
             bool pain=hurt && !peer.hurt;
             peer.hurt=hurt;
             if((state&Report.Down)!=0 || (at-local.transform.position).sqrMagnitude>49) continue;
-            if(pain) Play(peer,player,SuitCue.Pain,.27f);
+            if(pain) Play(peer,player,SuitCue.Pain,.27f*Plugin.PainVolume.Value);
             if(Time.time<peer.next || Time.deltaTime<=0 || delta.sqrMagnitude>1) continue;
             float speed=delta.magnitude/Time.deltaTime;
             if(speed<.45f) continue;

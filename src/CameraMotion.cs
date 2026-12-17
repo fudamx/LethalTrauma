@@ -11,7 +11,7 @@ public sealed partial class Plugin
 {
     partial void ConfigureMotion()
     {
-        HeadMotion.Gain=Config.Bind("Comfort","CameraMotion",1f,new ConfigDescription(
+        HeadMotion.Gain=Config.Bind(Sections.Group("Comfort","CameraMotion"),"CameraMotion",1f,new ConfigDescription(
             "Movement, landing, dynamic field of view and helmet inertia. Zero disables them.",
             new AcceptableValueRange<float>(0,1))).Value;
     }

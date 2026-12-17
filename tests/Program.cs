@@ -34,6 +34,10 @@ void Check(bool condition, string description)
         Check(visibleTrails==trail && visibleImpacts==spray,"independent blood budgets "+preset);
         Check(TraceRules.VisibleMark(999,1000,800,preset) && TraceRules.VisibleMark(1799,1000,800,preset),"retain most recent blood "+preset);
     }
+    Check(Sections.Threshold(15,1)==15 && Sections.Threshold(0,2)==0,"difficulty preserves defaults and disabled wounds");
+    Check(Sections.Threshold(50,2)==25 && Sections.Threshold(25,.5f)==50,"difficulty scales thresholds");
+    Check(Sections.Group("Comfort","BloodPreset")==Sections.Hud && Sections.Group("Comfort","HeartbeatVolume")==Sections.Audio,"split comfort group");
+    Check(Sections.Group("Controls","Carry")==Sections.Controls && Sections.Group("Trauma","BlackoutSeconds")==Sections.Core,"migrate gameplay and keys");
     var batch=new BloodBatch {count=BloodBatch.Capacity};
     for(int i=0;i<batch.count;i++)
         batch.input[i]=new BloodBatch.Input {age=i%294,size=1,kind=Print.Pool,style=i%4,x=i,y=0,z=0};

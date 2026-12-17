@@ -158,9 +158,11 @@ internal sealed partial class TraumaState
     }
     public readonly Vitals Life = new();
     public Care Treatment { get; private set; }
+    internal static float ReviveSeconds=2.5f;
+    internal float BloodLossMultiplier=1, StretcherSpeed=1;
     public static float Seconds(Care action) => action == Care.Ship ? 6f :
         action == Care.Epinephrine ? 1.25f : action == Care.Pressure ? 3f : action == Care.Transfusion ? 5f :
-        action == Care.Bandage ? 2f : action == Care.Wake ? 2.5f : 4f;
+        action == Care.Bandage ? 2f : action == Care.Wake ? ReviveSeconds : 4f;
     private bool helping;
     public float Duration => TimeFor(Treatment,State(),!helping)*(Treatment==Care.Ship?1:UseTime)/
         (Treatment==Care.Ship?1:1-GripPenalty);
@@ -253,7 +255,7 @@ internal sealed partial class TraumaState
         {
             if (Immobile) return 0f;
             if (Crawling) return CrawlSpeed();
-            if (Carrying) return Transport==Rescue.Stretcher?(Tactical?.93f:.78f):Transport==Rescue.Litter?.43f:Transport==Rescue.Drag?.39f:.58f;
+            if (Carrying) return Transport==Rescue.Stretcher?(Tactical?.93f:.78f)*StretcherSpeed:Transport==Rescue.Litter?.43f:Transport==Rescue.Drag?.39f:.58f;
             bool supported = Fixed(Limb.LeftLeg, Limb.RightLeg);
             if (Legs == 2 && !NeedsSplint(Limb.LeftLeg, Limb.RightLeg)) return 0.55f;
             if (Legs == 2) return supported ? 0.35f : 0.18f;
@@ -370,17 +372,17 @@ internal sealed partial class TraumaState
         Pain=Math.Max(0,Pain-dt*.009f);
         if(concussion>0 && (concussion=Math.Max(0,concussion-dt))==0) {Regional&=~Report.Concussion; Details[Site.Head]=0;}
         bool internalLoss=(Regional&Report.Internal)!=0;
-        if(internalLoss) Blood=Math.Max(0,Blood-dt*.003f);
+        if(internalLoss) Blood=Math.Max(0,Blood-dt*.003f*BloodLossMultiplier);
         if(Bleeding==0 && !internalLoss) Blood=Math.Min(1,Blood+dt*.002f);
         if(Bleeding!=0)
         {
             if(Bleeding==2 && Amputations>0)
             {
-                Blood=Math.Max(0,Blood-dt*SeverRules.Drain(Amputations,cutAge+dt*.5f));
+                Blood=Math.Max(0,Blood-dt*BloodLossMultiplier*SeverRules.Drain(Amputations,cutAge+dt*.5f));
                 cutAge+=dt;
             }
             float open=Bleeding==1?Math.Min(dt,60-bleedingTimer):dt;
-            Blood=Math.Max(0,Blood-open*(Bleeding==1?.0035f:.0085f)*(running && CanRun?1.5f:1));
+            Blood=Math.Max(0,Blood-open*BloodLossMultiplier*(Bleeding==1?.0035f:.0085f)*(running && CanRun?1.5f:1));
             bleedingTimer+=dt;
             if(Bleeding==1 && bleedingTimer>=60) StopBleeding();
         }
@@ -390,7 +392,7 @@ internal sealed partial class TraumaState
         // Project at rest. Buckling ends sprint, so sprint rate would toggle the lock.
         if(Bleeding>0) drain+=Bleeding==1?.0035f:.0085f;
         if(Bleeding==2) drain+=SeverRules.Drain(Amputations,cutAge);
-        Life.Circulation(Blood,drain,fainted || Blood<=.45f);
+        Life.Circulation(Blood,drain*BloodLossMultiplier,fainted || Blood<=.45f);
         if(Life.Stimulated || Blood>.45f || fainted) return false;
         fainted=true;
         return true;

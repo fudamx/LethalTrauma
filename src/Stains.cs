@@ -27,13 +27,15 @@ public sealed partial class Plugin
     ConfigEntry<Key> wipeKey=null!;
     partial void SetupStains()
     {
-        wipeKey=Config.Bind("Controls","WipeVisor",Key.H,"Hold to wipe the visor with a free hand.");
-        trails.scale=Config.Bind("Comfort","BloodIntensity",1f,new ConfigDescription("Local stains and fabric damage. Zero hides them.",new AcceptableValueRange<float>(0,1))).Value;
-        var preset=Config.Bind("Comfort","BloodPreset",BloodPreset.Full,
+        wipeKey=Config.Bind(Sections.Group("Controls","WipeVisor"),"WipeVisor",Key.H,"Hold to wipe the visor with a free hand.");
+        var preset=Config.Bind(Sections.Group("Comfort","BloodPreset"),"BloodPreset",BloodPreset.Full,
             "Visible trail/puddle and spray limits. Full 1000+800, Balanced 500+200, Light 150+50. Local visuals only.");
         trails.preset=preset.Value;
         preset.SettingChanged+=(_,_)=>trails.preset=preset.Value;
-        trails.scent=Config.Bind("Trauma","BloodScent",true,"Host allows idle Thumpers to investigate fresh blood.").Value;
+        var intensity=Config.Bind(Sections.Group("Comfort","BloodIntensity"),"BloodIntensity",1f,new ConfigDescription("Local stains and fabric damage. Zero hides them.",new AcceptableValueRange<float>(0,1)));
+        trails.scale=intensity.Value;
+        intensity.SettingChanged+=(_,_)=>trails.scale=intensity.Value;
+        trails.scent=Config.Bind(Sections.Group("Trauma","BloodScent"),"BloodScent",true,"Host allows idle Thumpers to investigate fresh blood.").Value;
     }
     partial void StainDamage(int loss)=>trails.Damage(loss);
     partial void ClearStains()=>trails.Clear();

@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.42.9")]
+[BepInPlugin(Id, "Lethal Trauma", "0.42.10")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -76,63 +76,77 @@ public sealed partial class Plugin : BaseUnityPlugin
     private readonly Rig rig = new();
     private readonly SlotHud slotHud=new();
 
+    internal static ConfigEntry<float> Vignette=null!, PainVolume=null!;
+    internal static ConfigEntry<bool> CondensationEnabled=null!, EyelidsEnabled=null!, VoiceFilters=null!;
+    ConfigEntry<float> difficulty=null!;
+    int Limit(ConfigEntry<int> setting)=>Sections.Threshold(setting.Value,difficulty?.Value??1);
     internal static float GlareScale=1, InhaleGain=1, BeatGain=1, RingGain=1;
     partial void LoadAudio();
     partial void BindAudio(bool active);
     partial void ReleaseAudio();
+    partial void BeginLayout();
+    partial void FinishLayout();
     private void Awake()
     {
+        BeginLayout();
+        ConfigEntry<float> Slider(string section,string name,float value,float min,float max,string help)=>
+            Config.Bind(section,name,value,new ConfigDescription(help,new AcceptableValueRange<float>(min,max)));
+        difficulty=Slider(Sections.Core,"TraumaDifficulty",1,.5f,2,"Higher values lower severing, wound and fracture thresholds. Vanilla HP damage is unchanged.");
+        Body.BloodLossMultiplier=Slider(Sections.Core,"BloodLossMultiplier",1,.25f,3,"Blood loss rate from wounds, internal bleeding and severed limbs. Match across the crew.").Value;
+        TraumaState.ReviveSeconds=Slider(Sections.Core,"ReviveSeconds",2.5f,.5f,10,"Seconds to revive a downed teammate with Help. Match across the crew.").Value;
+        Body.StretcherSpeed=Slider(Sections.Core,"StretcherSpeedMultiplier",1,.5f,1.25f,"Movement multiplier for stretcher carriers. Match across the crew.").Value;
+        breatheKey = Config.Bind(Sections.Group("Controls","BreathKey"),"BreathKey", Key.Q, "Hold to inhale, keep holding at full lungs to hold breath. Release to exhale.");
+        blinkKey = Config.Bind(Sections.Group("Controls","Blink"),"Blink", Key.V, "Tactical blink.");
+        nativeHud=Config.Bind(Sections.Group("Interface","NativePanels"),"NativePanels",true,"Use the game HUD for inspection and the medical bag. Set false for the overlay.");
+        SetupStains();
+        Vignette=Slider(Sections.Hud,"PeripheralVignetteIntensity",1,0,1,"Darkening at the edges of the visor.");
+        CondensationEnabled=Config.Bind(Sections.Hud,"VisorCondensation",true,"Show breath condensation on your visor.");
+        EyelidsEnabled=Config.Bind(Sections.Hud,"Eyelids",true,"Show animated eyelids. Blackout darkness is preserved.");
+        PainVolume=Slider(Sections.Audio,"PainVolume",1,0,1,"Pain vocalizations, relative to breathing volume.");
+        VoiceFilters=Config.Bind(Sections.Audio,"VoiceFilters",true,"Apply trauma distortion to teammate voice playback including radio. Does not override muting.");
         LoadAudio();
         Body.Life.RespiratoryEvent=OnBreath;
-        float LocalVolume(string name)=>Config.Bind("Comfort",name,1f,
+        float LocalVolume(string name)=>Config.Bind(Sections.Group("Comfort",name),name,1f,
             new ConfigDescription("Local helmet volume. Does not change AI or teammate hearing.",new AcceptableValueRange<float>(0,1))).Value;
         InhaleGain=LocalVolume("BreathVolume");
         BeatGain=LocalVolume("HeartbeatVolume");
         RingGain=LocalVolume("RingingVolume");
         ConfigureMotion();
-        GlareScale=Config.Bind("Comfort","Glare",1f,new ConfigDescription("Light reflex, peripheral dimming and double vision.",new AcceptableValueRange<float>(0,1))).Value;
-        SetupStains();
-        nativeHud=Config.Bind("Interface","NativePanels",true,"Use the game HUD for inspection and the medical bag. Set false for the overlay.");
-        liftKey = Config.Bind("Controls", "Carry", Key.Y, "Lift or put down a casualty or separated part.");
-        Body.Life.BaseBlackout=Config.Bind("Trauma","BlackoutSeconds",18f,new ConfigDescription("Base blackout duration.",new AcceptableValueRange<float>(1f,90f))).Value;
-        Body.Life.ExtraBlackout=Config.Bind("Trauma","SecondsPerMissingLimb",3f,new ConfigDescription("Additional seconds per missing arm or leg.",new AcceptableValueRange<float>(0f,20f))).Value;
+        GlareScale=Config.Bind(Sections.Group("Comfort","Glare"),"Glare",1f,new ConfigDescription("Light reflex, peripheral dimming and double vision.",new AcceptableValueRange<float>(0,1))).Value;
+        liftKey = Config.Bind(Sections.Group("Controls","Carry"),"Carry", Key.Y, "Carry or drop a casualty or limb, drag while crouching, or join a stretcher.");
+        Body.Life.BaseBlackout=Config.Bind(Sections.Group("Trauma","BlackoutSeconds"),"BlackoutSeconds",18f,new ConfigDescription("Base blackout duration.",new AcceptableValueRange<float>(1f,90f))).Value;
+        Body.Life.ExtraBlackout=Config.Bind(Sections.Group("Trauma","SecondsPerMissingLimb"),"SecondsPerMissingLimb",3f,new ConfigDescription("Additional seconds per missing arm or leg.",new AcceptableValueRange<float>(0f,20f))).Value;
         lossDamage = Threshold("SeverDamage", 50, "Minimum HP lost in a heavy cutting, crushing, mauling or blast injury.");
-        headSeconds = Config.Bind("Trauma", "HeadDelaySeconds", 6f,
+        headSeconds = Config.Bind(Sections.Group("Trauma","HeadDelaySeconds"),"HeadDelaySeconds", 6f,
             new ConfigDescription("Time before death after head loss.", new AcceptableValueRange<float>(1f, 8f)));
         legDamage = Threshold("LegDamage", 20, "Minimum HP lost in a fall for one broken leg.");
         armDamage = Threshold("ArmDamage", 25, "Minimum HP lost to a physical hit for one broken arm.");
-        woundDamage = Config.Bind("Trauma", "WoundDamage", 15,
+        woundDamage = Config.Bind(Sections.Group("Trauma","WoundDamage"),"WoundDamage", 15,
             new ConfigDescription("Minimum HP lost to an open wound. Set to 0 to disable bleeding.",
                 new AcceptableValueRange<int>(0, 100)));
-        airSeconds = Config.Bind("Breathing", "AirSeconds", 18,
+        airSeconds = Config.Bind(Sections.Group("Breathing","AirSeconds"),"AirSeconds", 18,
             new ConfigDescription("Seconds to empty lungs at rest, before the 8 second grace period.", new AcceptableValueRange<int>(8,90)));
-        statusKey = Config.Bind("Controls", "Status", Key.R, "Hold for the trauma panel.");
-        var moved=Config.Bind("Controls","InspectMigrated025",false,"One-time migration of default H to R.");
-        if(!moved.Value)
-        {
-            if(statusKey.Value==Key.H) statusKey.Value=Key.R;
-            moved.Value=true;
-        }
-        proneKey=Config.Bind("Controls","Prone",Key.N,"Toggle voluntary crawling.");
-        careKey = Config.Bind("Controls", "Treat", Key.J, "Stand still and hold to treat yourself.");
-        otherKey = Config.Bind("Controls", "Help", Key.U, "Aim at a nearby teammate and hold.");
-        breatheKey = Config.Bind("Controls", "BreathKey", Key.Q, "Hold to inhale, keep holding at full lungs to hold breath. Release to exhale.");
-        blinkKey = Config.Bind("Controls", "Blink", Key.V, "Tactical blink.");
-        Storage = new Cases(Config.Bind("Medical", "AdditionalNames", "",
+        statusKey = Config.Bind(Sections.Group("Controls","Status"),"Status", Key.R, "Hold for the trauma panel.");
+
+        proneKey=Config.Bind(Sections.Group("Controls","Prone"),"Prone",Key.N,"Toggle voluntary crawling.");
+        careKey = Config.Bind(Sections.Group("Controls","Treat"),"Treat", Key.J, "Stand still and hold to treat yourself.");
+        otherKey = Config.Bind(Sections.Group("Controls","Help"),"Help", Key.U, "Hold while aiming at a teammate to treat or revive them.");
+        Storage = new Cases(Config.Bind(Sections.Group("Medical","AdditionalNames"),"AdditionalNames", "",
             "Additional exact display names, class names or id123 entries for a medkit, separated by semicolons. Use the same settings on the host.").Value);
-        menuKey = Config.Bind("Controls", "OpenMedicalCase", Key.M, "Open a held medkit or convert one empty Belt Bag.");
-        slotKey = Config.Bind("Controls", "CycleMedicalSlot", Key.Z, "Select next medical slot.");
-        dropKey = Config.Bind("Controls", "DropMedical", Key.X, "Place selected supply on the floor.");
-        pickupKey = Config.Bind("Controls", "TakeMedical", Key.C, "Pick up nearby medical supply.");
-        testMode = Config.Bind("Testing", "SoloKeys", false,
+        menuKey = Config.Bind(Sections.Group("Controls","OpenMedicalCase"),"OpenMedicalCase", Key.M, "Open a held medkit or convert one empty Belt Bag.");
+        slotKey = Config.Bind(Sections.Group("Controls","CycleMedicalSlot"),"CycleMedicalSlot", Key.Z, "Select next medical slot.");
+        dropKey = Config.Bind(Sections.Group("Controls","DropMedical"),"DropMedical", Key.X, "Place selected supply on the floor.");
+        pickupKey = Config.Bind(Sections.Group("Controls","TakeMedical"),"TakeMedical", Key.C, "Pick up nearby medical supply.");
+        testMode = Config.Bind(Sections.Group("Testing","SoloKeys"),"SoloKeys", false,
             "While alone, Left Alt + T toggles a training patient. Aim at it to redirect test injuries. F5 faints, F6 simulates a fall, F7 a blow, F8 a wound, F9 clears trauma. Left Alt + 1-4 remove legs then arms. Left Alt + 5 starts a fatal head injury.");
+        FinishLayout();
         try
         {
             Instance = this;
             InstallLatePose();
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.42.9 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.42.10 loaded.");
         }
         catch (Exception ex)
         {
@@ -144,7 +158,7 @@ public sealed partial class Plugin : BaseUnityPlugin
     }
 
     private ConfigEntry<int> Threshold(string name, int hp, string info) =>
-        Config.Bind("Trauma", name, hp, new ConfigDescription(info, new AcceptableValueRange<int>(1, 100)));
+        Config.Bind(Sections.Group("Trauma",name),name, hp, new ConfigDescription(info, new AcceptableValueRange<int>(1, 100)));
 
     private void OnDestroy()
     {
@@ -251,7 +265,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         bool spring = cause == CauseOfDeath.Strangulation && animation == 2;
         if(spawn && Landed() && p.AllowPlayerDeath() && !spring && cause!=CauseOfDeath.Snipping &&
            cause!=CauseOfDeath.Fan && field!=null && DamageContext.Current.Source!="" &&
-           InjuryRules.Pick(Body,cause,DamageContext.Current,100,lossDamage.Value,random) is Limb limb)
+           InjuryRules.Pick(Body,cause,DamageContext.Current,100,Limit(lossDamage),random) is Limb limb)
             RemoveLimb(limb,velocity);
         if (!spawn || !Landed() || (!spring && cause != CauseOfDeath.Snipping && cause != CauseOfDeath.Fan) ||
             !p.AllowPlayerDeath() || field == null) return false;
@@ -308,7 +322,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         bool head=contact.Zone==Limb.Head || contact.Location is Site.Head or Site.Eye or Site.Ear;
         Body.Life.HeadImpact(loss,cause==CauseOfDeath.Blast,impact==Impact.Fall,
             head && cause is CauseOfDeath.Bludgeoning or CauseOfDeath.Kicking or CauseOfDeath.Inertia or CauseOfDeath.Crushing);
-        var lossTarget=InjuryRules.Pick(Body,cause,contact,Body.Consecutive(contact.Source,loss,Time.time),lossDamage.Value,random);
+        var lossTarget=InjuryRules.Pick(Body,cause,contact,Body.Consecutive(contact.Source,loss,Time.time),Limit(lossDamage),random);
         if(lossTarget is Limb limb)
         {
             RemoveLimb(limb,force);
@@ -317,7 +331,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         else
         {
             Apply(contact.Location==Site.None?impact:impact&Impact.Wound,loss);
-            if((impact&Impact.Wound)!=0 && loss>=woundDamage.Value && Body.Bleeding>0)
+            if((impact&Impact.Wound)!=0 && loss>=Limit(woundDamage) && Body.Bleeding>0)
                 Body.Wound=contact.Location;
             Body.Localize(cause,loss,contact.Location);
             var trauma=contact.Location==Site.None?RegionalInjuries.FromDamage(cause,fall,contact.Zone,loss):
@@ -340,12 +354,12 @@ public sealed partial class Plugin : BaseUnityPlugin
         var previousBleed = Body.Bleeding;
         bool left=random.Next(2)==0;
         var fracture = Body.Hit(impact, loss, left,
-            legDamage.Value, armDamage.Value, woundDamage.Value);
+            Limit(legDamage), Limit(armDamage), Limit(woundDamage));
         bool leg=(impact&Impact.Fall)!=0;
         if(leg || (impact&Impact.Blow)!=0)
         {
             var limb=fracture??(Limb)((leg?0:2)+(left?0:1));
-            var grade=Anatomy.Grade(loss,leg?legDamage.Value:armDamage.Value);
+            var grade=Anatomy.Grade(loss,leg?Limit(legDamage):Limit(armDamage));
             int segment=grade==Lesion.Dislocation?0:random.Next(3);
             if(fracture.HasValue || grade<Lesion.Hairline) Body.Detail(Anatomy.Part(limb,segment),grade);
         }
@@ -429,9 +443,9 @@ public sealed partial class Plugin : BaseUnityPlugin
         else if (keys[Key.LeftAlt].isPressed && keys[Key.Digit5].wasPressedThisFrame && owner != null)
             DelayDeath(owner, Vector3.zero,true,CauseOfDeath.Snipping,0,Vector3.zero,false);
         else if (keys.f5Key.wasPressedThisFrame) PassOut(Blackout.Hit, 40);
-        else if (keys.f6Key.wasPressedThisFrame) Apply(Impact.Fall, legDamage.Value);
-        else if (keys.f7Key.wasPressedThisFrame) Apply(Impact.Blow, armDamage.Value);
-        else if (keys.f8Key.wasPressedThisFrame) Apply(Impact.Wound, Math.Max(1, woundDamage.Value));
+        else if (keys.f6Key.wasPressedThisFrame) Apply(Impact.Fall, Limit(legDamage));
+        else if (keys.f7Key.wasPressedThisFrame) Apply(Impact.Blow, Limit(armDamage));
+        else if (keys.f8Key.wasPressedThisFrame) Apply(Impact.Wound, Math.Max(1, Limit(woundDamage)));
         else if (keys.f9Key.wasPressedThisFrame)
         {
             if (Body.Occupied || Body.Carried) field?.PutDown();
