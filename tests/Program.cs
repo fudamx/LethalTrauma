@@ -177,7 +177,16 @@ Check(!BoneNames.InvalidMask(2863,2863,true,Report.LostArms),"both sleeves can d
     Check(window.Summary=="" && !window.Add(1.6f),"diagnostic sessions do not share timings");
     var vitals=new Vitals();
     Check(vitals.PulseText=="Pulse 72 BPM","resting pulse is visible");
+    var key=vitals.HudKey("Q","V","");
+    vitals.Pulse=72.3f;
+    vitals.SyncWater(.96f);
+    Check(vitals.HudKey("Q","V","")==key,"fractional pulse and air within a segment keep the HUD stable");
+    Check(vitals.HudKey("Q","V","Bleeding")!=key,"status changes invalidate the HUD");
+    Check(vitals.HudKey("B","V","")!=key && vitals.HudKey("Q","C","")!=key,"key rebinding invalidates the HUD");
+    vitals.SyncWater(.875f);
+    Check(vitals.HudKey("Q","V","").air==7 && vitals.AirGauge=="[|||||||.]","air segment key matches the displayed bar");
     vitals.Pulse=155.6f;
+    Check(vitals.HudKey("Q","V","").pulse==156,"HUD pulse key uses the displayed rounding");
     Check(vitals.PulseText=="Pulse 156 BPM","pulse rounds during exertion");
     Vector3 V(float x,float y,float z=0)=>new Vector3{x=x,y=y,z=z};
     var points=new[]{V(0,0),V(1,0),V(1,1),V(0,1),V(0,0),V(1,1),

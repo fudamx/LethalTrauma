@@ -345,6 +345,7 @@ namespace LethalTrauma
         public static void Menu(TraumaState b,PlayerControllerB p,CaseMenu m,string key)=>MenuVisible=simulateNative;
         public static void Pointer(Vector2 v,ref int x,ref int y){}
         public static bool Visible=>false;
+        public static void BeginFrame(){}
         public static void Hide(){}
         public static void Close(){}
         public static void HideGlass(){}

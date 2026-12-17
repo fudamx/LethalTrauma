@@ -297,12 +297,14 @@ internal static partial class Visor
         float wipe=trail.wiping,dry=body.Life.DrySeconds;
 
         if(glassCanvas==null) BuildGlass();
-        glassCanvas!.targetDisplay=cam.targetDisplay;
-        glassCanvas.worldCamera=cam;
-        glassCanvas.planeDistance=cam.nearClipPlane+.015f;
+        if(glassCanvas!.targetDisplay!=cam.targetDisplay) glassCanvas.targetDisplay=cam.targetDisplay;
+        if(glassCanvas.worldCamera!=cam) glassCanvas.worldCamera=cam;
+        float plane=cam.nearClipPlane+.015f;
+        if(!Mathf.Approximately(glassCanvas.planeDistance,plane)) glassCanvas.planeDistance=plane;
         var hud=HUDManager.Instance?.chatText?.canvas?.rootCanvas;
-        glassCanvas.sortingLayerID=hud!=null?hud.sortingLayerID:0;
-        glassCanvas.sortingOrder=Mathf.Max(-32768,(hud!=null?hud.sortingOrder:0)-1);
+        int layer=hud!=null?hud.sortingLayerID:0,order=Mathf.Max(-32768,(hud!=null?hud.sortingOrder:0)-1);
+        if(glassCanvas.sortingLayerID!=layer) glassCanvas.sortingLayerID=layer;
+        if(glassCanvas.sortingOrder!=order) glassCanvas.sortingOrder=order;
         if(!glassCanvas!.gameObject.activeSelf) glassCanvas.gameObject.SetActive(true);
         Follow(p,cam);
 
@@ -310,17 +312,17 @@ internal static partial class Visor
         DrawOptics(p,body,cam);
         if(body.Life.Down || body.Life.Darkness>0)
         {
-            haze!.enabled=drops!.enabled=streak!.enabled=false;
+            haze!.canvasRenderer.SetAlpha(0);
+            drops!.enabled=streak!.enabled=false;
             return;
         }
-        haze!.enabled=fog>.015f;
-        if(haze.enabled)
+        // Renderer tint multiplies the immutable dome mesh without repopulating its 5917 vertices.
+        if(fog>.015f && haze!.texture==null)
         {
             if(mist==null) mist=Condensation();
             haze.texture=mist;
-            haze.color=new Color(1,1,1,GlassRules.FogOpacity(fog));
-
         }
+        Opacity(haze!,fog>.015f?GlassRules.FogOpacity(fog):0);
         drops!.enabled=blood>.01f;
         if(drops.enabled)
         {
@@ -340,11 +342,11 @@ internal static partial class Visor
 
     // Project the compact readout onto the visible wrist. Inspection remains independent of either arm.
     static TextMeshProUGUI? readout;
-    static void Watch(TraumaState b,PlayerControllerB p,TextMeshProUGUI source)
+    static bool Watch(TraumaState b,PlayerControllerB p,TextMeshProUGUI source)
     {
-        if(Native.Third || MenuVisible || p.gameplayCamera==null || b.LostArms==2) return;
+        if(Native.Third || MenuVisible || p.gameplayCamera==null || b.LostArms==2) return false;
         var skin=b.Crawling?p.thisPlayerModel:p.thisPlayerModelArms;
-        if(skin==null) return;
+        if(skin==null) return false;
         int wanted=b[Limb.LeftArm]==Condition.Missing?1:0;
         if(armMesh!=skin || side!=wanted)
         {
@@ -352,9 +354,9 @@ internal static partial class Visor
             foreach(var bone in skin.bones)
                 if(bone!=null && bone.name==(side==0?"hand.L":"hand.R")){wrist=bone;break;}
         }
-        if(wrist==null || wrist.parent==null) return;
+        if(wrist==null || wrist.parent==null) return false;
         var v=p.gameplayCamera.WorldToViewportPoint(Vector3.Lerp(wrist.position,wrist.parent.position,.24f));
-        if(v.z<=0 || v.x<.09f || v.x>.91f || v.y<.08f || v.y>.7f) return;
+        if(v.z<=0 || v.x<.09f || v.x>.91f || v.y<.08f || v.y>.7f) return false;
         var root=source.canvas.rootCanvas.transform;
         if(readout==null || readout.transform.parent!=root)
         {
@@ -376,21 +378,26 @@ internal static partial class Visor
             readout.text=$"SpO2 {b.Life.SpO2:P0}";
             lastOxygen=oxygen;
         }
-        readout.enabled=true;
+        if(!readout.enabled) readout.enabled=true;
+        return true;
     }
     static GameObject? proxy;
     static SkinnedMeshRenderer? suit;
     internal static bool Visible {get;private set;}
     internal static bool Submerged(PlayerControllerB p)=>p.isUnderwater && HUDManager.Instance!=null && HUDManager.Instance.setUnderwaterFilter;
+    internal static void BeginFrame()
+    {
+        if(suit!=null && suit.enabled) suit.enabled=false;
+    }
     internal static void Hide()
     {
         Visible=false;
-        if(readout!=null) readout.enabled=false;
-        if(line!=null) line.enabled=false;
-        if(suit!=null) suit.enabled=false;
+        if(readout!=null && readout.enabled) readout.enabled=false;
+        if(line!=null && line.enabled) line.enabled=false;
     }
     internal static void Close()
     {
+        BeginFrame();
         Hide();
         EndMenu();
         ClearOptics();
@@ -413,10 +420,10 @@ internal static partial class Visor
     internal static void Show(TraumaState b,string message,string inhale,string blink)
     {
         var hud=HUDManager.Instance;
-        if(hud==null || hud.chatText==null || hud.chatText.canvas==null) return;
+        if(hud==null || hud.chatText==null || hud.chatText.canvas==null) { Hide(); return; }
         var source=hud.chatText;
         var local=GameNetworkManager.Instance?.localPlayerController;
-        if(local!=null) Watch(b,local,source);
+        if((local==null || !Watch(b,local,source)) && readout!=null && readout.enabled) readout.enabled=false;
         var meter=GameNetworkManager.Instance?.localPlayerController?.sprintMeterUI;
         var corner=source.canvas.rootCanvas.transform.Find("IngamePlayerHUD/TopLeftCorner");
         var root=corner!=null?corner:source.canvas.transform;
@@ -434,11 +441,10 @@ internal static partial class Visor
             line.enableWordWrapping=false;
             line.richText=false;
             line.alignment=TextAlignmentOptions.TopLeft;
+            var layout=line.rectTransform;
+            layout.pivot=layout.anchorMin=layout.anchorMax=new Vector2(0,1);
         }
         var rect=line.rectTransform;
-        rect.pivot=new Vector2(0,1);
-        rect.anchorMin=rect.anchorMax=new Vector2(0,1);
-        rect.localRotation=Quaternion.identity;
         var canvas=(RectTransform)source.canvas.rootCanvas.transform;
         var position=new Vector3(46f,-204f,-13f);
         if(meter!=null && meter.transform.parent==root)
@@ -451,19 +457,22 @@ internal static partial class Visor
                 middle.y-bounds.yMax-radius-8f,middle.z);
         }
         else if(corner==null) position=new Vector3(canvas.rect.width*.052f,-canvas.rect.height*.375f,0f);
-        rect.anchoredPosition3D=position;
-        rect.sizeDelta=new Vector2(canvas.rect.width*.43f,canvas.rect.height*.14f);
-        line.enabled=true;
-        line.fontSize=canvas.rect.height*.019f;
-        line.color=b.Life.Air<.25f || b.Bleeding>0 ? new Color32(255,73,30,222):new Color32(255,132,48,192);
+        var size=new Vector2(canvas.rect.width*.43f,canvas.rect.height*.14f);
+        if(rect.anchoredPosition3D!=position) rect.anchoredPosition3D=position;
+        if(rect.sizeDelta!=size) rect.sizeDelta=size;
+        if(!line.enabled) line.enabled=true;
+        float font=canvas.rect.height*.019f;
+        if(line.fontSize!=font) line.fontSize=font;
+        Color tint=b.Life.Air<.25f || b.Bleeding>0 ? new Color32(255,73,30,222):new Color32(255,132,48,192);
+        if(line.color!=tint) line.color=tint;
         var hint=b.Treatment!=Care.None ? "" :
             message!="" ? message : (b.Regional&Report.Internal)!=0?"Internal bleeding":b.Bleeding>0 ? "Bleeding" : "";
-        var next=(b.Life.Holding,(int)System.Math.Ceiling(b.Life.Air*8),b.Life.EyesClosed,
-            (int)System.Math.Round(b.Life.Pulse),inhale,blink,hint);
+        var next=b.Life.HudKey(inhale,blink,hint);
         if(displayed!=next)
         {
             displayed=next;
-            line.text=$"{(b.Life.Holding?"HOLD":"Air")} {b.Life.AirGauge} [{inhale}]    Blink {b.Life.EyeCue} [{blink}]\n{b.Life.PulseText}\n{hint}";
+            var text=$"{(b.Life.Holding?"HOLD":"Air")} {b.Life.AirGauge} [{inhale}]    Blink {b.Life.EyeCue} [{blink}]\n{b.Life.PulseText}\n{hint}";
+            if(line.text!=text) line.text=text;
         }
         Visible=true;
     }

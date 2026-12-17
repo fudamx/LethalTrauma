@@ -83,11 +83,15 @@ internal sealed partial class Vitals
     {
         if(damage>=20) Scuffs=Math.Min(1,Scuffs+damage*.009f);
     }
+    internal (bool hold,int air,bool closed,int pulse,string inhale,string blink,string hint)
+        HudKey(string inhale,string blink,string hint) =>
+        (Holding,AirSegments,EyesClosed,(int)Math.Round(Pulse),inhale,blink,hint);
+    int AirSegments=>Math.Max(0,Math.Min(8,(int)Math.Ceiling(Air*8)));
     internal string AirGauge
     {
         get
         {
-            int n=(int)Math.Ceiling(Air*8);
+            int n=AirSegments;
             return "["+new string('|',n)+new string('.',8-n)+"]";
         }
     }

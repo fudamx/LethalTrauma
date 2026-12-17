@@ -47,6 +47,12 @@ internal static partial class Visor
         nextDrop=0;
     }
 
+    static void Opacity(RawImage image,float alpha)
+    {
+        var renderer=image.canvasRenderer;
+        if(renderer.GetAlpha()!=alpha) renderer.SetAlpha(alpha);
+    }
+
     static void BuildOptics(RectTransform root)
     {
         RawImage Layer(string name,Transform parent)
@@ -54,7 +60,7 @@ internal static partial class Visor
             var image=Stretch(name,parent).gameObject.AddComponent<RawImage>();
             image.raycastTarget=false;
             image.color=Color.black;
-            image.enabled=false;
+            image.enabled=name!="Diplopia";
             return image;
         }
         rain=ImageLayer("Rain");
@@ -87,6 +93,10 @@ internal static partial class Visor
         lid.Apply(false,true);
         upper.texture=lower.texture=lid;
         lower.uvRect=new Rect(0,1,1,-1);
+        // Keep anchors and dimensions fixed. Scale about opposite edges without changing the quad.
+        upper.rectTransform.pivot=new Vector2(.5f,1);
+        lower.rectTransform.pivot=new Vector2(.5f,0);
+        upper.rectTransform.anchoredPosition=lower.rectTransform.anchoredPosition=Vector2.zero;
     }
 
     static Texture2D? lid;
@@ -149,7 +159,7 @@ internal static partial class Visor
         {
             if(mist==null) mist=Condensation();
             steam.texture=mist;
-            steam.color=new Color(.83f,.91f,1,.24f*Mathf.Clamp01(vapor));
+            steam.canvasRenderer.SetColor(new Color(.83f,.91f,1,.24f*Mathf.Clamp01(vapor)));
             steam.Sweep(Plugin.Instance?.trails.wiping??0,0,wipeLeft);
         }
         rain.enabled=wet>.01f;
@@ -158,18 +168,17 @@ internal static partial class Visor
             Drips();
             rain.texture=beads;
             rain.Sweep(Plugin.Instance?.trails.wiping??0,0,wipeLeft);
-            rain.color=new Color(1,1,1,.76f*wet);
+            Opacity(rain,.76f*wet);
         }
         marks.enabled=life.Scuffs>0;
         if(marks.enabled)
         {
             if(scratches==null) scratches=Scratches();
             marks.texture=scratches;
-            marks.color=new Color(1,1,1,life.Scuffs);
+            Opacity(marks,life.Scuffs);
         }
         float opacity=Plugin.Instance?.Psychology.Peripheral??0;
-        periphery.enabled=opacity>.001f;
-        if(periphery.enabled) periphery.color=new Color(0,0,0,.98f*opacity);
+        Opacity(periphery,opacity>.001f?.98f*opacity:0);
         doubleSight=life.Down || life.Darkness>0 || life.Critical?0:Mathf.Max(life.Diplopia,life.Glitch*(.5f+.45f*Mathf.Sin(Time.time*49)))*Plugin.GlareScale;
         ghost.enabled=doubleSight>.003f && cam.targetTexture!=null;
         if(ghost.enabled)
@@ -192,11 +201,15 @@ internal static partial class Visor
         }
         if(life.Down || life.Darkness>0) ghost.enabled=steam.enabled=rain.enabled=marks.enabled=false;
         float close=life.Down?life.Darkness:Mathf.Max(life.Darkness,Mathf.Max(.49f*life.Struggle,life.Lid));
-        upper.enabled=lower.enabled=close>.002f;
-        if(upper.enabled)
+        float alpha=close>.002f?1:0;
+        Opacity(upper,alpha);
+        Opacity(lower,alpha);
+        if(alpha>0)
         {
-            upper.rectTransform.anchorMin=new Vector2(0,1-.84f*close);
-            lower.rectTransform.anchorMax=new Vector2(1,.53f*close);
+            var top=new Vector3(1,.84f*close,1);
+            var bottom=new Vector3(1,.53f*close,1);
+            if(upper.transform.localScale!=top) upper.transform.localScale=top;
+            if(lower.transform.localScale!=bottom) lower.transform.localScale=bottom;
         }
     }
 }

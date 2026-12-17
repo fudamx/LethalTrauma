@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.42.5")]
+[BepInPlugin(Id, "Lethal Trauma", "0.42.6")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -132,7 +132,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             InstallLatePose();
             patches = new Harmony(Id);
             patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.42.5 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.42.6 loaded.");
         }
         catch (Exception ex)
         {
@@ -454,7 +454,7 @@ public sealed partial class Plugin : BaseUnityPlugin
     partial void ClearRescueView();
     private void Update()
     {
-        Visor.Hide();
+        Visor.BeginFrame();
         Native.Restore();
         rig.Restore();
         RestoreMotion();
@@ -1009,10 +1009,11 @@ public sealed partial class Plugin : BaseUnityPlugin
             if(owner!=null && !Body.Terminal && (Body.Life.Down || showHud && !showPanel && !grid.Open))
                 Visor.DrawGlass(owner,Body);
             else Visor.HideGlass();
-            if(owner!=null && showHud && !Body.Terminal && !Body.Life.Down)
-                Visor.Show(Body, Time.time<noticeUntil ? message : prompt, KeyLabel(breatheKey.Value),KeyLabel(blinkKey.Value));
         }
         else Visor.HideGlass();
+        if(field!=null && owner!=null && !owner.isPlayerDead && showHud && !Body.Terminal && !Body.Life.Down)
+            Visor.Show(Body, Time.time<noticeUntil ? message : prompt, KeyLabel(breatheKey.Value),KeyLabel(blinkKey.Value));
+        else Visor.Hide();
     }
 
     private void OnGUI()
