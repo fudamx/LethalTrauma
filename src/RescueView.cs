@@ -64,10 +64,12 @@ internal sealed partial class FieldSession
             SendBed(0);
         }
         else if(action==RescueAction.Restock && MedicalCot.Available && World.OnShip(sender) && World.WithinReach(sender,Station) &&
-            stock<6 && supplies.TryGetValue(Cases.Id(Cases.Held(who)),out var bag) && bag.Data==(int)Supply.BloodBag)
+            stock<6 && supplies.TryGetValue(Cases.Id(Cases.Held(who)),out var bag) && bag.Data==(int)Supply.BloodBag &&
+            (p.Detail.High==0 || p.CaseId==bag.Peer) && Native.Matches(who,bag.Peer) &&
+            drops.TryGetValue(bag.Arg,out var record) && record.Peer==bag.Peer)
         {
             stock++; drops.Remove(bag.Arg);
-            Announce(new Packet{Op=Op.RescueAction,Data=p.Data,Actor=sender,Arg=bag.Arg,CaseId=bag.Peer,Stock=stock});
+            Announce(new Packet{Op=Op.RescueAction,Data=p.Data,Actor=sender,Arg=bag.Arg,CaseId=bag.Peer,Detail=p.Detail,Stock=stock});
         }
     }
 
@@ -93,10 +95,10 @@ internal sealed partial class FieldSession
                 else {boards.Remove(p.Actor);TraumaWorld.HideStretcher(BoardKey(p.Actor));}
                 break;
             case RescueAction.Restock:
+                if(!supplies.TryGetValue(p.CaseId,out var refill) || refill.Arg!=p.Arg) return;
                 stock=p.Stock;
-                var player=World.Player(Id);
-                if(player!=null && p.Actor==Id && Cases.Id(Cases.Held(player))==p.CaseId) Native.Consume(player);
-                Forget(p.Arg);
+                var player=World.Player(p.Actor);
+                if(Forget(p.Arg) && player!=null) Native.Consume(player,p.CaseId);
                 break;
             case RescueAction.Bed:
                 stock=p.Stock;

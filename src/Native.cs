@@ -28,6 +28,12 @@ internal static partial class Native
         internal Quaternion initial,rest;
         internal float start, next;
         internal Item? item,original;
+        internal bool enemies,grab;
+        internal (Renderer renderer,bool off)[] renderers=System.Array.Empty<(Renderer,bool)>();
+        internal (Collider collider,bool enabled)[] collisions=System.Array.Empty<(Collider,bool)>();
+        internal ScanNodeProperties? scan;
+        internal string title="",description="";
+        internal int scrap;
     }
     private static readonly Dictionary<ulong,Entry> table=new();
     private static readonly List<ulong> dead=new();
@@ -113,7 +119,19 @@ internal static partial class Native
     private static ShadowCastingMode shadows;
     private static bool enabled,off;
     internal static bool Part(GrabbableObject? g)=>g!=null && table.TryGetValue(Cases.Id(g),out var e) && e.part;
-    internal static void Consume(PlayerControllerB p)=>p.DestroyItemInSlotAndSync(p.currentItemSlot);
+    internal static bool Matches(PlayerControllerB p,ulong id)
+    {
+        int i=p.currentItemSlot;
+        return p.ItemSlots!=null && (uint)i<(uint)p.ItemSlots.Length && AuditRules.Live(p.ItemSlots[i],id)
+            && p.currentlyHeldObjectServer==p.ItemSlots[i];
+    }
+    internal static void Consume(PlayerControllerB p,ulong id)
+    {
+        if(Matches(p,id)) p.DestroyItemInSlot(p.currentItemSlot);
+        else if(p.ItemSlots!=null)
+            for(int i=0;i<p.ItemSlots.Length;i++)
+                if(i!=p.currentItemSlot && AuditRules.Live(p.ItemSlots[i],id)) { p.DestroyItemInSlot(i); break; }
+    }
     internal static bool Third=>third;
     internal static void Toggle()=>third=!third;
     internal static int LegacyAim(PlayerControllerB p)=>0;
@@ -177,7 +195,7 @@ internal static partial class Native
     {
         var model=part?TraumaWorld.Model(p.Arg):World.Model(p.Arg);
         if(p.Peer==Cases.NoId) return;
-        if(model==null) {if(part) Remove(p.Peer);return;}
+        if(model==null) return;
         var e=new Entry {model=model,part=part,packet=p,start=Time.time};
         if(part && p.CaseId==1 && p.Stock==0)
         {
@@ -244,10 +262,14 @@ internal static partial class Native
         item.toolTips=e.part?System.Array.Empty<string>():new[]{MedicalKit.Name((Supply)p.Data)+" : [LMB]"};
         if(!e.part){item.positionOffset=Vector3.zero;item.rotationOffset=Vector3.zero;}
         g.itemProperties=item;
+        e.enemies=g.grabbableToEnemies;
+        e.grab=g.grabbable;
+        e.collisions=System.Array.ConvertAll(g.GetComponentsInChildren<Collider>(true),c=>(c,c.enabled));
+        e.renderers=System.Array.ConvertAll(g.GetComponentsInChildren<Renderer>(true),r=>(r,r.forceRenderingOff));
         g.grabbableToEnemies=false;
         foreach(var m in g.GetComponentsInChildren<Renderer>(true)) m.forceRenderingOff=true;
         var scan=g.GetComponentInChildren<ScanNodeProperties>(true);
-        if(scan!=null) {scan.headerText=item.itemName; scan.subText=""; scan.scrapValue=0;}
+        if(scan!=null) { e.scan=scan;e.title=scan.headerText;e.description=scan.subText;e.scrap=scan.scrapValue;scan.headerText=item.itemName; scan.subText=""; scan.scrapValue=0;}
         if(e.part && p.Stock==0 && !g.isHeld)
         {
             e.flying=true;
@@ -493,7 +515,7 @@ internal static partial class Native
         foreach(var id in dead)
         {
             var e=table[id];e.joint?.End();
-            if(e.item!=null) Object.Destroy(e.item);
+            RestoreItem(e);
             if(e.model!=null)
             {
                 if(e.part) TraumaWorld.Release(e.packet.Arg,e.model);
@@ -531,6 +553,20 @@ internal static partial class Native
         if(player!=null){shadows=player.shadowCastingMode;enabled=player.enabled;player.enabled=false;}
         if(arms!=null){off=arms.forceRenderingOff;arms.forceRenderingOff=true;}
     }
+    static void RestoreItem(Entry e)
+    {
+        var g=e.prop;
+        if(g!=null && e.item!=null && g.itemProperties==e.item)
+        {
+            g.itemProperties=e.original;
+            g.grabbableToEnemies=e.enemies;
+            g.grabbable=e.grab;
+            foreach(var (renderer,off) in e.renderers) if(renderer!=null) renderer.forceRenderingOff=off;
+            if(e.flying) foreach(var (collider,on) in e.collisions) if(collider!=null) collider.enabled=on;
+            if(e.scan!=null){e.scan.headerText=e.title;e.scan.subText=e.description;e.scan.scrapValue=e.scrap;}
+        }
+        if(e.item!=null) Object.Destroy(e.item);
+    }
     static PhysicMaterial? rubber;
     internal static void Clear()
     {
@@ -544,7 +580,7 @@ internal static partial class Native
         foreach(var e in table.Values)
         {
             e.joint?.End();
-            if(e.item!=null) Object.Destroy(e.item);
+            RestoreItem(e);
         }
         table.Clear();
     }

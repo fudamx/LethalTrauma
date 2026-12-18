@@ -199,8 +199,9 @@ internal static class TraumaWorld
     }
     internal static void Prepare(PlayerControllerB player,Limb limb)
     {
-        var obj=Shell();
-        buffers.Push(new Mesh());
+        Prune(ready);
+        Prune(buffers);
+        if(AuditRules.NeedWarm(buffers.Count)) buffers.Push(new Mesh());
         var skin=player.thisPlayerModel;
         if(limb==Limb.LeftLeg && skin!=null && skin.sharedMesh!=null && skin.sharedMesh.isReadable &&
             !layouts.ContainsKey((skin.sharedMesh,limb)) && preparing==null)
@@ -219,10 +220,18 @@ internal static class TraumaWorld
                 return readyLayouts;
             });
         }
-        var filter=obj.GetComponent<MeshFilter>();
-        if(filter.sharedMesh!=null) buffers.Push(filter.sharedMesh);
-        filter.sharedMesh=null;
-        ready.Push(obj);
+        if(AuditRules.NeedWarm(ready.Count)) ready.Push(Shell());
+    }
+    static void Prune<T>(Stack<T> pool) where T:UnityEngine.Object
+    {
+        foreach(var entry in pool)
+        {
+            if(entry!=null) continue;
+            var copy=pool.ToArray();
+            pool.Clear();
+            foreach(var value in copy) if(value!=null) pool.Push(value);
+            break;
+        }
     }
     // A native pickup can outlive its visual. Only detached, settled shells
     // without physics components may be used for another network object.
@@ -271,6 +280,7 @@ internal static class TraumaWorld
     internal static bool Extract(GameObject model,Transform root,Animator animator,Limb limb,SkinnedMeshRenderer skin,bool geometric)
     {
         if(skin==null || skin.sharedMesh==null) return false;
+        while(buffers.Count>0 && buffers.Peek()==null) buffers.Pop();
         var mesh=buffers.Count>0?buffers.Pop():new Mesh();
         try
         {
@@ -299,13 +309,14 @@ internal static class TraumaWorld
             for(int i=0;i<vertices.Length;i++) vertices[i]=selected[i]?vertices[i]-centre:Vector3.zero;
             mesh.vertices=vertices;
             var mats=new List<Material>(skin.sharedMaterials);
+            for(int i=0;i<mats.Count;i++) mats[i]=SuitAlbedo.Permanent(mats[i]);
             if(seams.Count>0)
             {
                 int sub=mesh.subMeshCount;
                 mesh.subMeshCount=sub+1;
                 while(mats.Count>sub)mats.RemoveAt(mats.Count-1);
-                while(mats.Count<sub)mats.Add(skin.sharedMaterial);
-                mats.Add(BloodArt.Cap() ?? skin.sharedMaterial);
+                while(mats.Count<sub)mats.Add(SuitAlbedo.Permanent(skin.sharedMaterial));
+                mats.Add(BloodArt.Cap() ?? SuitAlbedo.Permanent(skin.sharedMaterial));
             }
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
@@ -334,11 +345,26 @@ internal static class TraumaWorld
         catch(System.Exception ex){Object.Destroy(mesh);Debug.LogWarning("LT suit fallback: "+ex.Message);return false;}
     }
 
-    internal static void Spawn(int number, ulong owner, Limb limb, Vector3 end, bool animate)
+    static uint SuitKey(string name)
     {
+        uint key=2166136261;
+        foreach(char c in name) key=unchecked((key^c)*16777619);
+        return key;
+    }
+    internal static uint Appearance(ulong owner)
+    {
+        var p=World.Player(owner);
+        var list=StartOfRound.Instance?.unlockablesList?.unlockables;
+        return p!=null && list!=null && (uint)p.currentSuitID<(uint)list.Count ?
+            SuitKey(list[p.currentSuitID].unlockableName??""):0;
+    }
+    internal static void Spawn(int number, ulong owner, Limb limb, Vector3 end, bool animate,uint suitKey=0)
+    {
+        var round=StartOfRound.Instance;
+        if(round==null) return;
         if (pieces.TryGetValue(number,out var prev) && prev.Model != null) DisposeModel(prev.Model);
         var p = World.Player(owner);
-        if(p==null && StartOfRound.Instance!=null)
+        if(p==null)
             foreach(var candidate in StartOfRound.Instance.allPlayerScripts)
                 if(candidate!=null && candidate.actualClientId==owner) {p=candidate;break;}
         var start = p == null ? end : p.transform.position + Vector3.up *
@@ -353,8 +379,18 @@ internal static class TraumaWorld
             Born=Time.time - (animate ? 0f : 5f), Facing=p == null ? Quaternion.identity : p.transform.rotation };
         pieces[number] = piece;
         if(limb==Limb.Head && p!=null) model.transform.rotation=p.transform.rotation;
+        if(!animate && (p==null || suitKey!=Appearance(owner))) p=round.localPlayerController;
         if(p!=null && Snapshot(model,p,limb))
         {
+            if(!animate)
+            {
+                var renderer=model.GetComponent<MeshRenderer>();
+                var materials=renderer.sharedMaterials;
+                var list=round.unlockablesList.unlockables;
+                var match=list.Find(u=>u.suitMaterial!=null && SuitKey(u.unlockableName??"")==suitKey)
+                    ?? list.Find(u=>u.suitMaterial!=null);
+                if(match!=null && materials.Length>0) {materials[0]=match.suitMaterial;renderer.sharedMaterials=materials;}
+            }
             piece.Start=model.transform.position;
             if(!animate) model.transform.position=end;
             return;

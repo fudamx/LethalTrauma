@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.42.10")]
+[BepInPlugin(Id, "Lethal Trauma", "0.42.11")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -31,6 +31,7 @@ public sealed partial class Plugin : BaseUnityPlugin
     private bool inOrbit;
     private int catalogCount = -1;
     private FieldSession? field;
+    internal void HostDamage(ulong actor)=>field?.DamageEvent(actor);
     partial void RestoreCargo(FieldSession session);
     partial void UpdateStains(PlayerControllerB? player,FieldSession session);
     partial void ClearStains();
@@ -145,8 +146,17 @@ public sealed partial class Plugin : BaseUnityPlugin
             Instance = this;
             InstallLatePose();
             patches = new Harmony(Id);
-            patches.PatchAll(typeof(Plugin).Assembly);
-            Logger.LogInfo("Lethal Trauma 0.42.10 loaded.");
+            foreach(var type in typeof(Plugin).Assembly.GetTypes())
+            {
+                if(!type.IsDefined(typeof(HarmonyPatch),false)) continue;
+                try { patches.CreateClassProcessor(type).Patch(); }
+                catch(Exception error) when(AuditRules.Optional(type))
+                {
+                    PatchFailed(type);
+                    Logger.LogWarning($"LT optional patch {type.FullName} skipped: {error}");
+                }
+            }
+            Logger.LogInfo("Lethal Trauma 0.42.11 loaded.");
         }
         catch (Exception ex)
         {
@@ -160,6 +170,7 @@ public sealed partial class Plugin : BaseUnityPlugin
     private ConfigEntry<int> Threshold(string name, int hp, string info) =>
         Config.Bind(Sections.Group("Trauma",name),name, hp, new ConfigDescription(info, new AcceptableValueRange<int>(1, 100)));
 
+    static partial void PatchFailed(Type type);
     private void OnDestroy()
     {
         ReleaseAudio();
@@ -493,6 +504,7 @@ public sealed partial class Plugin : BaseUnityPlugin
             catalogCount = -1;
             if (round == null || !Wire.Ready) return;
         }
+        field?.AdvanceEnemies();
         if (owner != null && !owner.isPlayerDead && Body.Terminal && pendingDeath != null)
         {
             if (Landed() && !Body.Countdown(Time.deltaTime)) { field?.Publish(Body.State()); return; }

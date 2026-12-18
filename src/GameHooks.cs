@@ -13,6 +13,15 @@ internal static class NewDay
     private static void Postfix() => Plugin.Instance?.Body.NextDay();
 }
 
+[HarmonyPatch(typeof(PlayerControllerB),"DamagePlayerClientRpc")]
+internal static class HostDamageEvent
+{
+    static void Postfix(PlayerControllerB __instance,int __0)
+    {
+        if(__0>0) Plugin.Instance?.HostDamage(__instance.actualClientId);
+    }
+}
+
 [HarmonyPatch(typeof(PlayerControllerB), "DamagePlayer")]
 internal static class DamageHook
 {

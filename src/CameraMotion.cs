@@ -22,8 +22,9 @@ public sealed partial class Plugin
         if(owner==null || !owner.IsOwner || !owner.isPlayerControlled || owner.isPlayerDead ||
             owner.gameplayCamera==null) return;
         var view=owner.gameplayCamera.transform;
-        if(!Native.Third && !owner.inTerminalMenu && !owner.inSpecialInteractAnimation && !owner.IsInspectingItem)
-            HeadMotion.FrameView(owner);
+        if(!Native.Third)
+            HeadMotion.FrameView(owner,!owner.inTerminalMenu && !owner.inSpecialInteractAnimation &&
+                !owner.isClimbingLadder && !owner.IsInspectingItem);
         var feet=owner.transform.position;
         var target=view.position;
         target.y=MotionRules.FloorHeight(target.y,feet.y);
@@ -78,12 +79,16 @@ internal static class HeadMotion
     static float baseFov;
     static Camera? projected;
     static Matrix4x4 adjusted;
-    internal static void FrameView(PlayerControllerB player)
+    internal static void FrameView(PlayerControllerB player,bool motion)
     {
         var cam=player.gameplayCamera;
         if(!cam.enabled || cam.orthographic || cam.stereoEnabled || cam.usePhysicalProperties) return;
+        var expected=Matrix4x4.Perspective(cam.fieldOfView,cam.aspect,cam.nearClipPlane,cam.farClipPlane);
+        var actual=cam.projectionMatrix;
+        for(int i=0;i<16;i++)
+            if(!AuditRules.Stock(actual[i],expected[i])) return;
         var f=GlassRules.ViewFov(cam.fieldOfView,0);
-        if(cam.fieldOfView>71 || (cam.fieldOfView<66 && cam.fieldOfView>65.95f)) cam.fieldOfView=f;
+        if(motion && Gain>0 && (cam.fieldOfView>71 || (cam.fieldOfView<66 && cam.fieldOfView>65.95f))) cam.fieldOfView=f;
         // The game stretches its 4:3 buffer to the entire display. Keep the
         // buffer and Camera.aspect intact. Only correct a stock perspective.
         if(cam.targetTexture!=null && Screen.width>0 && Screen.height>0)
@@ -98,7 +103,7 @@ internal static class HeadMotion
                 cam.projectionMatrix=adjusted=m;
             }
         }
-        Visor.FrameRim(player,cam);
+        if(motion) Visor.FrameRim(player,cam);
     }
     static Transform? guarded;
     static Vector3 unguarded;
@@ -118,7 +123,7 @@ internal static class HeadMotion
 
     internal static void Restore()
     {
-        if(projected!=null && projected.projectionMatrix==adjusted) projected.ResetProjectionMatrix();
+        if(projected!=null && projected.projectionMatrix.Equals(adjusted)) projected.ResetProjectionMatrix();
         projected=null;
         Visor.RestoreRim();
         if(camera==null) return;

@@ -393,6 +393,27 @@ internal static partial class Visor
     static GameObject? proxy;
     static SkinnedMeshRenderer? suit;
     internal static bool Visible {get;private set;}
+    static readonly System.Collections.Generic.List<CanvasGroup> groups=new();
+    static bool CanDisplay(TextMeshProUGUI label)
+    {
+        if(!label.isActiveAndEnabled || !label.gameObject.activeInHierarchy ||
+            label.canvas==null || !label.canvas.isActiveAndEnabled || !label.canvas.rootCanvas.isActiveAndEnabled) return false;
+        float opacity=label.color.a;
+        for(var t=label.transform;t!=null;t=t.parent)
+        {
+            t.GetComponents(groups);
+            bool stop=false;
+            foreach(var group in groups)
+            {
+                if(!group.isActiveAndEnabled) continue;
+                opacity*=group.alpha;
+                stop|=group.ignoreParentGroups;
+            }
+            groups.Clear();
+            if(stop) break;
+        }
+        return AuditRules.Visible(label.gameObject.activeInHierarchy,opacity);
+    }
     internal static bool Submerged(PlayerControllerB p)=>p.isUnderwater && HUDManager.Instance!=null && HUDManager.Instance.setUnderwaterFilter;
     internal static void BeginFrame()
     {
@@ -498,13 +519,13 @@ internal static partial class Visor
             var text=$"{(b.Life.Holding?"HOLD":"Air")} {b.Life.AirGauge} [{inhale}]    Blink {b.Life.EyeCue} [{blink}]\n{b.Life.PulseText}\n{hint}";
             if(line.text!=text) line.text=text;
         }
-        Visible=true;
+        Visible=CanDisplay(line);
     }
     internal static void Body(PlayerControllerB p)
     {
         var original=p.thisPlayerModel;
         if(original==null || original.sharedMesh==null) return;
-        if(Rig.External(original)) return;
+        if(Rig.External(original)) { if(suit!=null) suit.enabled=false; return; }
         if(proxy==null)
         {
             proxy=new GameObject("LT external suit");

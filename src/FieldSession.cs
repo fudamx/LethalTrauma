@@ -99,6 +99,7 @@ internal sealed partial class FieldSession
     internal void Close()
     {
         wire.Close();
+        gates.Clear();damageUntil.Clear();
         pendingUntil=0;
         pendingTicket=0;
         applied.Clear();
@@ -121,7 +122,7 @@ internal sealed partial class FieldSession
     {
         if(wire.Server)
         {
-            members.Remove(id);
+            members.Remove(id);gates.Remove(id);damageUntil.Remove(id);
             foreach(var member in members.Values)
                 if(member.Begin.Op==Op.Begin && member.Begin.Peer==id) member.Begin=default;
             // A tactical litter can still be dragged by the lead when its helper leaves.
@@ -287,12 +288,16 @@ internal sealed partial class FieldSession
     internal void Motion(Packet msg) { if(wire.Server) wire.Broadcast(msg); }
     private void Announce(Packet msg)
     {
+        if(msg.Detail.High!=0 && msg.Op is Op.Treated or Op.Taken or Op.Inventory or Op.Spawn or Op.RescueAction) decision=msg;
         wire.Broadcast(msg);
         Client(msg);
     }
 
     private void Reply(ulong id, Packet msg)
     {
+        if(snapshot==0) return;
+        if(snapshot>0) snapshot--;
+        if(msg.Op==Op.Rejected) decision=msg;
         if (id == Id) Client(msg);
         else wire.To(id, msg);
     }
@@ -308,7 +313,7 @@ internal sealed partial class FieldSession
 
     // Only the host creates and changes the inventory attached to a physical game object.
     partial void CareSound(ulong actor,Care care);
-    private void Host(ulong sender, Packet p)
+    private void Handle(ulong sender, Packet p)
     {
         p.Actor = sender;
         if(p.Op==Op.RescueAction){ HandleRescue(sender,p); return; }
@@ -353,6 +358,16 @@ internal sealed partial class FieldSession
             // A status can precede its PlayerController. Consume loss flags only after spawning.
             entry.Seen=Time.time;
             var incoming=(Report)p.Data & Report.All;
+            if(sender!=Id)
+            {
+                const Report critical=Report.Loss|Report.Head|Report.Spring;
+                var added=(incoming & critical) & ~entry.processed;
+                if(added!=0 && (!damageUntil.TryGetValue(sender,out float until) || Time.time>until))
+                    incoming &= ~added;
+                else if(added!=0 && player!=null) damageUntil.Remove(sender);
+                if(player!=null && (player.isPlayerDead || !player.isPlayerControlled)) incoming&=~Report.Active;
+                if((incoming&Report.Head)==0) incoming&=~Report.Spring;
+            }
             if((entry.State&Report.Treating)!=0 && (incoming&Report.Treating)==0) entry.Begin=default;
             entry.State=incoming;
             if((incoming&Report.Active)==0){entry.dirty=false;entry.nextStain=0;}
@@ -365,20 +380,27 @@ internal sealed partial class FieldSession
             entry.State &= ~entry.Awaiting;
             if (fresh)
             {
-                if(sender!=Id)
+                PurgeMissing();
+                snapshot=512;
+                try
                 {
-                    ReplayTraces(sender);
-                    ReplayBay(sender);
-                    foreach(var pair in stains)
-                        if((Read(pair.Key)&Report.Active)!=0)
-                            Reply(sender,new Packet{Op=Op.Stain,Actor=pair.Key,Peer=pair.Value});
+                    // Replicate inventory and live cargo before cosmetic history.
+                    SendTransfers(sender);
+                    foreach(var pair in tanks) Reply(sender,pair.Value.State(pair.Key));
+                    foreach (var kit in CasesByItem.Live()) Reply(sender, Snapshot(kit));
+                    foreach (var existing in drops.Values)
+                        Reply(sender, new Packet { Op = Op.Spawn, Actor = ulong.MaxValue, CaseId = Cases.NoId,
+                            Peer = existing.Peer, Data = existing.Data, Arg = existing.Arg, Point = existing.Point });
+                    if(sender!=Id)
+                    {
+                        ReplayBay(sender);
+                        foreach(var pair in stains)
+                            if((Read(pair.Key)&Report.Active)!=0)
+                                Reply(sender,new Packet{Op=Op.Stain,Actor=pair.Key,Peer=pair.Value});
+                        ReplayTraces(sender);
+                    }
                 }
-                SendTransfers(sender);
-                foreach(var pair in tanks) Reply(sender,pair.Value.State(pair.Key));
-                foreach (var kit in CasesByItem.Live()) Reply(sender, Snapshot(kit));
-                foreach (var existing in drops.Values)
-                    Reply(sender, new Packet { Op = Op.Spawn, Actor = ulong.MaxValue, CaseId = Cases.NoId,
-                        Peer = existing.Peer, Data = existing.Data, Arg = existing.Arg, Point = existing.Point });
+                finally { snapshot=-1; }
             }
             if (player != null)
             {
@@ -443,7 +465,8 @@ internal sealed partial class FieldSession
         if(treating && p.Peer!=Training.Id && ((Care)p.Data==Care.Tank || (Care)p.Data==Care.Oxygen))
         { Reject(sender,ticket); return; }
         if(treating && !free && (!drops.TryGetValue(p.Arg,out var supply) ||
-            supply.Peer!=Cases.Id(held) || p.CaseId!=supply.Peer ||
+            !supplies.TryGetValue(supply.Peer,out var live) || live.Arg!=p.Arg ||
+            !Native.Matches(player,supply.Peer) || supply.Peer!=Cases.Id(held) || p.CaseId!=supply.Peer ||
             MedicalKit.Required((Care)p.Data)!=(Supply)supply.Data))
         { Reject(sender,ticket); return; }
         if (!treating && (active == null || active.Id != p.CaseId || active.Pack() != p.Stock))
@@ -531,7 +554,7 @@ internal sealed partial class FieldSession
                 if (c == Care.Wake) recipient.State &= ~Report.Eyes;
                 if (c == Care.Ship) recipient.State = Report.Active | Report.Ship;
                 Announce(new Packet { Op = Op.Treated, Actor = sender, Peer = p.Peer, Data = (int)c,
-                    Stock=p.Stock, CaseId = Cases.NoId, Arg=free?-1:p.Arg, Detail=new Anatomy{High=ticket} });
+                    Stock=p.Stock, CaseId = Cases.NoId, Arg=free?-1:p.Arg, Detail=new Anatomy{High=ticket,Low=p.CaseId} });
                 return;
             case Op.Take:
             case Op.Drop:
@@ -664,10 +687,8 @@ internal sealed partial class FieldSession
                 if(p.Arg>0)
                 {
                     var healer=World.Player(p.Actor);
-                    var current=Cases.Id(Cases.Held(healer));
-                    bool consume=mine && healer!=null && supplies.TryGetValue(current,out var used) && used.Arg==p.Arg;
-                    if(!Forget(p.Arg)) return;
-                    if(consume) Native.Consume(healer!);
+                    // A late observer can lack the prop. The host decision still applies to the patient.
+                    if(Forget(p.Arg) && healer!=null) Native.Consume(healer,p.Detail.Low);
                 }
                 CareSound(p.Actor,(Care)p.Data);
                 if (p.Peer == Id)

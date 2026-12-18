@@ -63,7 +63,7 @@ internal sealed partial class FieldSession
             var flag = TraumaState.Flag((Limb)i);
             if ((now & ~prior & flag) == 0) continue;
             var point = TraumaWorld.Landing(sender, (Limb)i);
-            var part=new Packet { Op=Op.Part, Actor=sender, Peer=Native.Create(point), Detail=new Anatomy{Low=SeverRules.Encode(impulse)}, Arg=++nextPart, Data=i, Point=point };
+            var part=new Packet { Op=Op.Part, Actor=sender, Peer=Native.Create(point), Detail=new Anatomy{Low=SeverRules.Encode(impulse),High=TraumaWorld.Appearance(sender)}, Arg=++nextPart, Data=i, Point=point };
             Announce(Native.PackLanding(part));
         }
     }
@@ -95,9 +95,11 @@ internal sealed partial class FieldSession
     {
         if (msg.Op == Op.Part)
         {
-            parts[msg.Arg] = msg;
+            if(StartOfRound.Instance==null || msg.Peer==Cases.NoId || parts.ContainsKey(msg.Arg)) return;
+            var encoded=msg;
             msg=Native.UnpackLanding(msg);
-            TraumaWorld.Spawn(msg.Arg, msg.Actor, (Limb)msg.Data, msg.Point, msg.Stock == 0);
+            TraumaWorld.Spawn(msg.Arg, msg.Actor, (Limb)msg.Data, msg.Point, msg.Stock == 0,(uint)msg.Detail.High);
+            parts[msg.Arg]=encoded;
             Native.Register(msg,true);
             if(msg.Stock==0) FreshCut(msg);
             return;
@@ -202,10 +204,24 @@ internal sealed partial class FieldSession
         Announce(new Packet { Op=Op.CarryState, Actor=sender, Arg=-1, Point=point });
     }
 
+    readonly List<int> stale=new();
+    private void PurgeMissing()
+    {
+        stale.Clear();
+        foreach(var pair in parts)
+            if(!AuditRules.Live(World.ObjectById(pair.Value.Peer),pair.Value.Peer)) stale.Add(pair.Key);
+        foreach(int id in stale) parts.Remove(id);
+        stale.Clear();
+        foreach(var pair in drops)
+            if(!AuditRules.Live(World.ObjectById(pair.Value.Peer),pair.Value.Peer)) stale.Add(pair.Key);
+        foreach(int id in stale) {drops.Remove(id);Forget(id);}
+        CasesByItem.ForgetDespawned();
+    }
     private void Sweep()
     {
         if (Time.time < nextSweep) return;
         nextSweep = Time.time + .2f;
+        PurgeMissing();
         releaseQueue.Clear();
         foreach (var x in loads)
         {

@@ -14,6 +14,21 @@ void Check(bool condition, string description)
     Console.WriteLine("OK  " + description);
 }
 {
+    Check(AuditRules.Unique(1) && !AuditRules.Unique(0) && !AuditRules.Unique(2),"LT-01 ambiguous cargo anchors");
+    Check(AuditRules.NeedWarm(4) && !AuditRules.NeedWarm(5) && !AuditRules.NeedWarm(8),"LT-02 warm capacity");
+    var prop=new GrabbableObject{NetworkObjectId=81,IsSpawned=true};
+    Check(AuditRules.Live(prop,81) && !AuditRules.Live(prop,82),"LT-04 exact object");
+    prop.IsSpawned=false;
+    Check(!AuditRules.Live(prop,81),"LT-03 despawn");
+    Check(AuditRules.Optional(typeof(MovementHook)) && !AuditRules.Optional(typeof(DamageHook)),"LT-05 optional patches");
+    Check(Math.Abs(1f/GlassRules.HorizontalProjection(1,2560,1440)-16f/9)<.00001f,"LT-06 widescreen");
+    Check(!AuditRules.Stock(-1.04f,-1.001f),"LT-07 external depth");
+    Check(!AuditRules.Visible(false,1) && !AuditRules.Visible(true,0) && AuditRules.Visible(true,1),"LT-08 canvas visibility");
+    var gate=new HostGate();
+    for(ulong i=1;i<=70;i++) {gate.Begin(i,out _);gate.Remember(i,new Packet{Arg=(int)i});}
+    Check(!gate.Begin(70,out var priorDecision) && priorDecision.Arg==70 && !gate.Begin(1,out _),"LT-S03 bounded replay");
+    for(int i=0;i<32;i++) gate.Admit(1,true);
+    Check(!gate.Admit(1,true) && gate.Admit(2,true),"LT-S02 telemetry quota");
     var rng428=new System.Random(428);
     foreach(int size in new[]{11,50,189,778,937,8000})
     {
@@ -1276,6 +1291,18 @@ NetworkManager.Singleton = host;
 Tick();
 patientLink.Publish(patient.State());
 var stainHost=(FieldSession)typeof(Plugin).GetField("field",BindingFlags.NonPublic|BindingFlags.Instance)!.GetValue(plugin)!;
+{
+    var retained=Example(7201,"test cargo");
+    var gone=Example(7202,"test gone");
+    stainHost.Deliver(retained.NetworkObjectId,Supply.Bandage,default);
+    stainHost.Deliver(gone.NetworkObjectId,Supply.Bandage,default);
+    gone.IsSpawned=false;
+    typeof(FieldSession).GetMethod("PurgeMissing",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(stainHost,null);
+    Check(stainHost.Held(retained)==Supply.Bandage && stainHost.Held(gone)==Supply.Empty,"LT-03 keep live ship cargo only");
+    retained.IsSpawned=false;
+    World.items.Remove(7201);
+    World.items.Remove(7202);
+}
 patient.Life.Pressure=.92f;
 patientLink.Publish(patient.State());
 Check(stainHost.Voice(15)==.65f && stainHost.Stage(15)==StressStage.Panic,"stage change bypasses status heartbeat");
@@ -1621,7 +1648,12 @@ Tick();
 {
     plugin.Body.Reset();
     patient.Reset();
+    var oldPart=TraumaWorld.last;
     patient.Sever(Limb.RightArm);
+    patientLink.Publish(patient.State());
+    Check(TraumaWorld.last==oldPart && stainHost.Missing(15)==0,"LT-S01 unconfirmed telemetry cannot create a limb");
+    stainHost.DamageEvent(15);
+    Time.time+=1.1f;
     patientLink.Publish(patient.State());
     World.lookingAt=other;
     World.aimedSite=Site.RightForearm;
@@ -1951,6 +1983,7 @@ Tick();
 Check(!plugin.Body.Carrying && !patient.Carried,"uninjured passenger released on waking");
 int beforeSpawn=TraumaWorld.last;
 World.players.Remove(15);
+stainHost.DamageEvent(15);
 patient.Sever(Limb.RightLeg);
 patientLink.Publish(patient.State());
 Check(TraumaWorld.last==beforeSpawn,"defer spawn while player object is missing");

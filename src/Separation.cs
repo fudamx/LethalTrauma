@@ -23,7 +23,6 @@ internal sealed partial class Trails
         internal MaskedPlayerEnemy? enemy;
         internal JointMotion? bend;
         internal Transform? hand;
-        internal bool requested;
         internal Vector3 end,impulse;
         internal Limb limb;
         internal float age,next,nextPart;
@@ -258,11 +257,7 @@ internal sealed partial class Trails
                 if(j.part!=null && j.age>10) RemoveEnemyPart(j);
                 if(j.age<4) j.bend?.Step(Vector3.zero);
                 j.flowing=j.age<18;
-                if(j.age>=18 && j.enemy.IsOwner && !j.requested)
-                {
-                    j.requested=true;
-                    j.enemy.KillEnemyOnOwnerClient();
-                }
+                if(j.age>=18) {jets.RemoveAt(i);continue;}
                 if(j.age<18 && j.age>=j.next)
                 {
                     float pressure=TraceRules.Pressure(j.age,135);
@@ -399,12 +394,33 @@ public sealed partial class Plugin
 {
     internal void MaskedHit(MaskedPlayerEnemy enemy,Vector3 hit)
     {
-        field?.EmitTrace(new Packet{Op=Op.MaskedCut,Actor=enemy.NetworkObjectId,Point=hit.normalized,
+        if(field==null || !field.ScheduleDeath(enemy)) return;
+        field.EmitTrace(new Packet{Op=Op.MaskedCut,Actor=enemy.NetworkObjectId,Point=hit.normalized,
             Data=(int)(Vector3.Dot(enemy.transform.right,hit)>0?Limb.LeftArm:Limb.RightArm)});
     }
 }
 internal sealed partial class FieldSession
 {
+    readonly Dictionary<ulong,(MaskedPlayerEnemy enemy,float due)> masked=new();
+    readonly List<ulong> expired=new();
+    internal bool ScheduleDeath(MaskedPlayerEnemy enemy)=>wire.Server && enemy.IsSpawned &&
+        masked.TryAdd(enemy.NetworkObjectId,(enemy,Time.time+18f));
+    partial void TickMasked()
+    {
+        if(!wire.Server || masked.Count==0) return;
+        expired.Clear();
+        foreach(var pair in masked)
+        {
+            var (enemy,due)=pair.Value;
+            if(enemy!=null && enemy.IsSpawned && enemy.NetworkObjectId==pair.Key && !enemy.isEnemyDead)
+            {
+                if(Time.time<due) continue;
+                enemy.KillEnemyClientRpc(false);
+            }
+            expired.Add(pair.Key);
+        }
+        foreach(var id in expired) masked.Remove(id);
+    }
     partial void ReceiveMasked(Packet p)=>Plugin.Instance?.trails.Masked(p);
 }
 internal sealed partial class Trails

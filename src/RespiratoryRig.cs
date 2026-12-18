@@ -106,12 +106,13 @@ internal sealed class RespiratoryRig
     {
         var root=p.thisPlayerModel!=null?p.thisPlayerModel.rootBone:null;
         var view=local && p.thisPlayerModelArms!=null?p.thisPlayerModelArms.rootBone:null;
+        if(view==root) view=null;
         if(root!=body || view!=arms)
         {
             foreach(var bone in bones) bone.Restore();
             bones.Clear();
             Bind(body=root);
-            Bind(arms=view==root?null:view);
+            Bind(arms=view);
         }
         foreach(var bone in bones) bone.Apply(amplitude);
     }

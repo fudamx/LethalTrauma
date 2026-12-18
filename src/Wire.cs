@@ -12,6 +12,7 @@ internal sealed class Wire
     const int BreathBytes=1+8+2;
     const int StainBytes=1+8+6;
     private const int Bytes = 4 + 24 + 12 + 12 + 16;
+    readonly StartOfRound scene=StartOfRound.Instance;
     private readonly NetworkManager? net = NetworkManager.Singleton;
     private CustomMessagingManager? manager;
     private Action<ulong, Packet>? deliver;
@@ -91,7 +92,7 @@ internal sealed class Wire
     }
     private void Receive(ulong sender, FastBufferReader buffer)
     {
-        if(manager==null || net==null || !net.IsListening) return;
+        if(!IsCurrent || scene==null || scene!=StartOfRound.Instance) return;
         if(!Server && sender!=NetworkManager.ServerClientId) return;
         if(buffer.Length-buffer.Position==BreathBytes)
         {

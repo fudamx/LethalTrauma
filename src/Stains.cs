@@ -360,6 +360,17 @@ internal sealed partial class Trails
         originalLayers.TryAdd(r,(mask&BloodBit)!=0);
         r.renderingLayerMask=WithBlood(mask,receive);
     }
+    internal void TouchReceiver(Collider collider)
+    {
+        var r=collider.GetComponentInParent<MeshRenderer>()??collider.GetComponentInChildren<MeshRenderer>();
+        if(r!=null && SolidSurface.Environment(r)) SetReceiver(r,true);
+        if(collider is TerrainCollider && collider.TryGetComponent<Terrain>(out var t) && SolidSurface.Environment(t))
+        {
+            uint mask=t.renderingLayerMask;
+            originalTerrain.TryAdd(t,(mask&BloodBit)!=0);
+            t.renderingLayerMask=WithBlood(mask,true);
+        }
+    }
     void PrepareLayers(PlayerControllerB[] players)
     {
         foreach(var player in players)
@@ -372,8 +383,10 @@ internal sealed partial class Trails
             if(item!=null) Exclude(item);
         }
         int count=UnityEngine.SceneManagement.SceneManager.sceneCount;
-        if(count==scenes) return;
-        scenes=count;
+        int signature=count;
+        for(int i=0;i<count;i++) signature=unchecked(signature*31+UnityEngine.SceneManagement.SceneManager.GetSceneAt(i).handle);
+        if(signature==scenes) return;
+        scenes=signature;
         foreach(var r in Object.FindObjectsOfType<Renderer>(true))
         {
             SetReceiver(r,r is MeshRenderer && SolidSurface.Environment(r));
@@ -691,7 +704,7 @@ internal sealed partial class Trails
             var state=self?body.State():link.Read(p.actualClientId);
             if((state&Report.Active)==0)
             {
-                if(crew.TryGetValue(p,out var inactive)) inactive.albedo?.Hide();
+                if(crew.TryGetValue(p,out var inactive)) {inactive.albedo?.Close();inactive.albedo=null;}
                 continue;
             }
             if(!crew.TryGetValue(p,out var w)) crew[p]=w=new Wear();
@@ -731,7 +744,7 @@ internal sealed partial class Trails
             ulong levels=self?contact.Packed:link.Stains(p.actualClientId);
             if(levels!=0 && scale>0 && (state&Report.Head)==0)
                 (w.albedo??=new SuitAlbedo()).ShowSkin(p.transform,p.playerBodyAnimator,p.thisPlayerModel,levels,state);
-            else w.albedo?.Hide();
+            else { w.albedo?.Close(); w.albedo=null; }
             if(scale<=0 || (state&Report.Head)!=0) continue;
             for(int i=0;i<(int)Site.None;i++) w.damage.Record((Site)i,chart[(Site)i]);
             if((state&Report.Down)!=0) continue;
@@ -890,6 +903,7 @@ internal static class SolidSurface
             }
             nearest=h.distance;hit=h;
         }
+        if(blood && nearest<float.MaxValue) Plugin.Instance?.trails.TouchReceiver(hit.collider);
         return nearest<float.MaxValue;
     }
 }
@@ -1169,9 +1183,12 @@ internal sealed class SuitAlbedo
         };
         surface=new Material(original){name=original.name+" (LT stained)"};
         surface.SetTexture(BaseMap,composite);
+        cleanMaterials[surface]=original;
         previous=0;next=0;
     }
 
+    static readonly Dictionary<Material,Material> cleanMaterials=new();
+    internal static Material Permanent(Material value)=>value!=null && cleanMaterials.TryGetValue(value,out var clean)?clean:value!;
     internal void Hide()=>Close();
 
     static Color32[] BlendPixels(byte[] zones,float[] pattern,ulong packed,Report loss,Color32[] pixels)
@@ -1243,7 +1260,7 @@ internal sealed class SuitAlbedo
         if(baking!=null){baking=null;pixels=new Color32[N*N];}
         // A wardrobe swap may already have replaced our material.
         if(target!=null && surface!=null && target.sharedMaterial==surface) target.sharedMaterial=original;
-        if(surface!=null) Object.Destroy(surface);
+        if(surface!=null) {cleanMaterials.Remove(surface);Object.Destroy(surface);}
         if(blend!=null) Object.Destroy(blend);
         if(mask!=null) Object.Destroy(mask);
         if(composite!=null) { composite.Release(); Object.Destroy(composite); }

@@ -73,7 +73,12 @@ namespace Unity.Netcode
         {
             LastLength=(int)buffer.stream.Length;
             if (NetworkManager.clients[receiver].CustomMessagingManager.routes.TryGetValue(route, out var receive))
-                receive(id, new FastBufferReader(buffer.stream.ToArray()));
+                {
+                    var prior=NetworkManager.Singleton;
+                    NetworkManager.Singleton=NetworkManager.clients[receiver];
+                    try {receive(id, new FastBufferReader(buffer.stream.ToArray()));}
+                    finally {NetworkManager.Singleton=prior;}
+                }
         }
     }
 }

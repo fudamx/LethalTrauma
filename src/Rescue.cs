@@ -61,6 +61,7 @@ internal sealed partial class FieldSession
     internal void SendRescue(RescueAction op,ulong patient=0,int arg=0)
     {
         var p=new Packet{Op=Op.RescueAction,Data=(int)op,Peer=patient,Arg=arg};
+        if(op==RescueAction.Restock) {p.CaseId=Cases.Id(Cases.Held(World.Player(Id)));p.Detail.High=++nextTicket;}
         if(wire.Server) Host(Id,p);
         else wire.ToHost(p);
     }

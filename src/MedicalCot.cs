@@ -49,11 +49,13 @@ internal sealed class MedicalCot : MonoBehaviour
     [HarmonyPatch(typeof(GameNetworkManager),"Start")]
     static class Network
     {
+        static GameObject? holder;
         static void Postfix(GameNetworkManager __instance)
         {
             var net=__instance.GetComponent<NetworkManager>();
             if(net==null || (registered==net && prefab!=null)) return;
-            var holder=new GameObject("LT furniture templates");
+            if(holder!=null) Object.Destroy(holder);
+            holder=new GameObject("LT furniture templates");
             holder.SetActive(false);
             Object.DontDestroyOnLoad(holder);
             prefab=new GameObject("LT Medical Cot");
@@ -91,7 +93,8 @@ internal sealed class MedicalCot : MonoBehaviour
         {
             if(prefab==null) return;
             var list=__instance.unlockablesList.unlockables;
-            index=list.FindIndex(i=>i.prefabObject==prefab);
+            index=list.FindIndex(i=>i.prefabObject==prefab || i.unlockableName==Title);
+            if(index>=0) list[index].prefabObject=prefab;
             if(index<0)
             {
                 index=list.Count;

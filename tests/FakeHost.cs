@@ -15,6 +15,7 @@ namespace BepInEx
         public class Log
         {
             public readonly System.Collections.Generic.List<string> entries = new();
+            public void LogWarning(string text)=>Console.WriteLine(text);
             public void LogInfo(string text) { entries.Add(text); Console.WriteLine(text); }
             public void LogError(string text) => Console.Error.WriteLine(text);
         }
@@ -222,6 +223,7 @@ namespace GameNetcodeStuff
         public bool inSpecialMenu, isTypingChat, inTerminalMenu, isClimbingLadder, twoHanded, isSprinting;
         public GrabbableObject? currentlyHeldObjectServer;
         public GrabbableObject?[] ItemSlots = new GrabbableObject?[4];
+        public void DamagePlayerClientRpc(int damage,int health){}
         public int health = 100, jumps, drops;
         public float movementSpeed = 5, sprintMultiplier = 2, velocity;
         public QuickMenuManager quickMenuManager = new();
@@ -357,8 +359,10 @@ namespace LethalTrauma
     internal static class Native
     {
         public static bool Part(GrabbableObject? g)=>false;
-        public static void Consume(PlayerControllerB p)
+        public static bool Matches(PlayerControllerB p,ulong id)=>AuditRules.Live(p.currentlyHeldObjectServer,id);
+        public static void Consume(PlayerControllerB p,ulong id)
         {
+            if(!Matches(p,id))return;
             p.currentlyHeldObjectServer!.IsSpawned=false;
             p.currentlyHeldObjectServer=null;
             p.isHoldingObject=false;
@@ -372,7 +376,7 @@ namespace LethalTrauma
         public static int LegacyAim(PlayerControllerB p)=>TraumaWorld.aimed;
         public static Packet PackLanding(Packet p)=>p;
         public static Packet UnpackLanding(Packet p)=>p;
-        static ulong next=8000; public static ulong Create(Vector3 v)=>next++;
+        static ulong next=8000; public static ulong Create(Vector3 v){var id=next++;World.items[id]=new GrabbableObject{NetworkObjectId=id,IsSpawned=true};return id;}
         public static bool Reachable(ulong id,ulong n,Vector3 v)=>World.near;
         public static void Register(Packet p,bool b){}
         public static void Motion(Packet p){}
@@ -405,7 +409,8 @@ namespace LethalTrauma
         public static bool Together(ulong a, ulong b) => together;
         public static Vector3 Landing(ulong owner, Limb part) => default;
         public static Vector3 LastPoint(int id, Vector3 fallback) => fallback;
-        public static void Spawn(int id,ulong owner,Limb part,Vector3 point,bool animate) => last=id;
+        public static uint Appearance(ulong id)=>0;
+        public static void Spawn(int id,ulong owner,Limb part,Vector3 point,bool animate,uint suit=0) => last=id;
         public static void SetHolder(int id,ulong h,Vector3 point) => holder=h;
     }
 

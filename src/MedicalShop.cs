@@ -35,8 +35,11 @@ internal static class MedicalShop
     }
     static bool Bag(Item i)=>i!=null && (i.itemId==492016 || i.itemName=="Medic Bag" || i.itemName=="Medkit");
 
+    static bool compatible;
+    internal static void Disable()=>compatible=false;
     static void Install(Terminal t)
     {
+        if(!compatible) return;
         if(t.terminalNodes==null || t.buyableItemsList==null || StartOfRound.Instance?.allItemsList==null) return;
         var list=StartOfRound.Instance.allItemsList.itemsList;
         var template=list.FirstOrDefault(x=>x!=null && !x.twoHanded && x.spawnPrefab!=null &&
@@ -147,11 +150,15 @@ internal static class MedicalShop
             var codes=instructions.ToList();
             int prefab=codes.FindIndex(c=>c.LoadsField(AccessTools.Field(typeof(Item),"spawnPrefab")));
             int spawn=codes.FindIndex(c=>c.operand is MethodInfo m && m.DeclaringType==typeof(NetworkObject) && m.Name=="Spawn");
-            if(prefab<0 || spawn<=prefab || spawn+1>=codes.Count || !codes[spawn+1].IsLdloc())
+            compatible=false;
+            if(!AuditRules.Unique(codes.Count(c=>c.LoadsField(AccessTools.Field(typeof(Item),"spawnPrefab")))) ||
+                !AuditRules.Unique(codes.Count(c=>c.operand is MethodInfo m && m.DeclaringType==typeof(NetworkObject) && m.Name=="Spawn")) ||
+                prefab<0 || spawn<=prefab || spawn+1>=codes.Count || !codes[spawn+1].IsLdloc())
             { Debug.LogWarning("[LT shop] Unknown dropship layout");return codes; }
             codes.InsertRange(spawn+1,new[]{new CodeInstruction(OpCodes.Ldloc,ordered),codes[spawn+1].Clone(),
                 new CodeInstruction(OpCodes.Call,AccessTools.Method(typeof(Delivery),nameof(Register)))});
             codes.InsertRange(prefab,new[]{new CodeInstruction(OpCodes.Dup),new CodeInstruction(OpCodes.Stloc,ordered)});
+            compatible=true;
             return codes;
         }
     }

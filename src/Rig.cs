@@ -418,7 +418,8 @@ internal sealed partial class Rig
             {
                 if(Time.frameCount-lastExternalFrame>1) { lastSeen=Time.time; fallback=false; }
                 lastExternalFrame=Time.frameCount;
-                if(fallback) return false;
+                if(fallback && !proxy.isVisible && !skin.isVisible && Time.time-lastSeen<1f) return false;
+                if(fallback) { fallback=false; lastSeen=Time.time; }
                 if(proxy.isVisible) lastSeen=Time.time;
                 if(Time.time-lastSeen>.4f)
                 {
