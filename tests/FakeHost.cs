@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using GameNetcodeStuff;
 using UnityEngine;
 
+namespace LethalTrauma { internal static class BodyPaperdollWidget { public static void Close(){} public static void Draw(object player,TraumaState body){} } }
 namespace BepInEx
 {
     public sealed class BepInPlugin : Attribute { public BepInPlugin(string id, string name, string version) {} }

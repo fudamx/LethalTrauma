@@ -7,6 +7,38 @@ using Unity.Netcode;
 using UnityEngine.InputSystem;
 
 int count = 0;
+{
+    int Cycles(bool running)
+    {
+        int breaths=0;
+        var life=new Vitals { AutoBreathing=true, Pulse=running?145:72 };
+        life.RespiratoryEvent=data=>{if(BreathEvent.Kind(data)==Breath.Inhale) breaths++;};
+        for(int i=0;i<1200;i++) life.Tick(.05f,false,false,running,false,18,0,0);
+        Check(!life.Down && life.SpO2>.8f && life.LungAir>.3f,"automatic breathing sustains air");
+        return breaths;
+    }
+    int rest=Cycles(false);
+    Check(rest>0 && Cycles(true)>rest,"automatic cadence follows exertion");
+    var v=new Vitals{AutoBreathing=true};
+    v.SyncWater(.35f);
+    v.Tick(.8f,false,false,false,true,18,0,0);
+    Check(!v.Inhaling && v.LungAir<.4f,"never auto inhale underwater");
+    v.Tick(2,true,false,false,false,18,0,0,true);
+    Check(v.Holding,"manual hold overrides automatic breathing");
+    v.Tick(.1f,false,false,false,false,18,0,0);
+    Check(!v.Holding,"manual release");
+    var dollState=new TraumaState();
+    Check(dollState.Segment(0)==0 && dollState.HudStatus("")=="","healthy mannequin");
+    dollState.Details.Record(Site.RightHand,Lesion.Bruise);
+    Check(dollState.Segment(11)==1 && dollState.Segment(8)==0,"localized bruise");
+    dollState.Details.Record(Site.LeftForearm,Lesion.Fracture);
+    Check(dollState.Segment(7)==2,"fracture marked");
+    dollState.Dressings=1<<(int)Site.LeftForearm;
+    Check(dollState.Segment(7)==4,"dressing outline");
+    dollState.Sever(Limb.LeftLeg);
+    Check(dollState.Segment(0)==6 && dollState.Segment(1)==5 && dollState.Segment(2)==5 && dollState.Segment(3)==0,"severed leg and stump");
+}
+
 void Check(bool condition, string description)
 {
     if (!condition) throw new Exception("FAIL: " + description);

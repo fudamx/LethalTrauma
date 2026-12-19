@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.42.11")]
+[BepInPlugin(Id, "Lethal Trauma", "0.43.0")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -41,6 +41,7 @@ public sealed partial class Plugin : BaseUnityPlugin
     partial void InstallLatePose();
     private Harmony? patches;
     private ConfigEntry<int> legDamage = null!, armDamage = null!, woundDamage = null!, airSeconds = null!;
+    private ConfigEntry<bool> autoBreathing = null!;
     private ConfigEntry<Key> statusKey = null!, careKey = null!, otherKey = null!, breatheKey = null!, blinkKey = null!;
     private ConfigEntry<Key> menuKey = null!, slotKey = null!, dropKey = null!, pickupKey = null!;
     private ConfigEntry<bool> nativeHud=null!;
@@ -96,6 +97,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         Body.BloodLossMultiplier=Slider(Sections.Core,"BloodLossMultiplier",1,.25f,3,"Blood loss rate from wounds, internal bleeding and severed limbs. Match across the crew.").Value;
         TraumaState.ReviveSeconds=Slider(Sections.Core,"ReviveSeconds",2.5f,.5f,10,"Seconds to revive a downed teammate with Help. Match across the crew.").Value;
         Body.StretcherSpeed=Slider(Sections.Core,"StretcherSpeedMultiplier",1,.5f,1.25f,"Movement multiplier for stretcher carriers. Match across the crew.").Value;
+        autoBreathing=Config.Bind(Sections.Core,"AutoBreathing",true,"Breathe automatically according to exertion and injuries. Hold the inhale key to override.");
         breatheKey = Config.Bind(Sections.Group("Controls","BreathKey"),"BreathKey", Key.Q, "Hold to inhale, keep holding at full lungs to hold breath. Release to exhale.");
         blinkKey = Config.Bind(Sections.Group("Controls","Blink"),"Blink", Key.V, "Tactical blink.");
         nativeHud=Config.Bind(Sections.Group("Interface","NativePanels"),"NativePanels",true,"Use the game HUD for inspection and the medical bag. Set false for the overlay.");
@@ -156,7 +158,7 @@ public sealed partial class Plugin : BaseUnityPlugin
                     Logger.LogWarning($"LT optional patch {type.FullName} skipped: {error}");
                 }
             }
-            Logger.LogInfo("Lethal Trauma 0.42.11 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.43.0 loaded.");
         }
         catch (Exception ex)
         {
@@ -171,6 +173,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         Config.Bind(Sections.Group("Trauma",name),name, hp, new ConfigDescription(info, new AcceptableValueRange<int>(1, 100)));
 
     static partial void PatchFailed(Type type);
+    private void OnDisable()=>BodyPaperdollWidget.Close();
     private void OnDestroy()
     {
         ReleaseAudio();
@@ -189,6 +192,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         ClearMedicine();
         Crawl(null);
         Native.Clear();
+        BodyPaperdollWidget.Close();
         Visor.Close();
         panel.Close();
         effects.Close();
@@ -494,6 +498,7 @@ public sealed partial class Plugin : BaseUnityPlugin
                 field.Close();
                 ClearRescueView();
                 ClearTelemetry();
+                BodyPaperdollWidget.Close();
                 Visor.Close();
                 effects.Close();
                 field=null;
@@ -570,6 +575,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         }
         if(Body.UseReserve() && submerged) round.drowningTimer=life.Air;
         life.Aspiration=(Body.Regional&Report.Lung)!=0 && (Body.Bleeding>0 || (Body.Regional&Report.Internal)!=0);
+        life.AutoBreathing=autoBreathing.Value && !(testMode.Value && keys!=null && keys[Key.LeftAlt].isPressed && keys.f8Key.wasPressedThisFrame);
         life.Tick(Time.deltaTime, !busy && KeyDown(keys, breatheKey.Value),
             !busy && KeyDown(keys, blinkKey.Value), p.isSprinting && Body.CanRun, submerged,
             airSeconds.Value/Body.BreathCost, Body.Legs + Body.Arms, Body.Bleeding,
@@ -1044,8 +1050,11 @@ public sealed partial class Plugin : BaseUnityPlugin
         }
         else Visor.HideGlass();
         if(field!=null && owner!=null && !owner.isPlayerDead && showHud && !Body.Terminal && !Body.Life.Down)
-            Visor.Show(Body, Time.time<noticeUntil ? message : prompt, KeyLabel(breatheKey.Value),KeyLabel(blinkKey.Value));
-        else Visor.Hide();
+        {
+            BodyPaperdollWidget.Draw(owner,Body);
+            Visor.Show(Body,Time.time<noticeUntil ? message : prompt,"","");
+        }
+        else { BodyPaperdollWidget.Close(); Visor.Hide(); }
     }
 
     private void OnGUI()

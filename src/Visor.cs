@@ -446,7 +446,7 @@ internal static partial class Visor
         if(proxy!=null) Object.Destroy(proxy);
     }
     static int lastOxygen=-1;
-    static (bool hold,int air,bool closed,int pulse,string inhale,string blink,string hint) displayed;
+    static (int pulse,string hint) displayed;
     static Transform? hudRoot,hudCorner;
     static float layoutDue;
     static int oldWidth,oldHeight;
@@ -508,16 +508,14 @@ internal static partial class Visor
             if(line.fontSize!=font) line.fontSize=font;
         }
         if(!line.enabled) line.enabled=true;
-        Color tint=b.Life.Air<.25f || b.Bleeding>0 ? new Color32(255,73,30,222):new Color32(255,132,48,192);
+        Color tint=b.Bleeding>0 ? new Color32(255,87,56,255):new Color32(255,153,69,250);
         if(line.color!=tint) line.color=tint;
-        var hint=b.Treatment!=Care.None ? "" :
-            message!="" ? message : (b.Regional&Report.Internal)!=0?"Internal bleeding":b.Bleeding>0 ? "Bleeding" : "";
-        var next=b.Life.HudKey(inhale,blink,hint);
+        string hint=b.HudStatus(message);
+        var next=((int)System.Math.Round(b.Life.Pulse),hint);
         if(displayed!=next)
         {
             displayed=next;
-            var text=$"{(b.Life.Holding?"HOLD":"Air")} {b.Life.AirGauge} [{inhale}]    Blink {b.Life.EyeCue} [{blink}]\n{b.Life.PulseText}\n{hint}";
-            if(line.text!=text) line.text=text;
+            line.text=hint.Length==0?b.Life.PulseText:b.Life.PulseText+"\n"+hint;
         }
         Visible=CanDisplay(line);
     }

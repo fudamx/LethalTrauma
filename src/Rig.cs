@@ -2085,8 +2085,6 @@ internal sealed class LiveFont
 [HarmonyLib.HarmonyPatch(typeof(PlayerControllerB),"PlayerLookInput")]
 internal static class WeightedLook
 {
-    static float gain = 1;
-    static int lastFrame;
     static IEnumerable<HarmonyLib.CodeInstruction> Transpiler(IEnumerable<HarmonyLib.CodeInstruction> instructions)
     {
         foreach(var instruction in instructions)
@@ -2101,25 +2099,9 @@ internal static class WeightedLook
                 yield return new HarmonyLib.CodeInstruction(System.Reflection.Emit.OpCodes.Call,
                     HarmonyLib.AccessTools.Method(typeof(WeightedLook),nameof(Sensitivity)));
             }
-            if(instruction.operand is System.Reflection.MethodInfo method &&
-                method.Name=="ReadValue" && method.ReturnType==typeof(Vector2))
-            {
-                yield return new HarmonyLib.CodeInstruction(System.Reflection.Emit.OpCodes.Ldarg_0);
-                yield return new HarmonyLib.CodeInstruction(System.Reflection.Emit.OpCodes.Call,
-                    HarmonyLib.AccessTools.Method(typeof(WeightedLook),nameof(Filter)));
-            }
         }
     }
 
     static int Sensitivity(int value, PlayerControllerB player) =>
         Plugin.StateFor(player)==null ? value : RecoveryRules.Sensitivity(value);
-
-    static Vector2 Filter(Vector2 delta,PlayerControllerB player)
-    {
-        var life=Plugin.StateFor(player)?.Life;
-        if(life==null) return delta;
-        gain=RecoveryRules.Gain(Time.frameCount-lastFrame>1?1:gain,life.Distress,Time.deltaTime);
-        lastFrame=Time.frameCount;
-        return delta*gain;
-    }
 }

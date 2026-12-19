@@ -35,6 +35,9 @@ internal sealed partial class Vitals
     internal bool OxygenActive=>Sealed || oxygenSeconds>0;
     float oxygenSeconds,force,irritation,inhaled,reflexDelay,reflexInhale;
     double remainder,holdProgress;
+    internal bool AutoBreathing;
+    bool automatic;
+    float nextBreath;
     bool ignoreHeld,expired;
 
     float fillTime=FillSeconds;
@@ -49,7 +52,8 @@ internal sealed partial class Vitals
         LungAir=SpO2=1;
         CO2=oxygenSeconds=force=irritation=inhaled=reflexDelay=reflexInhale=Load=Chest=0;
         remainder=holdProgress=0;
-        previousBreath=false;
+        previousBreath=automatic=false;
+        nextBreath=0;
         pattern=0;
         cycleTicks=holdTicks=0;
         Obstructed=false; Haunt=Glitch=0;
@@ -108,7 +112,7 @@ internal sealed partial class Vitals
         if(SpO2<.75f) reflexDelay=1.35f;
         Shallow=inhaled<.55f;
         Relief=Shallow?.45f:1;
-        if(LungAir>=.99999f) BeginHold();
+        if(!automatic && LungAir>=.99999f) BeginHold();
     }
 
     void BeginHold()
@@ -145,6 +149,11 @@ internal sealed partial class Vitals
     {
         water=water && !Sealed;
         if(!key) ignoreHeld=false;
+        if(water || Obstructed || Down || !AutoBreathing || press || key)
+        {
+            automatic=false;
+            nextBreath=.35f;
+        }
         if(water || Obstructed)
         {
             InterruptBreath();
@@ -153,7 +162,7 @@ internal sealed partial class Vitals
         // Handle both edges immediately, even between two gas exchange steps.
         bool started=press && !Down && !Obstructed && !water && !ignoreHeld && !Inhaling && !Holding;
         if(started) BeginInhale();
-        if(!key && (Inhaling || Holding))
+        if(!automatic && !key && (Inhaling || Holding))
         {
             if(Inhaling && inhaled==0) Fill();
             // Only deliberate manual cycles count. Tapping at full air and reflexes never calm.
@@ -198,7 +207,30 @@ internal sealed partial class Vitals
             }
 
             float effort=Unit((Pulse-80)/95+.4f*Debt+(run?.28f:0)+.6f*Load);
-            if(Inhaling) Fill();
+            if(AutoBreathing && !Down && !key && !ignoreHeld && !Inhaling && !Holding &&
+               reflexDelay<=0 && reflexInhale<=0 && exhale<=0 && SpO2>=.75f)
+            {
+                nextBreath-=Step;
+                if((nextBreath<=0 && LungAir<.92f) || LungAir<.48f)
+                {
+                    automatic=true;
+                    previousBreath=false;
+                    BeginInhale();
+                    fillTime=1.6f-.85f*effort;
+                }
+            }
+            if(Inhaling)
+            {
+                Fill();
+                if(automatic && LungAir>=.99999f)
+                {
+                    LungAir=1;
+                    automatic=false;
+                    float strain=Unit(effort+(run?.28f:0)+.09f*fractures+.13f*bleeding);
+                    nextBreath=2.7f-2.45f*strain;
+                    Exhale(.42f+.52f*strain,run);
+                }
+            }
             else if(Holding)
             {
                 // Each second spends a fraction of the same budget, even across sprint changes.

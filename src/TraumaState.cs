@@ -137,6 +137,38 @@ internal sealed partial class TraumaState
     private float elapsed;
     public Condition this[Limb limb] => limbs[(int)limb];
     public int Bleeding { get; private set; }
+    // 0 healthy, 1 bruise, 2 fracture, 3 bleeding, 4 stabilized, 5 absent, 6 stump, 7 fitted.
+    internal byte Segment(int i)
+    {
+        Site site=i<12?(Site)i:i==12?Site.Abdomen:i==13?Site.Chest:Site.Head;
+        Limb limb=i<12?(Limb)(i/3):Limb.Head;
+        if(i<12 && this[limb]==Condition.Missing)
+        {
+            if(Fitted(limb)!=Prosthesis.None) return 7;
+            return i%3!=0?(byte)5:(OpenStumps&(1<<(int)limb))!=0?(byte)6:(byte)8;
+        }
+        int mask=1<<(int)site;
+        if(i==12) mask|=1<<(int)Site.Pelvis;
+        if(i==13) mask|=1<<(int)Site.Lung;
+        if(i==14) mask|=(1<<(int)Site.Neck)|(1<<(int)Site.Eye)|(1<<(int)Site.Ear);
+        if(Bleeding>0 && ((mask&(1<<(int)Wound))!=0 || Wound==Site.None && i==13)) return 3;
+        if((Dressings&mask)!=0 || i<12 && this[limb]==Condition.Splinted) return 4;
+        if(i<12 && this[limb]==Condition.Broken || i==12 && (Regional&Report.Pelvis)!=0 ||
+           i==13 && (Regional&(Report.Ribs|Report.Lung|Report.Internal))!=0 || Details[site]>=Lesion.Hairline) return 2;
+        return Details[site]!=0 || i==14 && (Regional&Report.Concussion)!=0 || i==13 && Pain>.1f && !Details.Any?(byte)1:(byte)0;
+    }
+
+    internal string HudStatus(string notice)
+    {
+        if(Treatment!=Care.None) return "TREATING";
+        if(Bleeding>0 || (Regional&Report.Internal)!=0) return "BLEEDING";
+        if((Regional&Report.Concussion)!=0) return "CONCUSSION";
+        if(this[Limb.LeftLeg]==Condition.Broken || this[Limb.RightLeg]==Condition.Broken)
+            return Crawling?"FRACTURE / CRAWL":"FRACTURE / WALK ONLY";
+        if(this[Limb.LeftArm]==Condition.Broken || this[Limb.RightArm]==Condition.Broken) return "ARM FRACTURE";
+        if(Life.Holding) return "HOLDING BREATH";
+        return notice.Length<=36?notice:notice.Substring(0,35)+"…";
+    }
     internal Site Wound=Site.None;
     internal int Dressings,Compression;
     internal bool SelfCare=>Treatment!=Care.None && !helping;

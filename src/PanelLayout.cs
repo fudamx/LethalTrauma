@@ -242,20 +242,12 @@ internal abstract class PanelLayout
         if (helping) Box(0, StripHeight-4, (int)(Width*body.Progress), 4, Good);
     }
 
-    internal const int BeltWidth = 222, BeltHeight = 74;
+    internal const int BeltWidth = 240, BeltHeight = 38;
     internal void Belt(TraumaState body, string breathe, string blink)
     {
-        const uint orange = Accent;
-        uint air = body.Life.Air < .25f ? Danger : orange;
-        Box(0,0,BeltWidth,BeltHeight,Ink);
-        Brackets(0,0,BeltWidth,BeltHeight,Accent,7);
-        Label(7,0,124,13, "[" + breathe + "] INHALE", air, true);
-        Label(115,0,99,13, body.Life.AirGauge, air,true,true);
-        Bars(9,22,205,5,body.Life.Air,air,23);
-        Label(7,48,207,12,body.Life.PulseText,body.Life.Pulse>=150?Danger:Accent,true);
-        uint eye = body.Life.EyesClosed ? Danger : Muted;
-        Label(7,28,139,12,"[" + blink + "] BLINK",eye,true);
-        Label(138,28,76,12,body.Life.EyeCue,eye,true,true);
+        Label(7,0,228,15,body.Life.PulseText,Accent,true);
+        string hint=body.HudStatus("");
+        if(hint.Length>0) Label(7,18,228,13,hint,body.Bleeding>0?Danger:Accent,true);
     }
 
     protected void SupplyIcon(Supply item, int x, int y)
