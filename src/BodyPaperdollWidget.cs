@@ -78,6 +78,7 @@ internal sealed class BodyPaperdollWidget : MaskableGraphic
         go.layer=meter.gameObject.layer;
         go.transform.SetParent(corner,false);
         var w=live=go.AddComponent<BodyPaperdollWidget>();
+        go.AddComponent<CanvasGroup>().alpha=1f;
         w.raycastTarget=false;
         w.model=mesh;
         foreach(var bone in rig)
@@ -156,42 +157,38 @@ internal sealed class BodyPaperdollWidget : MaskableGraphic
         float breath=Mathf.Clamp(body.Life.Chest,-1,1)*1.3f+.44f*Mathf.Sin(now*2.7f);
         float tilt=Mathf.Clamp((w.raw[18].x-w.raw[16].x)*6,-1,1);
         w.reach=Mathf.MoveTowards(w.reach,player.isHoldingObject?1:0,dt*8);
-        var upper=Pose(new Vector2(tilt,25+breath),new Vector2(0,18+breath),new Vector2(0,8+breath*.4f));
+        var upper=Pose(new Vector2(tilt-1,21+breath),new Vector2(-1,16+breath),new Vector2(-1,8+breath*.4f));
         Set(16,Vector2.zero);
-        Set(17,upper*.39f);
+        Set(17,upper*.50f);
         Set(18,upper);
-        Set(19,upper+Vector2.up*8);
+        Set(19,upper+new Vector2(-.6f,11.3f));
         for(int j=0;j<2;j++)
         {
-            int k=j*4;
-            int side=j*2-1;
+            int k=j*4, side=j*2-1;
             float stride=side*wave;
-            float lift=Mathf.Clamp01(stride*.72f+(w.raw[k+2].y-w.raw[6-k].y)*1.6f);
-            var hip=new Vector2(side*5,0);
-            var knee=Pose(new Vector2(side*(5.6f+lift*2),-17+lift*6),
-                new Vector2(side*10,-6+stride*2),new Vector2(side*12,-4+stride*3));
-            var ankle=Pose(new Vector2(side*(6+lift),-35+lift*12),
-                new Vector2(side*8,-21+lift*6),new Vector2(side*8,-12+stride*4));
+            float lift=Mathf.Clamp01(stride+(w.raw[k+2].y-w.raw[6-k].y)*.8f);
+            float swing=Mathf.Clamp(-stride+(w.raw[k+2].z-w.raw[k].z)*.35f,-1,1);
+            float forward=Mathf.Max(0,swing);
+            var hip=new Vector2(side*3.9f,-1.7f);
+            var knee=Pose(new Vector2(side*(4.2f+lift),-19+lift*6),new Vector2(side*10,-8+stride*3),new Vector2(side*12,-4+stride*3));
+            var ankle=Pose(new Vector2(side*4.3f,-36+lift*12-stride*2),new Vector2(side*7,-22+lift*6),new Vector2(side*8,-12+stride*4));
             Set(k,hip); Set(k+1,knee); Set(k+2,ankle);
-            Set(k+3,ankle+new Vector2(side*3,-2));
-            k+=8;
-            float hold=j==1?w.reach:0;
-            float swing=Mathf.Clamp(-stride*.8f+(w.raw[k+2].z-w.raw[k].z)*.55f,-1,1);
-            float raise=Mathf.Max(hold,Mathf.Clamp01((w.raw[k+2].y-w.raw[k].y+.25f)*2));
-            var shoulder=upper+new Vector2(side*10,-1);
-            var elbow=Pose(new Vector2(side*(12+Mathf.Abs(swing)*2),upper.y-13+swing*3+raise*3),
-                new Vector2(side*14,7+swing*2),new Vector2(side*17,1+stride*3));
-            var wrist=Pose(new Vector2(side*(12-raise*4),upper.y-23+swing*6+raise*16),
-                new Vector2(side*10,-2+swing*3+raise*10),new Vector2(side*14,-10-stride*5));
-            Set(k,shoulder); Set(k+1,elbow); Set(k+2,wrist);
-            Set(k+3,wrist+new Vector2(side*2,-3));
+            Set(k+3,ankle+new Vector2(.35f,-2.1f));
+            var shoulder=upper+new Vector2(side*8,-.4f+side*.6f);
+            var elbow=Pose(new Vector2(side*11,10+swing*3),new Vector2(side*13,6+swing*2),new Vector2(side*17,1+stride*3));
+            var wrist=Pose(new Vector2(side*(11-forward*6),-1+forward*13),new Vector2(side*10,-3+swing*4),new Vector2(side*15,-10-stride*5));
+            float raise=(j==1?w.reach:0)*(1-w.prone);
+            elbow=Vector2.Lerp(elbow,upper+new Vector2(13,-6),raise);
+            wrist=Vector2.Lerp(wrist,upper+new Vector2(4,-4),raise);
+            Set(k+8,shoulder); Set(k+9,elbow); Set(k+10,wrist);
+            Set(k+11,wrist+Vector2.Lerp(new Vector2(-side*forward,-2),new Vector2(-2,1),raise));
         }
         for(int i=0;i<15;i++)
         {
             byte state=body.Segment(i);
             if(w.status[i]!=state) { w.status[i]=state; dirty=true; }
         }
-        byte alpha=body.Bleeding>0?(byte)(205+50*Mathf.Sin(now*6)): (byte)255;
+        byte alpha=body.Bleeding>0?(byte)(148+18*Mathf.Sin(now*6)): (byte)166;
         if(w.pulse!=alpha) { w.pulse=alpha; dirty=true; }
         if(dirty) w.SetVerticesDirty();
     }
@@ -199,95 +196,70 @@ internal sealed class BodyPaperdollWidget : MaskableGraphic
     protected override void OnPopulateMesh(VertexHelper vh)
     {
         vh.Clear();
-        Vector2 shoulders=(points[8]+points[12])*.5f;
-        Vector2 hips=(points[0]+points[4])*.5f;
-        Vector2 previousEdge=default;
-        for(int i=0;i<15;i++)
+        for(int i=0;i<12;i++)
         {
-            int k=i<12?i+i/3:16+i-12;
-            var a=points[k];var b=points[k+1];
+            int k=i+i/3;
+            var a=points[k];
+            var b=points[k+1];
             byte state=status[i];
             if(state==5) continue;
-            if(state==6 || state==8) b=a+(b-a).normalized*5;
-            float radius=i==14?5:i==13?8:i==12?6:i<6?3.2f:2.6f;
-            // Crawl IK spreads the shoulders wider than the torso. Anchor the
-            // proximal joints to the trunk without changing the elbow or wrist.
-            if(i==0 || i==3) a=Vector2.MoveTowards(hips,a,5);
-            if(i==6 || i==9) a=Vector2.MoveTowards(shoulders,a,8);
-            if(i==12) a=hips;
-            if(i==13) b=shoulders;
-            if(i==14)
-            {
-                Vector2 up=(shoulders-hips).normalized;
-                if(up==Vector2.zero) up=Vector2.up;
-                a=shoulders+up*2.7f;
-                b=a+up*4+Vector2.ClampMagnitude(b-shoulders-up*6,.65f);
-            }
-            if(i<12 && i%3==2 && (b-a).sqrMagnitude<12) b=a+new Vector2(i%6<3?-3:3,-2);
-            if(state==4 || state==8) SegmentMesh(vh,a,b,radius+1.15f,new Color32(255,255,255,255));
-            Color32 color=state switch {
-                1=>new Color32(255,176,32,255), 2 or 4 or 8=>new Color32(255,43,43,255),
-                3 or 6=>new Color32(255,43,43,pulse),7=>new Color32(115,209,225,250),
-                _=>new Color32(232,236,239,235)};
-            if(i==12 || i==13)
-            {
-                var spine=(shoulders-hips).normalized;
-                var side=new Vector2(-spine.y,spine.x);
-                Quad(vh,a,b,side*6.8f,side*(i==13?7.3f:6.8f),color);
-                continue;
-            }
-            if(i==14 || state==6 || state==8)
-            {
-                SegmentMesh(vh,a,b,radius,color);
-                continue;
-            }
-
-            // Keep the 0.43.0 widths and chamfered ends. Translucent bones share
-            // one edge at a joint, since overlapping caps produce bright dots.
-            bool first=i%3==0, last=i%3==2;
-            var axis=(b-a).normalized;
-            var normal=new Vector2(-axis.y,axis.x);
-            var start=first?normal*radius:previousEdge;
-            var end=normal*(radius*.85f);
-            if(!last)
-            {
-                var next=points[k+2];
-                if(i%3==1 && (next-b).sqrMagnitude<12)
-                    next=b+new Vector2(i%6<3?-3:3,-2);
-                var bisector=(axis+(next-b).normalized).normalized;
-                if(bisector!=Vector2.zero)
-                    end=new Vector2(-bisector.y,bisector.x)*(radius*.9f/Mathf.Max(.78f,Vector2.Dot(axis,bisector)));
-            }
-            previousEdge=end;
-            var cap=axis*(radius*.56f);
-            if(first && i>=6)
-                Quad(vh,a-cap,a,start*.58f,start,color);
-            Quad(vh,a,b,start,end,color);
-            if(last) Quad(vh,b,b+cap,end,normal*(radius*.5f),color);
+            if(state==6 || state==8) b=a+(b-a).normalized*3;
+            float radius=i<6?(i%3==2?2.45f:3.2f):(i%3==2?2.1f:2.35f);
+            Capsule(vh,a,b,radius,state);
         }
+        Band(points[16]+Vector2.up*1.2f,3.8f,5.6f,status[12]);
+        Band(points[17],4,5.5f,status[12]);
+        Band(points[18],5,5.8f,status[13]);
+        Capsule(vh,points[19]-Vector2.up,points[19]+Vector2.up,4.5f,status[14]);
+
+        void Band(Vector2 c,float half,float r,byte state)
+            => Capsule(vh,c-Vector2.right*half,c+Vector2.right*half,r,state);
     }
 
-    static void Quad(VertexHelper vh,Vector2 a,Vector2 b,Vector2 start,Vector2 end,Color32 color)
+    // Two semicircles in clockwise order. Each capsule blends exactly once per pixel.
+    static readonly Vector2[] rim=MakeRim();
+    static Vector2[] MakeRim()
     {
-        int v=vh.currentVertCount;
-        vh.AddVert(a-start,color,Vector2.zero);
-        vh.AddVert(b-end,color,Vector2.zero);
-        vh.AddVert(b+end,color,Vector2.zero);
-        vh.AddVert(a+start,color,Vector2.zero);
-        vh.AddTriangle(v,v+1,v+2);
-        vh.AddTriangle(v,v+2,v+3);
+        var arc=new Vector2[13];
+        for(int i=0;i<arc.Length;i++)
+        {
+            float angle=Mathf.PI*i/12;
+            arc[i]=new Vector2(Mathf.Sin(angle),Mathf.Cos(angle));
+        }
+        return arc;
     }
 
-    static void SegmentMesh(VertexHelper vh,Vector2 a,Vector2 b,float radius,Color32 color)
+    void Capsule(VertexHelper vh,Vector2 a,Vector2 b,float radius,byte state)
     {
-        Vector2 d=(b-a).normalized;
-        if(d==Vector2.zero) d=Vector2.up;
-        Vector2 n=new Vector2(-d.y,d.x)*radius;
-        d*=radius*.56f;
-        int v=vh.currentVertCount;
-        void Add(Vector2 p)=>vh.AddVert(p,color,Vector2.zero);
-        Add(a-n*.58f-d); Add(a-n); Add(b-n*.85f); Add(b-n*.5f+d);
-        Add(b+n*.5f+d); Add(b+n*.85f); Add(a+n); Add(a+n*.58f-d);
-        for(int i=1;i<7;i++) vh.AddTriangle(v,v+i,v+i+1);
+        Color32 color=state switch {
+            1=>new Color32(255,173,38,140),
+            2 or 4 or 8=>new Color32(255,41,41,166),
+            3 or 6=>new Color32(255,41,41,pulse),
+            7=>new Color32(115,209,225,164),
+            _=>new Color32(224,230,230,97)};
+        bool border=state==4 || state==8;
+        var axis=(b-a).normalized;
+        if(axis==Vector2.zero) axis=Vector2.up;
+        var normal=new Vector2(-axis.y,axis.x);
+        int start=vh.currentVertCount;
+        int count=rim.Length*2;
+        for(int i=0;i<count;i++)
+        {
+            var v=rim[i%rim.Length];
+            bool front=i<rim.Length;
+            Vector2 origin=front?b:a;
+            var dir=(axis*v.x+normal*v.y)*(front?1:-1);
+            vh.AddVert(origin+dir*radius,color,Vector2.zero);
+            if(border) vh.AddVert(origin+dir*(radius+.57f),new Color32(255,255,255,235),Vector2.zero);
+        }
+        int step=border?2:1;
+        for(int i=0;i<count;i++)
+        {
+            int v=start+i*step, next=start+(i+1)%count*step;
+            if(i>0 && i<count-1) vh.AddTriangle(start,v,next);
+            if(!border) continue;
+            vh.AddTriangle(v,v+1,next);
+            vh.AddTriangle(next,v+1,next+1);
+        }
     }
 }
