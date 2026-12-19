@@ -19,7 +19,7 @@ internal sealed class BodyPaperdollWidget : MaskableGraphic
     readonly CanvasGroup?[] groups=new CanvasGroup?[6];
     readonly float[] opacity=new float[6];
     SkinnedMeshRenderer? model;
-    float next,lastPose,phase,prone,duck;
+    float next,lastPose,phase,prone,duck,reach;
     readonly Vector3[] raw=new Vector3[20];
     byte pulse;
     bool released;
@@ -152,34 +152,39 @@ internal sealed class BodyPaperdollWidget : MaskableGraphic
             w.points[i]=value;
             dirty=true;
         }
-        Vector2 Bone(int i,float length,float min,float max)
-        {
-            var d=w.raw[i+1]-w.raw[i];
-            float a=Mathf.Clamp(Mathf.Atan2(d.x+.72f*d.z,-d.y)*Mathf.Rad2Deg,min,max)*Mathf.Deg2Rad;
-            return new Vector2(Mathf.Sin(a),-Mathf.Cos(a))*length;
-        }
-        float lean=Mathf.Clamp((w.raw[18].z-w.raw[16].z)*8,-3,4);
-        var upper=Pose(new Vector2(lean,25),new Vector2(8,15),new Vector2(22,1));
+        // A frontal view foreshortens forward motion without crossing the midline.
+        float breath=Mathf.Clamp(body.Life.Chest,-1,1)*1.3f+.44f*Mathf.Sin(now*2.7f);
+        float tilt=Mathf.Clamp((w.raw[18].x-w.raw[16].x)*6,-1,1);
+        w.reach=Mathf.MoveTowards(w.reach,player.isHoldingObject?1:0,dt*8);
+        var upper=Pose(new Vector2(tilt,25+breath),new Vector2(0,18+breath),new Vector2(0,8+breath*.4f));
         Set(16,Vector2.zero);
         Set(17,upper*.39f);
         Set(18,upper);
-        Set(19,upper+Pose(new Vector2(0,8),new Vector2(4,8),new Vector2(8,2)));
+        Set(19,upper+Vector2.up*8);
         for(int j=0;j<2;j++)
         {
             int k=j*4;
             int side=j*2-1;
             float stride=side*wave;
-            var hip=Pose(new Vector2(side*5,0),new Vector2(side*3,0),new Vector2(0,side*3));
-            var knee=Pose(hip+Bone(k,17,-58,62),new Vector2(side*8+4+stride*4,-8),new Vector2(-13+stride*3,-4+side*5));
-            var ankle=Pose(knee+Bone(k+1,18,-85,42),new Vector2(side*10+stride*6,-21),new Vector2(-26+stride*4,-7+side*5));
+            float lift=Mathf.Clamp01(stride*.72f+(w.raw[k+2].y-w.raw[6-k].y)*1.6f);
+            var hip=new Vector2(side*5,0);
+            var knee=Pose(new Vector2(side*(5.6f+lift*2),-17+lift*6),
+                new Vector2(side*10,-6+stride*2),new Vector2(side*12,-4+stride*3));
+            var ankle=Pose(new Vector2(side*(6+lift),-35+lift*12),
+                new Vector2(side*8,-21+lift*6),new Vector2(side*8,-12+stride*4));
             Set(k,hip); Set(k+1,knee); Set(k+2,ankle);
-            Set(k+3,ankle+Pose(new Vector2(side*3+2,-1),new Vector2(5,-1),new Vector2(-4,-2)));
+            Set(k+3,ankle+new Vector2(side*3,-2));
             k+=8;
-            var shoulder=upper+Pose(new Vector2(side*10,-1),new Vector2(side*7,0),new Vector2(side*4,side*3));
-            var elbow=Pose(shoulder+Bone(k,12,-85,85),new Vector2(side*13+6,3),new Vector2(12+side*7-stride*3,-5+side*2));
-            var wrist=Pose(elbow+Bone(k+1,10,-125,135),new Vector2(side*10+12+stride*3,-4),new Vector2(17+side*10-stride*5,-12));
+            float hold=j==1?w.reach:0;
+            float swing=Mathf.Clamp(-stride*.8f+(w.raw[k+2].z-w.raw[k].z)*.55f,-1,1);
+            float raise=Mathf.Max(hold,Mathf.Clamp01((w.raw[k+2].y-w.raw[k].y+.25f)*2));
+            var shoulder=upper+new Vector2(side*10,-1);
+            var elbow=Pose(new Vector2(side*(12+Mathf.Abs(swing)*2),upper.y-13+swing*3+raise*3),
+                new Vector2(side*14,7+swing*2),new Vector2(side*17,1+stride*3));
+            var wrist=Pose(new Vector2(side*(12-raise*4),upper.y-23+swing*6+raise*16),
+                new Vector2(side*10,-2+swing*3+raise*10),new Vector2(side*14,-10-stride*5));
             Set(k,shoulder); Set(k+1,elbow); Set(k+2,wrist);
-            Set(k+3,wrist+Pose(Bone(k+2,3,-135,135),new Vector2(2,-2),new Vector2(3,0)));
+            Set(k+3,wrist+new Vector2(side*2,-3));
         }
         for(int i=0;i<15;i++)
         {
@@ -215,13 +220,13 @@ internal sealed class BodyPaperdollWidget : MaskableGraphic
             {
                 Vector2 up=(shoulders-hips).normalized;
                 if(up==Vector2.zero) up=Vector2.up;
-                a=shoulders+up*10+Vector2.ClampMagnitude(b-shoulders-up*6,2);
-                b=a+up*3;
+                a=shoulders+up*2.7f;
+                b=a+up*4+Vector2.ClampMagnitude(b-shoulders-up*6,.65f);
             }
             if(i<12 && i%3==2 && (b-a).sqrMagnitude<12) b=a+new Vector2(i%6<3?-3:3,-2);
-            if(state==4 || state==8) SegmentMesh(vh,a,b,radius+1.15f,new Color32(255,244,198,255));
+            if(state==4 || state==8) SegmentMesh(vh,a,b,radius+1.15f,new Color32(255,255,255,255));
             Color32 color=state switch {
-                1=>new Color32(255,174,56,255), 2 or 4 or 8=>new Color32(255,43,43,255),
+                1=>new Color32(255,176,32,255), 2 or 4 or 8=>new Color32(255,43,43,255),
                 3 or 6=>new Color32(255,43,43,pulse),7=>new Color32(115,209,225,250),
                 _=>new Color32(232,236,239,235)};
             if(i==12 || i==13)
