@@ -11,6 +11,7 @@ public sealed partial class Plugin
 {
     partial void ConfigureMotion()
     {
+        ConfigureHelmet();
         HeadMotion.Gain=Config.Bind(Sections.Group("Comfort","CameraMotion"),"CameraMotion",1f,new ConfigDescription(
             "Movement, landing, dynamic field of view and helmet inertia. Zero disables them.",
             new AcceptableValueRange<float>(0,1))).Value;
@@ -49,9 +50,10 @@ public sealed partial class Plugin
             target=origin+offset;
         }
         HeadMotion.Commit(view,target);
+        UpdateHelmet(owner);
     }
 
-    partial void ClearMotion()=>HeadMotion.Reset();
+    partial void ClearMotion() { HeadMotion.Reset(); HelmetView.Close(); }
 
     // Remove offsets in reverse render order, before vanilla integrates FOV and look input.
     partial void RestoreMotion()=>HeadMotion.Restore();
@@ -159,6 +161,7 @@ internal static class HeadMotion
         float elapsed=Time.time-lastStep;
         interval=elapsed<.85f?Mathf.Clamp(elapsed,.22f,.72f):__instance.isSprinting?.29f:.46f;
         side=-side;
+        HelmetView.Step(side);
         var body=Plugin.StateFor(__instance);
         if(body!=null && !body.Crawling && !body.Immobile && TraumaState.MetalStep(body.Prosthetics,side<0))
             Plugin.Instance?.MetalFoot(__instance);
@@ -178,7 +181,7 @@ internal static class HeadMotion
     internal static void Apply(PlayerControllerB p)
     {
         if(Plugin.StateFor(p) is not TraumaState body || !p.IsOwner || !p.isPlayerControlled ||
-            Native.Third || p.inTerminalMenu || p.inSpecialInteractAnimation || body.Terminal || body.Life.Down ||
+            Native.Third || p.inTerminalMenu || p.isClimbingLadder || p.IsInspectingItem || p.inSpecialInteractAnimation || body.Terminal || body.Life.Down ||
             p.gameplayCamera==null || frame==Time.frameCount || Time.deltaTime<=0) return;
         if(Time.unscaledTime>=scan) { External=Duplicate(); scan=Time.unscaledTime+2; }
         if(body.OnCot && MedicalCot.Available)

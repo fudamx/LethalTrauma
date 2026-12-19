@@ -243,14 +243,14 @@ internal static partial class Visor
         // The fast spring tracks head motion without modifying the aim ray.
         head=Vector3.SmoothDamp(head,velocity*.006f,ref headSpeed,.045f,140,dt);
         lag=Vector3.SmoothDamp(lag,head+velocity*.004f,ref speed,.115f,100,dt);
-        var shell=Vector3.ClampMagnitude(lag,.45f)*HeadMotion.Gain;
+        var shell=HelmetView.Blocked?Vector3.zero:Vector3.ClampMagnitude(lag,.45f)*HeadMotion.Gain+HelmetView.Shell;
         if(rim!=null && rim!=target && !target.IsChildOf(rim) && !cam.transform.IsChildOf(rim))
         {
             shellRim=rim;
             shellBase=rim.localRotation;
             rim.localRotation*=Quaternion.Euler(shell);
         }
-        var angle=measured+shell;
+        var angle=HelmetView.Blocked?Vector3.zero:measured+shell;
         var size=((RectTransform)glassCanvas!.transform).rect.size;
         float x=Mathf.Clamp(angle.y*.007f,-.044f,.044f);
         float y=Mathf.Clamp(-angle.x*.009f,-.042f,.042f);
@@ -496,7 +496,7 @@ internal static partial class Visor
                 var middle=root.InverseTransformPoint(gauge.TransformPoint(gauge.rect.center));
                 float radius=gauge.rect.height*Mathf.Abs(gauge.localScale.y)*.5f;
                 var bounds=((RectTransform)root).rect;
-                position=new Vector3(middle.x-bounds.xMin-radius*1.14f,
+                position=new Vector3(Mathf.Max(12,middle.x-bounds.xMin-radius*.88f),
                     middle.y-bounds.yMax-radius-8f,middle.z);
             }
             else if(corner==null) position=new Vector3(canvas.rect.width*.052f,-canvas.rect.height*.375f,0f);

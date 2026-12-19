@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.43.0")]
+[BepInPlugin(Id, "Lethal Trauma", "0.43.1")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -158,7 +158,7 @@ public sealed partial class Plugin : BaseUnityPlugin
                     Logger.LogWarning($"LT optional patch {type.FullName} skipped: {error}");
                 }
             }
-            Logger.LogInfo("Lethal Trauma 0.43.0 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.43.1 loaded.");
         }
         catch (Exception ex)
         {
@@ -173,7 +173,7 @@ public sealed partial class Plugin : BaseUnityPlugin
         Config.Bind(Sections.Group("Trauma",name),name, hp, new ConfigDescription(info, new AcceptableValueRange<int>(1, 100)));
 
     static partial void PatchFailed(Type type);
-    private void OnDisable()=>BodyPaperdollWidget.Close();
+    private void OnDisable() { BodyPaperdollWidget.Close(); ClearMotion(); }
     private void OnDestroy()
     {
         ReleaseAudio();
