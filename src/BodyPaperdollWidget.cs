@@ -19,7 +19,10 @@ internal sealed class BodyPaperdollWidget : MaskableGraphic
     readonly CanvasGroup?[] groups=new CanvasGroup?[6];
     readonly float[] opacity=new float[6];
     SkinnedMeshRenderer? model;
-    float next,lastPose,phase,prone,duck,reach;
+    float next;
+    const float Scale=36f;
+    static readonly Matrix4x4 View=Matrix4x4.Rotate(Quaternion.Euler(0,14,0));
+    readonly float[] minimum=new float[20];
     readonly Vector3[] raw=new Vector3[20];
     byte pulse;
     bool released;
@@ -88,6 +91,17 @@ internal sealed class BodyPaperdollWidget : MaskableGraphic
             if(index>=0) w.bones[index]=bone;
         }
         foreach(var bone in w.bones) if(!bone) { Close(); return; }
+        // Bind matrices give stable lengths even if the widget starts in a folded pose.
+        var bind=mesh.sharedMesh ? mesh.sharedMesh.bindposes : System.Array.Empty<Matrix4x4>();
+        int pelvis=System.Array.IndexOf(rig,w.bones[16]);
+        for(int i=0;i<20;i++)
+        {
+            int index=System.Array.IndexOf(rig,w.bones[i]);
+            w.raw[i]=bind.Length==rig.Length
+                ? bind[pelvis].MultiplyPoint3x4(bind[index].inverse.MultiplyPoint3x4(Vector3.zero))
+                : w.bones[16].InverseTransformPoint(w.bones[i].position);
+            if(i%4!=0) w.minimum[i]=(w.raw[i]-w.raw[i-1]).magnitude*Scale*.35f;
+        }
         var rect=w.rectTransform;
         rect.sizeDelta=new Vector2(102,102);
         var center=corner.InverseTransformPoint(meter.rectTransform.TransformPoint(meter.rectTransform.rect.center));
@@ -129,59 +143,36 @@ internal sealed class BodyPaperdollWidget : MaskableGraphic
         if(w==null || now<w.next) return;
         w.next=now+1f/40;
         bool dirty=false;
-        bool crawl=body.Crawling;
-        bool low=player.isCrouching && !crawl;
-        float dt=Mathf.Min(.08f,now-w.lastPose);
-        w.lastPose=now;
-        w.prone=Mathf.MoveTowards(w.prone,crawl?1:0,dt*7);
-        w.duck=Mathf.MoveTowards(w.duck,low?1:0,dt*7);
-        float speed=player.thisController.velocity.magnitude;
-        if(speed>.08f) w.phase+=dt*Mathf.Min(12,speed*3.4f);
-        float wave=Mathf.Sin(w.phase)*Mathf.Clamp01(speed);
-        var basis=player.transform.worldToLocalMatrix;
+        var pelvis=w.bones[16];
+        if(!pelvis) { Close(); return; }
+        var projection=View*pelvis.worldToLocalMatrix;
         for(int i=0;i<20;i++)
         {
-            if(!w.bones[i]) { Close(); return; }
-            w.raw[i]=basis.MultiplyPoint3x4(w.bones[i].position);
-        }
-        // The pelvis is the origin. Only directions, never the skeleton's position, drive the suit.
-        Vector2 Pose(Vector2 high,Vector2 crouched,Vector2 prone)=>
-            high+(crouched-high)*w.duck+(prone-high)*w.prone;
-        void Set(int i,Vector2 value)
-        {
-            if((value-w.points[i]).sqrMagnitude<.025f) return;
-            w.points[i]=value;
+            var bone=w.bones[i];
+            if(!bone) { Close(); return; }
+            // Orthographic XY already shortens a segment in proportion to its depth.
+            w.raw[i]=i==16?Vector3.zero:projection.MultiplyPoint3x4(bone.position)*Scale;
+            Vector2 point=w.raw[i];
+            if(i%4!=0)
+            {
+                Vector2 delta=w.raw[i]-w.raw[i-1];
+                float min=w.minimum[i];
+                if(delta.sqrMagnitude<min*min)
+                {
+                    Vector2 prior=w.points[i]-w.points[i-1];
+                    if(prior.sqrMagnitude<.001f) prior=i>16?Vector2.up:Vector2.down;
+                    if(delta.sqrMagnitude<.01f) delta=prior;
+                    // Ease through the depth axis instead of flipping the cap in one frame.
+                    float turn=Vector2.SignedAngle(prior,delta);
+                    if(Mathf.Abs(turn)>40)
+                        delta=Quaternion.Euler(0,0,Mathf.Clamp(turn,-40,40))*prior;
+                    delta=delta.normalized*min;
+                }
+                point=w.points[i-1]+delta;
+            }
+            if((point-w.points[i]).sqrMagnitude<.01f) continue;
+            w.points[i]=point;
             dirty=true;
-        }
-        // A frontal view foreshortens forward motion without crossing the midline.
-        float breath=Mathf.Clamp(body.Life.Chest,-1,1)*1.3f+.44f*Mathf.Sin(now*2.7f);
-        float tilt=Mathf.Clamp((w.raw[18].x-w.raw[16].x)*6,-1,1);
-        w.reach=Mathf.MoveTowards(w.reach,player.isHoldingObject?1:0,dt*8);
-        var upper=Pose(new Vector2(tilt-1,21+breath),new Vector2(-1,16+breath),new Vector2(-1,8+breath*.4f));
-        Set(16,Vector2.zero);
-        Set(17,upper*.50f);
-        Set(18,upper);
-        Set(19,upper+new Vector2(-.6f,11.3f));
-        for(int j=0;j<2;j++)
-        {
-            int k=j*4, side=j*2-1;
-            float stride=side*wave;
-            float lift=Mathf.Clamp01(stride+(w.raw[k+2].y-w.raw[6-k].y)*.8f);
-            float swing=Mathf.Clamp(-stride+(w.raw[k+2].z-w.raw[k].z)*.35f,-1,1);
-            float forward=Mathf.Max(0,swing);
-            var hip=new Vector2(side*3.9f,-1.7f);
-            var knee=Pose(new Vector2(side*(4.2f+lift),-19+lift*6),new Vector2(side*10,-8+stride*3),new Vector2(side*12,-4+stride*3));
-            var ankle=Pose(new Vector2(side*4.3f,-36+lift*12-stride*2),new Vector2(side*7,-22+lift*6),new Vector2(side*8,-12+stride*4));
-            Set(k,hip); Set(k+1,knee); Set(k+2,ankle);
-            Set(k+3,ankle+new Vector2(.35f,-2.1f));
-            var shoulder=upper+new Vector2(side*8,-.4f+side*.6f);
-            var elbow=Pose(new Vector2(side*11,10+swing*3),new Vector2(side*13,6+swing*2),new Vector2(side*17,1+stride*3));
-            var wrist=Pose(new Vector2(side*(11-forward*6),-1+forward*13),new Vector2(side*10,-3+swing*4),new Vector2(side*15,-10-stride*5));
-            float raise=(j==1?w.reach:0)*(1-w.prone);
-            elbow=Vector2.Lerp(elbow,upper+new Vector2(13,-6),raise);
-            wrist=Vector2.Lerp(wrist,upper+new Vector2(4,-4),raise);
-            Set(k+8,shoulder); Set(k+9,elbow); Set(k+10,wrist);
-            Set(k+11,wrist+Vector2.Lerp(new Vector2(-side*forward,-2),new Vector2(-2,1),raise));
         }
         for(int i=0;i<15;i++)
         {
@@ -207,10 +198,11 @@ internal sealed class BodyPaperdollWidget : MaskableGraphic
             float radius=i<6?(i%3==2?2.45f:3.2f):(i%3==2?2.1f:2.35f);
             Capsule(vh,a,b,radius,state);
         }
-        Band(points[16]+Vector2.up*1.2f,3.8f,5.6f,status[12]);
+        Band(points[16],3.8f,5.6f,status[12]);
         Band(points[17],4,5.5f,status[12]);
-        Band(points[18],5,5.8f,status[13]);
-        Capsule(vh,points[19]-Vector2.up,points[19]+Vector2.up,4.5f,status[14]);
+        Band(points[18]+(points[18]-points[17]).normalized*1.4f,5,5.8f,status[13]);
+        var headAxis=(points[19]-points[18]).normalized;
+        Capsule(vh,points[19]+headAxis*2,points[19]+headAxis*4,4.5f,status[14]);
 
         void Band(Vector2 c,float half,float r,byte state)
             => Capsule(vh,c-Vector2.right*half,c+Vector2.right*half,r,state);
@@ -232,9 +224,9 @@ internal sealed class BodyPaperdollWidget : MaskableGraphic
     void Capsule(VertexHelper vh,Vector2 a,Vector2 b,float radius,byte state)
     {
         Color32 color=state switch {
-            1=>new Color32(255,173,38,140),
-            2 or 4 or 8=>new Color32(255,41,41,166),
-            3 or 6=>new Color32(255,41,41,pulse),
+            1=>new Color32(255,176,32,140),
+            2 or 4 or 8=>new Color32(255,43,43,166),
+            3 or 6=>new Color32(255,43,43,pulse),
             7=>new Color32(115,209,225,164),
             _=>new Color32(224,230,230,97)};
         bool border=state==4 || state==8;
