@@ -30,7 +30,6 @@ internal static class GlassRules
     }
 
     // The texture peaks at 31.4% alpha. Cap visible mist at 4.4% even at peak exertion.
-    internal static float FogOpacity(float fog)=>float.IsFinite(fog)?Math.Clamp(fog,0,1)*.14f:0;
 
     internal static float BlackoutStep(float value,bool down,float dt) =>
         Math.Clamp(value+(down?3.2f:-1.9f)*Math.Clamp(dt,0,.1f),0,1);

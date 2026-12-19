@@ -132,7 +132,7 @@ internal static partial class Visor
     }
     static Canvas? glassCanvas;
     static RectTransform? dome;
-    static GlassImage? haze,drops,streak;
+    static GlassImage? drops,streak;
     static Transform? tracked;
     static Quaternion lastTarget;
     static Vector3 lag,speed,head,headSpeed;
@@ -172,7 +172,6 @@ internal static partial class Visor
         glassCanvas.renderMode=RenderMode.ScreenSpaceCamera;
         glassCanvas.sortingOrder=-100;
         dome=Stretch("LT dome",root,.09f);
-        haze=ImageLayer("Condensation");
         drops=ImageLayer("Spatter");
         streak=ImageLayer("Wipe trace");
         streak.trace=true;
@@ -294,7 +293,7 @@ internal static partial class Visor
         var trail=Plugin.Instance?.trails;
         var cam=p.gameplayCamera;
         if(!p.IsOwner || p.isPlayerDead || Native.Third || cam==null || trail==null) {HideGlass();return;}
-        float blood=Mathf.Sqrt(Mathf.Clamp01(trail.glass*trail.scale)),fog=Plugin.CondensationEnabled.Value?body.Life.Fog:0;
+        float blood=Mathf.Sqrt(Mathf.Clamp01(trail.glass*trail.scale));
         float wipe=trail.wiping,dry=body.Life.DrySeconds;
 
         if(glassCanvas==null) { clearGlass=false; BuildGlass(); }
@@ -313,7 +312,7 @@ internal static partial class Visor
         var life=body.Life;
         bool clear=p.isInHangarShipRoom && !p.isUnderwater && !immersed && wet==0 && vapor==0 &&
             !RespiratoryRig.InSteam && life.Scuffs==0 && life.Lid==0 && life.Struggle==0 &&
-            !life.Down && life.Darkness==0 && life.Glitch==0 && life.Diplopia==0 && blood<=.01f && fog<=.015f && dry==0 && wipe==0 &&
+            !life.Down && life.Darkness==0 && life.Glitch==0 && life.Diplopia==0 && blood<=.01f && dry==0 && wipe==0 &&
             (Plugin.Instance?.Psychology.Peripheral??0)==0;
         if(clear && clearGlass) return;
         clearGlass=clear;
@@ -321,17 +320,10 @@ internal static partial class Visor
         DrawOptics(p,body,cam);
         if(body.Life.Down || body.Life.Darkness>0)
         {
-            haze!.canvasRenderer.SetAlpha(0);
             drops!.enabled=streak!.enabled=false;
             return;
         }
         // Renderer tint multiplies the immutable dome mesh without repopulating its 5917 vertices.
-        if(fog>.015f && haze!.texture==null)
-        {
-            if(mist==null) mist=Condensation();
-            haze.texture=mist;
-        }
-        Opacity(haze!,fog>.015f?GlassRules.FogOpacity(fog):0);
         drops!.enabled=blood>.01f;
         if(drops.enabled)
         {
@@ -433,7 +425,7 @@ internal static partial class Visor
         ClearOptics();
         if(glassCanvas!=null) Object.Destroy(glassCanvas.gameObject);
         displayed=default;lastOxygen=-1;
-        glassCanvas=null;dome=null;haze=drops=streak=null;tracked=null;
+        glassCanvas=null;dome=null;drops=streak=null;tracked=null;
         lights.Clear();brightness=desired=lightDue=0;
         if(spatter!=null) Object.Destroy(spatter);
         if(mist!=null) Object.Destroy(mist);

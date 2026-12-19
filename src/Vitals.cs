@@ -57,7 +57,6 @@ internal sealed partial class Vitals
         Pulse=Step(Pulse,target,target>Pulse?.85f:.26f);
         UpdatePulse();
     }
-    internal float Fog {get;private set;}
     float drySeconds,exhale;
     internal float DrySeconds=>drySeconds;
     internal void WipeGlass()
@@ -155,7 +154,7 @@ internal sealed partial class Vitals
     public void Reset()
     {
         ResetResponse(); flash=Sealed=false; reflexCooldown=doubleTime=0;
-        BlackoutProgress=drySeconds=exhale=Fog=Scuffs=Muffling=Pressure=Recovery=Debt=Fear=Adrenaline=Light=0; Pulse=72; Missing=0;
+        BlackoutProgress=drySeconds=exhale=Scuffs=Muffling=Pressure=Recovery=Debt=Fear=Adrenaline=Light=0; Pulse=72; Missing=0;
         Circulation(1,0,false);
         ResetRespiration();
         Gasp=Relief=0;

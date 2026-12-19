@@ -110,10 +110,10 @@ internal static class PassThree
             }
             check(coughs==1 && Near(body.Blood,.965f) && Near(life.LungAir,.945f),
                 $"SYS-07 10s hold and circulation at {fps} fps");
-            var snapshot=(life.GaspStarted,life.Gasp,life.Rhythm,life.LungAir,life.SpO2,life.CO2,life.Fog,body.Blood);
+            var snapshot=(life.GaspStarted,life.Gasp,life.Rhythm,life.LungAir,life.SpO2,life.CO2,body.Blood);
             Tick(life,0,true,true);
             body.Circulate(0,true);
-            check(snapshot==(life.GaspStarted,life.Gasp,life.Rhythm,life.LungAir,life.SpO2,life.CO2,life.Fog,body.Blood) &&
+            check(snapshot==(life.GaspStarted,life.Gasp,life.Rhythm,life.LungAir,life.SpO2,life.CO2,body.Blood) &&
                 coughs==1 && float.IsFinite(life.Lid) && float.IsFinite(life.HeadTilt),
                 $"SYS-07 paused cough at {fps} fps");
             var dose=new Vitals();

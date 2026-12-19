@@ -63,7 +63,7 @@ public sealed partial class Plugin
                 var control=make.Invoke(null,new object[]{pair.Value});
                 if(control==null) continue;
                 var settings=options?.GetValue(control);
-                if(pair.Key.Key is "BloodPreset" or "NativePanels" or "BloodIntensity" or "VisorCondensation" or "Eyelids" or "PeripheralVignetteIntensity" or "VoiceFilters" or "PainVolume")
+                if(pair.Key.Key is "BloodPreset" or "NativePanels" or "BloodIntensity" or "Eyelids" or "PeripheralVignetteIntensity" or "VoiceFilters" or "PainVolume")
                     settings?.GetType().GetProperty("RequiresRestart",flags)?.SetValue(settings,false);
                 add.Invoke(null,new[]{control,typeof(Plugin).Assembly});
             }
@@ -91,7 +91,6 @@ public sealed partial class Plugin
         "BloodPreset"=>15,
         "BloodIntensity"=>16,
         "PeripheralVignetteIntensity"=>17,
-        "VisorCondensation"=>18,
         "Eyelids"=>19,
         "HeartbeatVolume"=>20,
         "BreathVolume"=>21,

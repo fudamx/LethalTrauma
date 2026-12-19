@@ -8,7 +8,7 @@ using UnityEngine.InputSystem;
 
 namespace LethalTrauma;
 
-[BepInPlugin(Id, "Lethal Trauma", "0.43.4")]
+[BepInPlugin(Id, "Lethal Trauma", "0.43.5")]
 public sealed partial class Plugin : BaseUnityPlugin
 {
     internal const string Id = "lt.survival.lethaltrauma";
@@ -79,7 +79,7 @@ public sealed partial class Plugin : BaseUnityPlugin
     private readonly SlotHud slotHud=new();
 
     internal static ConfigEntry<float> Vignette=null!, PainVolume=null!;
-    internal static ConfigEntry<bool> CondensationEnabled=null!, EyelidsEnabled=null!, VoiceFilters=null!;
+    internal static ConfigEntry<bool> EyelidsEnabled=null!, VoiceFilters=null!;
     ConfigEntry<float> difficulty=null!;
     int Limit(ConfigEntry<int> setting)=>Sections.Threshold(setting.Value,difficulty?.Value??1);
     internal static float GlareScale=1, InhaleGain=1, BeatGain=1, RingGain=1;
@@ -103,7 +103,6 @@ public sealed partial class Plugin : BaseUnityPlugin
         nativeHud=Config.Bind(Sections.Group("Interface","NativePanels"),"NativePanels",true,"Use the game HUD for inspection and the medical bag. Set false for the overlay.");
         SetupStains();
         Vignette=Slider(Sections.Hud,"PeripheralVignetteIntensity",1,0,1,"Darkening at the edges of the visor.");
-        CondensationEnabled=Config.Bind(Sections.Hud,"VisorCondensation",true,"Show breath condensation on your visor.");
         EyelidsEnabled=Config.Bind(Sections.Hud,"Eyelids",true,"Show animated eyelids. Blackout darkness is preserved.");
         PainVolume=Slider(Sections.Audio,"PainVolume",1,0,1,"Pain vocalizations, relative to breathing volume.");
         VoiceFilters=Config.Bind(Sections.Audio,"VoiceFilters",true,"Apply trauma distortion to teammate voice playback including radio. Does not override muting.");
@@ -158,7 +157,7 @@ public sealed partial class Plugin : BaseUnityPlugin
                     Logger.LogWarning($"LT optional patch {type.FullName} skipped: {error}");
                 }
             }
-            Logger.LogInfo("Lethal Trauma 0.43.4 loaded.");
+            Logger.LogInfo("Lethal Trauma 0.43.5 loaded.");
         }
         catch (Exception ex)
         {

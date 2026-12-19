@@ -127,7 +127,6 @@ internal sealed partial class Vitals
         // The effort nibble carries the inhalation duration, excluding the hold.
         force=Math.Max(1/15f,Unit(amount));
         exhale=ExhaleSeconds(force);
-        Fog=Math.Max(Fog,(Stage>=StressStage.Afraid?.45f:.32f)+.4f*force);
         CO2=Unit(CO2-.6f*force);
         if(Stage==StressStage.Panic) Emit(Breath.Panic,Math.Max(.85f,force));
         else Emit(exerted && force>=.8f?Breath.Pant:Breath.Exhale,force);
@@ -157,7 +156,6 @@ internal sealed partial class Vitals
         if(water || Obstructed)
         {
             InterruptBreath();
-            Fog=0;
         }
         // Handle both edges immediately, even between two gas exchange steps.
         bool started=press && !Down && !Obstructed && !water && !ignoreHeld && !Inhaling && !Holding;
@@ -289,8 +287,6 @@ internal sealed partial class Vitals
             }
 
             float outflow=Unit(exhale*5);
-            float mist=outflow*Unit(.65f*force+.42f*effort+.43f);
-            Fog=Unit(Fog+Step*(mist-Fog)*(mist>Fog?(Stage>=StressStage.Afraid?8:5):.85f));
             float lift=Inhaling || reflexInhale>0?force:0;
             float target=.62f*(LungAir-.55f)+lift-.34f*outflow*force;
             if(!Holding) Chest+=(target-Chest)*Step*(lift>0?15:6);

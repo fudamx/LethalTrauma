@@ -574,7 +574,6 @@ foreach(var kind in new[]{Supply.Monitor,Supply.Oxygen,Supply.Relief,Supply.Spli
     }
     Check(Cycle(.96f,.32f).Pressure<.88f,"slow controlled breathing eases panic");
     Check(Cycle(.96f,.8f).Pressure==.96f && Cycle(.76f,.8f).Pressure<.7f,"panic shortens the release window");
-    Check(Cycle(.52f,.45f).Fog>Cycle(0,.45f).Fog,"fear increases condensation");
     var tense=new Vitals {Pressure=.71f};
     var calm=new Vitals();
     foreach(var subject in new[]{tense,calm}) subject.Tick(2,false,false,false,false,18,0,0);
@@ -773,21 +772,6 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
     heart.Stress(1,0,0,false);Check(heart.Pulse>120,"gradual recovery");
 }
 {
-    var breathGlass=new Vitals();
-    breathGlass.Tick(.02f,true,false,false,false,18,0,0);
-    breathGlass.Tick(.25f,false,false,false,false,18,0,0);
-    Check(breathGlass.Fog>.25f,"single resting breath clouds glass");
-    for(int n=0;n<6;n++) breathGlass.Tick(.05f,true,false,false,false,18,0,0);
-    Check(breathGlass.Fog<.5f,"taps cannot stack condensation without limit");
-    breathGlass.WipeGlass();
-    breathGlass.Tick(.9f,true,false,false,false,18,0,0);
-    breathGlass.Tick(.5f,false,false,false,false,18,0,0);
-    Check(breathGlass.Fog>0,"outer wipe preserves breath condensation");
-    breathGlass.Pulse=86;
-    breathGlass.Tick(1,false,false,false,false,18,0,0);
-    Check(breathGlass.Fog<.5f,"rest allows moisture to fade");
-    breathGlass.Tick(.1f,false,false,false,true,18,0,0);
-    Check(breathGlass.Fog==0,"submerged glass clears");
     var helmet=new Vitals();
     helmet.ImpactMark(14);
     Check(helmet.Scuffs==0,"minor hit leaves visor clean");
@@ -795,20 +779,16 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
     Check(helmet.Scuffs>.5f,"damage accumulates");
     helmet.Pulse=180;
     helmet.Tick(3,false,false,true,false,18,0,0);
-    Check(helmet.Fog==0,"sprint alone does not fog visor");
     helmet.Tick(.6f,true,false,true,false,18,0,0,true);
     helmet.Tick(.3f,false,false,true,false,18,0,0);
-    Check(helmet.Fog>.5f && helmet.AirGauge.Length==10,"exhale fogs visor and gauge responds");
+    Check(helmet.AirGauge.Length==10,"air gauge responds");
     float peak=TraceRules.Condensation(.5f,.12f,1);
     float dark=0;
     for(int i=0;i<24;i++) dark=GlassRules.BlackoutStep(dark,true,1f/60);
     Check(dark==1 && GlassRules.Exposure(.9f,1,dark)==-9,"blackout overrides glare");
     for(int i=0;i<36;i++) dark=GlassRules.BlackoutStep(dark,false,1f/60);
-    Check(dark==0 && GlassRules.Exposure(20,0,dark)==.9f && GlassRules.FogOpacity(float.NaN)==0,"recovery bounds");
-    Check(GlassRules.FogOpacity(0)==0 && GlassRules.FogOpacity(.5f)>0 &&
-        GlassRules.FogOpacity(2)==GlassRules.FogOpacity(1) && GlassRules.FogOpacity(1)>.1f && peak*GlassRules.FogOpacity(1)<.065f,
-        "stronger condensation remains translucent");
-    Check(peak<=.35f && peak>=.15f && peak-TraceRules.Condensation(.5f,.12f,0)<.01f,"condensation has low opacity and fine grain");
+    Check(dark==0 && GlassRules.Exposure(20,0,dark)==.9f,"recovery bounds");
+    Check(peak<=.35f && peak>=.15f && peak-TraceRules.Condensation(.5f,.12f,0)<.01f,"external steam has low opacity and fine grain");
     bool smooth=true;
     for(int i=1;i<=560;i++)
     {
@@ -816,21 +796,12 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
         smooth &= a>=0 && a<=peak && peak-a<.003f;
         peak=a;
     }
-    Check(TraceRules.Condensation(.5f,.5f,1)==0 && TraceRules.Condensation(.5f,.41f,1)==0,"VIS-04 clear reticle at maximum condensation");
-    Check(smooth && peak<.00001f,"condensation fades smoothly to clear glass");
-    float beforeWipe=helmet.Fog;
-        helmet.WipeGlass();
-    Check(helmet.Fog==beforeWipe && helmet.Scuffs>.5f,"wiping leaves internal moisture and scratches");
-    helmet.Tick(1.9f,false,false,true,false,18,0,0);
-    Check(helmet.Fog>0,"exertion still fogs wiped glass");
-    helmet.Tick(.4f,true,false,true,false,18,0,0,true);
-    helmet.Tick(.6f,false,false,true,false,18,0,0);
-    Check(helmet.Fog>0,"breathing fogs the glass again");
-    helmet.Pulse=72;
-    helmet.Tick(10,false,false,false,false,18,0,0);
-    Check(helmet.Fog<.05f,"rest clears mist");
+    Check(TraceRules.Condensation(.5f,.5f,1)==0 && TraceRules.Condensation(.5f,.41f,1)==0,"VIS-04 clear reticle at maximum external steam");
+    Check(smooth && peak<.00001f,"external steam fades smoothly to clear glass");
+    helmet.WipeGlass();
+    Check(helmet.Scuffs>.5f,"wiping leaves scratches");
     helmet.Reset();
-    Check(helmet.Scuffs==0 && helmet.Fog==0 && helmet.Precision.Contains("72 BPM"),"fresh visor and accessible vital signs");
+    Check(helmet.Scuffs==0 && helmet.Precision.Contains("72 BPM"),"fresh visor and accessible vital signs");
     var meter=new EyeAdaptation();
     meter.Update(.08f,float.NaN,true);
     Check(meter.EV==0,"invalid sample ignored");
@@ -886,16 +857,16 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
     Check(Advance(.005f,true,true) && events.Count==1 && events[0]==Breath.Inhale,"press sounds before the next gas step");
     Advance(.395f,false,true);
     Check(gas.Inhaling && !gas.Holding && Math.Abs(gas.LungAir-airBefore-.25f)<.001f &&
-        gas.Chest>0 && gas.Fog==0,"air rises continuously without fog");
+        gas.Chest>0,"air rises continuously during inhalation");
     Advance(.7f,false,true);
     Check(gas.Holding && gas.LungAir==1 && events.Count==2 && events[1]==Breath.Hold,"full lungs silence the inhale");
     float tension=gas.Tension;
     Advance(4,false,true);
     Check(gas.Tension>tension && gas.CO2>0 && gas.LungAir==1 && events.Count==2,"silent hold builds tension");
     Advance(.001f);
-    Check(!gas.Holding && gas.Rhythm==Breath.Exhale && gas.Fog>.3f && events.Count==3,"release immediately exhales and fogs the visor");
+    Check(!gas.Holding && gas.Rhythm==Breath.Exhale && events.Count==3,"release immediately exhales");
     Advance(.4f);
-    Check(gas.Chest<.5f && gas.Fog>.5f && events.Count==3,"expiration lowers chest without a second breath");
+    Check(gas.Chest<.5f && events.Count==3,"expiration lowers chest without a second breath");
 
     float Expiration(float duration,float hold)
     {
@@ -945,7 +916,7 @@ Check(lastFrame.alpha==.7f && lastFrame.blocksRaycasts,"restore original HUD tra
     gas.Reset();
     gas.Irritant=true;
     Advance(.5f);
-    Check(gas.Rhythm==Breath.Cough && gas.GaspStarted && gas.Fog>0,"airway irritant provokes cough");
+    Check(gas.Rhythm==Breath.Cough && gas.GaspStarted,"airway irritant provokes cough");
     gas.Reset();
     gas.Aspiration=true;
     Advance(2.5f);
