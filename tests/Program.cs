@@ -36,6 +36,9 @@ int count = 0;
     dollState.Dressings=1<<(int)Site.LeftForearm;
     Check(dollState.Segment(7)==4,"dressing outline");
     dollState.Sever(Limb.LeftLeg);
+    var isolated=new TraumaState();
+    isolated.Sever(Limb.LeftLeg);
+    Check(isolated.Pain>.1f && isolated.Segment(13)==0,"severing leg does not bruise chest");
     Check(dollState.Segment(0)==6 && dollState.Segment(1)==5 && dollState.Segment(2)==5 && dollState.Segment(3)==0,"severed leg and stump");
 }
 

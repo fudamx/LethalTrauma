@@ -155,7 +155,7 @@ internal sealed partial class TraumaState
         if((Dressings&mask)!=0 || i<12 && this[limb]==Condition.Splinted) return 4;
         if(i<12 && this[limb]==Condition.Broken || i==12 && (Regional&Report.Pelvis)!=0 ||
            i==13 && (Regional&(Report.Ribs|Report.Lung|Report.Internal))!=0 || Details[site]>=Lesion.Hairline) return 2;
-        return Details[site]!=0 || i==14 && (Regional&Report.Concussion)!=0 || i==13 && Pain>.1f && !Details.Any?(byte)1:(byte)0;
+        return Details[site]!=0 || i==14 && (Regional&Report.Concussion)!=0?(byte)1:(byte)0;
     }
 
     internal string HudStatus(string notice)

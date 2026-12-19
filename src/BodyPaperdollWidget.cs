@@ -23,6 +23,20 @@ internal sealed class BodyPaperdollWidget : MaskableGraphic
     readonly Vector3[] raw=new Vector3[20];
     byte pulse;
     bool released;
+    readonly bool[] wasEnabled=new bool[6];
+
+    // Damage animations rewrite SelfRed's CanvasGroup even while the pose is stationary.
+    void HideOriginals()
+    {
+        for(int i=0;i<originals.Length;i++)
+        {
+            var image=originals[i];
+            if(image==null) continue;
+            if(image.enabled) image.enabled=false;
+            var group=groups[i];
+            if(group!=null && group.alpha!=0) group.alpha=0;
+        }
+    }
 
     internal static void Close()
     {
@@ -38,9 +52,11 @@ internal sealed class BodyPaperdollWidget : MaskableGraphic
     {
         if(released) return;
         released=true;
+        Canvas.preWillRenderCanvases-=HideOriginals;
         for(int i=0;i<originals.Length;i++)
         {
             var group=groups[i];
+            if(originals[i]!=null) originals[i]!.enabled=wasEnabled[i];
             if(group==null) continue;
             group.alpha=opacity[i]<0?1:opacity[i];
             if(opacity[i]<0) Destroy(group);
@@ -63,6 +79,7 @@ internal sealed class BodyPaperdollWidget : MaskableGraphic
         go.transform.SetParent(corner,false);
         var w=live=go.AddComponent<BodyPaperdollWidget>();
         w.raycastTarget=false;
+        go.AddComponent<CanvasGroup>().alpha=.78f;
         w.model=mesh;
         foreach(var bone in rig)
         {
@@ -86,11 +103,14 @@ internal sealed class BodyPaperdollWidget : MaskableGraphic
             if(image==null) continue;
             // The HUD animator drives Image.enabled even after binding.
             var group=image.GetComponent<CanvasGroup>();
+            w.wasEnabled[i]=image.enabled;
             w.opacity[i]=group==null?-1:group.alpha;
             if(group==null) group=image.gameObject.AddComponent<CanvasGroup>();
             w.groups[i]=group;
             group.alpha=0;
         }
+        w.HideOriginals();
+        Canvas.preWillRenderCanvases+=w.HideOriginals;
     }
 
     static float retry;
@@ -138,24 +158,24 @@ internal sealed class BodyPaperdollWidget : MaskableGraphic
             return new Vector2(Mathf.Sin(a),-Mathf.Cos(a))*length;
         }
         float lean=Mathf.Clamp((w.raw[18].z-w.raw[16].z)*8,-3,4);
-        var upper=Pose(new Vector2(lean,19),new Vector2(8,15),new Vector2(20,4));
+        var upper=Pose(new Vector2(lean,19),new Vector2(8,15),new Vector2(20,2));
         Set(16,Vector2.zero);
         Set(17,upper*.39f);
         Set(18,upper);
-        Set(19,upper+Pose(new Vector2(1,11),new Vector2(4,10),new Vector2(9,6)));
+        Set(19,upper+Pose(new Vector2(0,8),new Vector2(4,8),new Vector2(8,4)));
         for(int j=0;j<2;j++)
         {
             int k=j*4;
             int side=j*2-1;
             float stride=side*wave;
-            var hip=Pose(new Vector2(side*5,0),new Vector2(side*3,0),new Vector2(0,side*3));
+            var hip=Pose(new Vector2(side*4.3f,.45f),new Vector2(side*3,0),new Vector2(0,side*3));
             var knee=Pose(hip+Bone(k,15,-58,62),new Vector2(side*8+4+stride*4,-8),new Vector2(-13+stride*3,-4+side*5));
             var ankle=Pose(knee+Bone(k+1,14,-85,42),new Vector2(side*10+stride*6,-21),new Vector2(-26+stride*4,-7+side*5));
             Set(k,hip); Set(k+1,knee); Set(k+2,ankle);
             Set(k+3,ankle+Pose(new Vector2(side*3+2,-1),new Vector2(5,-1),new Vector2(-4,-2)));
             k+=8;
-            var shoulder=upper+Pose(new Vector2(side*9,0),new Vector2(side*7,0),new Vector2(side*4,side*3));
-            var elbow=Pose(shoulder+Bone(k,12,-95,95),new Vector2(side*13+6,3),new Vector2(12+side*7-stride*3,-5+side*2));
+            var shoulder=upper+Pose(new Vector2(side*10,-1),new Vector2(side*7,0),new Vector2(side*4,side*3));
+            var elbow=Pose(shoulder+Bone(k,12,-85,85),new Vector2(side*13+6,3),new Vector2(12+side*7-stride*3,-5+side*2));
             var wrist=Pose(elbow+Bone(k+1,10,-125,135),new Vector2(side*10+12+stride*3,-4),new Vector2(17+side*10-stride*5,-12));
             Set(k,shoulder); Set(k+1,elbow); Set(k+2,wrist);
             Set(k+3,wrist+Pose(Bone(k+2,3,-135,135),new Vector2(2,-2),new Vector2(3,0)));
@@ -170,47 +190,103 @@ internal sealed class BodyPaperdollWidget : MaskableGraphic
         if(dirty) w.SetVerticesDirty();
     }
 
+    Color32 Tint(int i) => status[i] switch {
+        1=>new Color32(255,159,28,255),
+        2 or 4 or 8=>new Color32(255,43,43,255),
+        3 or 6=>new Color32(255,43,43,pulse),
+        7=>new Color32(115,209,225,255),
+        _=>new Color32(236,239,241,255)};
+
     protected override void OnPopulateMesh(VertexHelper vh)
     {
         vh.Clear();
-        for(int pass=0;pass<15;pass++)
+        var up=points[18].normalized;
+        var right=new Vector2(up.y,-up.x);
+        var shoulder=points[18];
+        var waist=points[17];
+        var chest=Tint(13);
+        // The narrow edge of the oxygen cylinder follows the spine.
+        Strip(vh,waist-right*8.6f,shoulder-right*10.4f,right*1.45f,right*1.45f,new Color32(174,184,190,255));
+        Strip(vh,points[16],waist,right*8.6f,right*6.7f,Tint(12));
+        Strip(vh,waist,shoulder,right*6.7f,right*8.6f,chest);
+        Strip(vh,shoulder,shoulder+up*3.4f,right*8.6f,right*6.6f,chest);
+        for(int limb=0;limb<4;limb++) LimbStrip(vh,limb);
+        var head=points[19];
+        var axis=Vector2.Lerp(Vector2.up,(head-shoulder).normalized,.48f).normalized;
+        var side=new Vector2(axis.y,-axis.x);
+        Oval(vh,head,side*6.6f,axis*6.7f,Tint(14));
+        Oval(vh,head+side*.65f,side*5.2f,axis*2.35f,new Color32(48,57,65,240));
+    }
+
+    static Vector2 Across(Vector2 d) => new Vector2(-d.y,d.x).normalized;
+
+    // Share a bevel across both bones instead of stacking translucent end caps.
+    void LimbStrip(VertexHelper vh,int limb)
+    {
+        int start=limb*4;
+        bool leg=limb<2;
+        Vector2 edge=Across(points[start+1]-points[start])*(leg?4.25f:3.85f);
+        for(int j=0;j<3;j++)
         {
-            int i=pass<6?pass:pass<8?pass+6:pass<14?pass-2:14;
-            int k=i<12?i+i/3:16+i-12;
-            var a=points[k];var b=points[k+1];
+            int k=start+j,i=limb*3+j;
             byte state=status[i];
-            if(state==5) continue;
-            if(state==6 || state==8) b=a+(b-a).normalized*4;
-            float radius=i==14?7.5f:i==13?10:i==12?7:i<6?(i%3==2?3.5f:4.7f):3.7f;
-            if(i==14) { a=b-Vector2.up; b+=Vector2.up; }
-            if(state==4 || state==8) SegmentMesh(vh,a,b,radius+1.15f,new Color32(255,244,198,255));
-            Color32 color=state switch {
-                1=>new Color32(255,174,56,255), 2 or 4 or 8=>new Color32(255,43,43,255),
-                3 or 6=>new Color32(255,43,43,pulse),7=>new Color32(115,209,225,250),
-                _=>new Color32(232,236,239,255)};
-            SegmentMesh(vh,a,b,radius,color);
-            if(i==14) SegmentMesh(vh,a+new Vector2(-2,1),a+new Vector2(4,1),2.6f,new Color32(39,47,51,230));
+            if(state==5) return;
+            var a=points[k];
+            var b=points[k+1];
+            if(j==0 && !leg)
+            {
+                // Begin each sleeve on the side seam of the jacket.
+                var up=points[18].normalized;
+                var side=new Vector2(up.y,-up.x)*(limb==2?-1:1);
+                var high=points[18]+side*8.6f;
+                var low=Vector2.Lerp(high,points[17]+side*6.7f,.63f);
+                var outer=high+side*4.1f-up*2.7f;
+                var v=vh.currentVertCount;
+                vh.AddVert(high,Tint(i),Vector2.zero);
+                vh.AddVert(low,Tint(i),Vector2.zero);
+                vh.AddVert(outer,Tint(i),Vector2.zero);
+                vh.AddTriangle(v,v+1,v+2);
+                a=(low+outer)*.5f;
+                edge=(outer-low)*.5f;
+                if(Vector2.Dot(edge,Across(b-a))<0) edge=-edge;
+            }
+            var n=Across(b-a);
+            var join=j==2?n:(n+Across(points[k+2]-b)).normalized;
+            float radius=leg?(j==0?3.5f:j==1?3.1f:2.2f):(j==0?2.95f:j==1?2.35f:1.75f);
+            var end=join*(radius/Mathf.Max(.76f,Vector2.Dot(n,join)));
+            if(state==6 || state==8)
+            {
+                b=a+(b-a).normalized*4;
+                end=n*radius;
+            }
+            if(j==2) b+=(b-a).normalized*1.6f;
+            if(state==4 || state==8)
+                Strip(vh,a,b,edge+edge.normalized,end+end.normalized,new Color32(255,244,198,255));
+            Strip(vh,a,b,edge,end,Tint(i));
+            edge=end;
         }
     }
 
-    static void SegmentMesh(VertexHelper vh,Vector2 a,Vector2 b,float radius,Color32 color)
+    static void Strip(VertexHelper vh,Vector2 a,Vector2 b,Vector2 x,Vector2 y,Color32 tint)
     {
-        Vector2 d=(b-a).normalized;
-        if(d==Vector2.zero) d=Vector2.up;
-        Vector2 n=new Vector2(-d.y,d.x);
         int v=vh.currentVertCount;
-        int steps=radius>6?10:6;
-        for(int j=0;j<=steps;j++)
+        vh.AddVert(a-x,tint,Vector2.zero);
+        vh.AddVert(a+x,tint,Vector2.zero);
+        vh.AddVert(b+y,tint,Vector2.zero);
+        vh.AddVert(b-y,tint,Vector2.zero);
+        vh.AddTriangle(v,v+1,v+2);
+        vh.AddTriangle(v,v+2,v+3);
+    }
+
+    static void Oval(VertexHelper vh,Vector2 center,Vector2 x,Vector2 y,Color32 tint)
+    {
+        int v=vh.currentVertCount;
+        const int steps=20;
+        for(int i=0;i<steps;i++)
         {
-            float angle=j*Mathf.PI/steps;
-            Vector2 edge=radius*(n*Mathf.Cos(angle)+d*Mathf.Sin(angle));
-            vh.AddVert(b+edge,color,Vector2.zero);
+            float angle=i*(Mathf.PI*2/steps);
+            vh.AddVert(center+x*Mathf.Cos(angle)+y*Mathf.Sin(angle),tint,Vector2.zero);
+            if(i>=2) vh.AddTriangle(v,v+i,v+i-1);
         }
-        for(int j=0;j<=steps;j++)
-        {
-            float angle=j*Mathf.PI/steps;
-            vh.AddVert(a-radius*(n*Mathf.Cos(angle)+d*Mathf.Sin(angle)),color,Vector2.zero);
-        }
-        for(int i=1;i<steps*2+1;i++) vh.AddTriangle(v,v+i,v+i+1);
     }
 }
